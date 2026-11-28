@@ -17,6 +17,8 @@ export interface Nav {
   tab: (tab: Tab) => void;
   /** Sets a view-wide setting (undefined: its default), in place of the current entry. */
   set: (key: Replacing, value: string | undefined) => void;
+  /** Sets several view-wide settings at once, in place of the current entry. */
+  setAll: (values: Partial<Record<Replacing, string | undefined>>) => void;
   model: () => Model;
 }
 

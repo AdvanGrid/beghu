@@ -138,7 +138,7 @@ export function Cards(props: {
 }
 
 /** A card placed clear of the pointer, inside the viewport. */
-function Placed(props: { x: number; y: number; perf: string; interactive: boolean; onEnter: () => void; onLeave: () => void; children: Element }) {
+export function Placed(props: { x: number; y: number; perf: string; interactive: boolean; onEnter: () => void; onLeave: () => void; children: Element }) {
   let el!: HTMLDivElement;
   const [at, setAt] = createSignal(untrack(() => ({ x: props.x + 16, y: props.y + 18 })));
   createEffect(
@@ -176,7 +176,7 @@ function Placed(props: { x: number; y: number; perf: string; interactive: boolea
   );
 }
 
-function DrawnAs(props: { rows: KeyRow[]; lead?: string[] }) {
+export function DrawnAs(props: { rows: KeyRow[]; lead?: string[] }) {
   return (
     <Show when={props.rows.length > 0 || (props.lead?.length ?? 0) > 0}>
       <div {...stylex.attrs(s.drawnAs)} data-perf="drawn-as">
@@ -514,7 +514,7 @@ function TrunkRows(props: { lines: string[]; rowLine: (id: string | undefined) =
   );
 }
 
-const changeBadge = stylex.create({
+export const changeBadge = stylex.create({
   added: { borderColor: colors.open, color: colors.open },
   modified: { borderColor: colors.warn, color: colors.warn },
   inside: { borderColor: colors.warn, color: colors.warn },
@@ -523,7 +523,7 @@ const changeBadge = stylex.create({
   none: { borderColor: colors.line, color: colors.muted },
 });
 
-const changeBar = stylex.create({
+export const changeBar = stylex.create({
   added: { borderInlineStartColor: colors.open },
   modified: { borderInlineStartColor: colors.warn },
   inside: { borderInlineStartColor: colors.warn },
@@ -593,3 +593,6 @@ const s = stylex.create({
     width: "100%",
   },
 });
+
+/** The cards' text styles, for another drawing's cards (the order of actions'). */
+export const cardText = s;

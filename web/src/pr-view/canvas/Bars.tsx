@@ -1,6 +1,8 @@
 // The canvas's controls. The toolbar above it (shared with Path, slice 10): Lens, Show, Colour by,
 // Boxes' two slots, Outlines, the Lines menu, and the no-lines grid's toggle; each a view-wide
-// setting in the URL, replacing its history entry (slice 7). The bar under it: ← Back (saying
+// setting in the URL, replacing its history entry (slice 7). Under the order of actions lens
+// (#185) Show, Colour by, Boxes and Outlines don't apply (greyed, saying why), and the Lines menu
+// follows the scenario's steps (greyed): when each happens, and their kinds. The bar under it: ← Back (saying
 // what it undoes) and Start over. The zoom bar, floating over the canvas's bottom right: − / + /
 // Fit and Fold to groups.
 //
@@ -15,6 +17,7 @@ import { useNav } from "../nav";
 import { purposesOf, type Place } from "../purposes";
 import { PurposeDot } from "../PurposeDot";
 import { WHENS } from "../state";
+import { scenarioOf, scenarioWhen, stepWhen } from "../order/state";
 import { ui } from "../ui";
 import { facetsFor, lensHas, LENSES, SHOWS } from "./settings";
 import { useCanvas } from "./store";
@@ -31,9 +34,11 @@ export function Toolbar() {
   const boxes = (own: string, outside: string) => nav.set("boxes", `${own},${outside}`);
   /** Under the fold, Show and Boxes don't apply: greyed, saying why. */
   const folded = () => c.mode().kind === "fold";
+  /** Under the order of actions, nothing but the lens and the Lines menu (which follows the steps) applies. */
+  const order = () => nav.state().lens === "order";
   return (
     <div {...stylex.attrs(s.bar)} role="toolbar" aria-label="What the canvas draws" data-perf="canvas-toolbar">
-      <Picker label="Lens" perf="lens" value={nav.state().lens === "order" ? "modules" : st().lens} onChange={(v) => nav.set("lens", v === "modules" ? undefined : v)}>
+      <Picker label="Lens" perf="lens" value={order() ? "order" : st().lens} onChange={(v) => nav.set("lens", v === "modules" ? undefined : v)}>
         <For each={LENSES}>
           {(l) => (
             <option value={l.id} disabled={l.disabled}>
@@ -43,31 +48,33 @@ export function Toolbar() {
           )}
         </For>
       </Picker>
-      <Picker label="Show" perf="show" value={st().show} disabled={folded() ? "The fold shows what serves the purpose, the rest in rest blocks" : undefined} onChange={(v) => nav.set("show", v === "all" ? undefined : v)}>
+      <Picker label="Show" perf="show" value={st().show} disabled={order() ? ORDER_IGNORES : folded() ? "The fold shows what serves the purpose, the rest in rest blocks" : undefined} onChange={(v) => nav.set("show", v === "all" ? undefined : v)}>
         <For each={SHOWS}>{(x) => <option value={x.id}>{x.name}</option>}</For>
       </Picker>
-      <Picker label="Colour by" perf="colour" value={st().colour ?? "change"} onChange={(v) => nav.set("colour", v === "change" ? undefined : v)}>
+      <Picker label="Colour by" perf="colour" value={st().colour ?? "change"} disabled={order() ? "The order of actions colours each step by how the PR changed it" : undefined} onChange={(v) => nav.set("colour", v === "change" ? undefined : v)}>
         <option value="change">The change</option>
         <For each={facetsFor(m())}>{(f) => <option value={f.id}>{f.name}</option>}</For>
       </Picker>
       <span {...stylex.attrs(s.group)} role="group" aria-label="Boxes">
         <span {...stylex.attrs(s.label)}>Boxes</span>
-        <Picker label="Own parts" perf="boxes-own" small value={st().own ?? "none"} disabled={folded() ? BOXES_IGNORED : undefined} onChange={(v) => boxes(v, st().outside ?? "none")}>
+        <Picker label="Own parts" perf="boxes-own" small value={st().own ?? "none"} disabled={order() ? ORDER_IGNORES : folded() ? BOXES_IGNORED : undefined} onChange={(v) => boxes(v, st().outside ?? "none")}>
           <option value="folder">Folder</option>
           <For each={facetsFor(m(), "inside-")}>{(f) => <option value={f.id}>{f.name}</option>}</For>
           <option value="none">None</option>
         </Picker>
-        <Picker label="Outside" perf="boxes-outside" small value={st().outside ?? "none"} disabled={folded() ? BOXES_IGNORED : undefined} onChange={(v) => boxes(st().own ?? "none", v)}>
+        <Picker label="Outside" perf="boxes-outside" small value={st().outside ?? "none"} disabled={order() ? ORDER_IGNORES : folded() ? BOXES_IGNORED : undefined} onChange={(v) => boxes(st().own ?? "none", v)}>
           <For each={facetsFor(m(), "outside-")}>{(f) => <option value={f.id}>{f.name}</option>}</For>
           <option value="none">None</option>
         </Picker>
       </span>
-      <Picker label="Outlines" perf="outlines" value={st().outlines ?? "none"} onChange={(v) => nav.set("outlines", v === "none" ? undefined : v)}>
+      <Picker label="Outlines" perf="outlines" value={st().outlines ?? "none"} disabled={order() ? ORDER_IGNORES : undefined} onChange={(v) => nav.set("outlines", v === "none" ? undefined : v)}>
         <option value="none">None</option>
         <For each={facetsFor(m())}>{(f) => <option value={f.id}>{f.name}</option>}</For>
       </Picker>
-      <LinesMenu />
-      <Show when={c.scene().lonely.length > 0 || c.showLonely()}>
+      <Show when={order()} fallback={<LinesMenu />}>
+        <StepLines />
+      </Show>
+      <Show when={!order() && (c.scene().lonely.length > 0 || c.showLonely())}>
         <button type="button" {...stylex.attrs(ui.button)} aria-pressed={c.showLonely() ? "true" : "false"} data-perf="show-lonely" onClick={() => c.setShowLonely(!c.showLonely())}>
           {c.showLonely() ? "Hide" : "Show"} {c.scene().lonely.length} {c.scene().lonely.length === 1 ? "part" : "parts"} with no lines
         </button>
@@ -77,6 +84,7 @@ export function Toolbar() {
 }
 
 const BOXES_IGNORED = "Boxes are ignored under the purpose's fold; they return when you leave it";
+const ORDER_IGNORES = "The order of actions draws a scenario's lifelines and steps; this returns with another lens";
 
 /** A picker; `disabled` greys it, saying why. */
 function Picker(props: { label: string; perf: string; value: string; small?: boolean; disabled?: string; onChange: (v: string) => void; children: Element }) {
@@ -160,6 +168,71 @@ function LinesMenu() {
             {(k) => (
               <label {...stylex.attrs(s.check, fixed() && s.greyed)} data-perf="lines-option" data-value={k} aria-disabled={fixed() ? "true" : undefined}>
                 <input type="checkbox" checked={fixed() || st().lines.kind.has(k)} disabled={fixed()} onChange={() => toggle(k)} />
+                <span {...stylex.attrs(s.grow)}>{KIND_WORD[k]}</span>
+                <span {...stylex.attrs(s.count)} data-perf="lines-count">{counts().kind.get(k) ?? 0}</span>
+              </label>
+            )}
+          </For>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+/**
+ * The Lines menu under the order of actions (#185): it follows the shown scenario's steps, greyed.
+ * When: each step's line's (a step with no line, the scenario's: `build` for a flow a deploy
+ * starts, else run time), with the steps at each; Kind: the steps' lines' kinds.
+ */
+function StepLines() {
+  const nav = useNav();
+  const [open, setOpen] = createSignal(false);
+  let root!: HTMLDivElement;
+  const counts = createMemo(() => {
+    const m = nav.model();
+    const id = scenarioOf(m, nav.state().scenario);
+    const sc = id === undefined ? undefined : m.scenarios.get(id);
+    const when = new Map<string, number>(), kind = new Map<string, number>();
+    sc?.steps.forEach((st, i) => {
+      const w = stepWhen(m, sc.id, i);
+      when.set(w, (when.get(w) ?? 0) + 1);
+      const e = st.edge === undefined || st.edge === null ? undefined : m.edges.get(st.edge);
+      if (e) kind.set(e.kind, (kind.get(e.kind) ?? 0) + 1);
+    });
+    return { when, kind, of: id === undefined ? "runtime" : scenarioWhen(m, id) };
+  });
+  const close = (e: PointerEvent) => {
+    if (!root.contains(e.target as Node)) setOpen(false);
+  };
+  onSettled(() => {
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  });
+  return (
+    <div ref={root} {...stylex.attrs(s.menuRoot)}>
+      <button type="button" {...stylex.attrs(ui.button)} aria-expanded={open() ? "true" : "false"} aria-haspopup="true" data-perf="lines-menu" onClick={() => setOpen(!open())}>
+        Lines ▾
+      </button>
+      <Show when={open()}>
+        <div {...stylex.attrs(s.menu)} role="group" aria-label="Lines shown" data-perf="lines-when" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+          <p {...stylex.attrs(s.fixed)} data-perf="lines-fixed">
+            {counts().of === "build" ? "A deploy starts this flow: the order of actions draws its every step, at build time and after." : "The order of actions draws every step of the flow, at run time."}
+          </p>
+          <div {...stylex.attrs(s.menuHead)}>When</div>
+          <For each={WHENS}>
+            {(w) => (
+              <label {...stylex.attrs(s.check, s.greyed)} data-perf="lines-option" data-value={w} aria-disabled="true">
+                <input type="checkbox" checked={(counts().when.get(w) ?? 0) > 0} disabled />
+                <span {...stylex.attrs(s.grow)}>{WHEN_WORD[w]}</span>
+                <span {...stylex.attrs(s.count)} data-perf="lines-count">{counts().when.get(w) ?? 0}</span>
+              </label>
+            )}
+          </For>
+          <div {...stylex.attrs(s.menuHead)}>Kind</div>
+          <For each={KINDS}>
+            {(k) => (
+              <label {...stylex.attrs(s.check, s.greyed)} data-perf="lines-option" data-value={k} aria-disabled="true">
+                <input type="checkbox" checked={(counts().kind.get(k) ?? 0) > 0} disabled />
                 <span {...stylex.attrs(s.grow)}>{KIND_WORD[k]}</span>
                 <span {...stylex.attrs(s.count)} data-perf="lines-count">{counts().kind.get(k) ?? 0}</span>
               </label>
