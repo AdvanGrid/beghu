@@ -16,15 +16,15 @@
 //   `selString` and `parseSel` are the one place that adds and strips those prefixes; a `Sel`
 //   holds the analysis's IDs as they are (nav.ts `selOf` makes one from them);
 // - `lens`, `show`, `colour`, `boxes`, `outlines`, `lines`, and `scenario` and `chapter` under
-//   the order lens; `path=a,b,c`, Path's trail. `boxes` is its two slots, `<own>,<outside>`
+//   the order lens; `path=a,b,c`, Path's trail (its root, then a pick per column: path/trail.ts),
+//   which a pick writes with the selection it makes, as one entry. `boxes` is its two slots, `<own>,<outside>`
 //   (`folder`, `none` or a facet's ID each), a slot left empty at its default (own parts by
 //   Folder, outside by the analysis's required `outside-*` facet, layout/graph.ts
 //   `outsideBoxFacet`, which the view passes to `parseState` and `writeState`): `boxes=none`,
 //   `boxes=,none`. `lines` is the Lines menu's values turned on (`parseLines`). Both are
 //   normalised, so a value that spells out the defaults is dropped like any other default.
 //
-// The canvas's controls (slice 8) and Path (slice 10) give the view-wide values their choices;
-// until then they're kept as the URL has them.
+// The canvas's controls (slice 8) and Path (#184) give the view-wide values their choices.
 //
 // History (desktop, 720 px and wider; the phone's is slice 12's): a selection change or a tab
 // switch pushes an entry; the lens, Show, Colour by, Boxes, Outlines and Lines replace the current
@@ -172,8 +172,9 @@ export function writeState(st: ViewState, outside?: string): string {
     p.set(k, v);
   }
   if (st.path) p.set("path", st.path);
-  // Typed IDs read better unescaped: `sel=part:web.src` rather than `part%3Aweb.src`.
-  const s = p.toString().replace(/%3A/g, ":").replace(/%2C/g, ",").replace(/%2F/g, "/");
+  // Typed IDs read better unescaped: `sel=part:web.src` rather than `part%3Aweb.src`, and Path's
+  // trail's `~` too.
+  const s = p.toString().replace(/%3A/g, ":").replace(/%2C/g, ",").replace(/%2F/g, "/").replace(/%7E/g, "~");
   return s ? `?${s}` : "";
 }
 
