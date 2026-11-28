@@ -299,13 +299,13 @@ const TONE_LINE = [tone.l0, tone.l1, tone.l2, tone.l3, tone.l4, tone.l5, tone.l6
 const TONE_HEAD = [tone.h0, tone.h1, tone.h2, tone.h3, tone.h4, tone.h5, tone.h6, tone.h7, tone.h8, tone.h9];
 
 /** A step's colour by its change (the change tokens), as the order of actions draws it. */
-export const arrowStroke = stylex.create({
+const arrowStroke = stylex.create({
   added: { stroke: colors.open },
   modified: { stroke: colors.warn },
   removed: { stroke: colors.danger },
   unchanged: { stroke: colors.muted },
 });
-export const arrowFill = stylex.create({
+const arrowFill = stylex.create({
   added: { fill: colors.open },
   modified: { fill: colors.warn },
   removed: { fill: colors.danger },

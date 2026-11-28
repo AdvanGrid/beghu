@@ -3,21 +3,13 @@
 // the lanes split into their children, the pills opened, and which way time runs. None of it is in
 // the URL (the scenario and its open chapters are: `scenario`, `chapter`); another scenario starts
 // with no lane split and no pill open, at the same zoom level and direction. Which way time runs
-// is this browser's: remembered, as the legend's folding is.
-//
-// `scenario` names a scenario without its `scenario:` prefix, as `sel=step:` does; `chapter` lists
-// the open chapters, 1-based (`chapter=1,3`).
+// is this browser's: remembered, as the legend's folding is. With it, what the toolbar and the
+// lens's chunk both read: which scenario `scenario` names, and when a step happens. The URL's own
+// values are params.ts's.
 import { createSignal, type Accessor } from "solid-js";
 import type { Model } from "../model";
 import type { Dir } from "./sequence";
 
-/** The lifelines' zoom levels, as the picker offers them. */
-export const LEVELS: readonly { level: number; name: string }[] = [
-  { level: 1, name: "Top-level parts" },
-  { level: 2, name: "One level in" },
-  { level: 3, name: "Two levels in" },
-  { level: 0, name: "As written" },
-];
 
 export interface OrderState {
   level: Accessor<number>;
@@ -90,24 +82,6 @@ const PREFIX = "scenario:";
 export function scenarioOf(m: Model, v: string | undefined): string | undefined {
   if (v !== undefined) for (const id of [PREFIX + v, v]) if (m.scenarios.has(id)) return id;
   return m.a.scenarios[0]?.id;
-}
-
-/** A scenario's ID as `scenario` writes it. */
-export const scenarioParam = (id: string) => (id.startsWith(PREFIX) ? id.slice(PREFIX.length) : id);
-
-/** The open chapters `chapter` lists (0-based), of `count`. */
-export function parseChapters(v: string | undefined, count: number): Set<number> {
-  const out = new Set<number>();
-  for (const x of (v ?? "").split(",")) {
-    const n = Number(x);
-    if (Number.isInteger(n) && n >= 1 && n <= count) out.add(n - 1);
-  }
-  return out;
-}
-
-/** The open chapters as `chapter` writes them (undefined: all folded). */
-export function chaptersParam(open: ReadonlySet<number>): string | undefined {
-  return open.size ? [...open].sort((a, b) => a - b).map((k) => k + 1).join(",") : undefined;
 }
 
 type When = "runtime" | "build" | "test";

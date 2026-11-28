@@ -51,9 +51,11 @@ import type { P, Rect } from "../layout/types";
 import type { Model } from "../model";
 import { part, useNav } from "../nav";
 import type { Sel } from "../state";
-import { Cards, type Hover } from "./Cards";
+import { Cards, DrawnAs, Placed, type Hover } from "./Cards";
+import type { Kit } from "../order/Order";
+import { scenarioOf, stepWhen } from "../order/state";
 import { Legend, useKeyRows } from "./Legend";
-import { changeKey, faceOf, fillOf, ringsOf, titleOf, CHANGE_WORD, type ChangeKey, type Face } from "./look";
+import { changeKey, faceOf, fillOf, kindWord, ringsOf, sizeLine, titleOf, CHANGE_WORD, type ChangeKey, type Face } from "./look";
 import { arrow, countAt, rounded, tipOf } from "./paths";
 import type { DLine, Item, Scene } from "./scene";
 import { useCanvas } from "./store";
@@ -129,7 +131,10 @@ interface Looks {
   openKeys: () => string;
 }
 
-/** The order of actions lens: its own chunk, loaded when the lens is picked. */
+/**
+ * The order of actions lens: its own chunk, loaded when the lens is picked. It takes what it uses
+ * of the view's chunk as one `kit` (order/Order.tsx `Kit`), never importing it back.
+ */
 const Order = lazy(
   () =>
     import("../order/Order").catch((e: unknown) => {
@@ -141,6 +146,7 @@ const Order = lazy(
 /** The Canvas tab: the canvas's drawing, or under the order of actions lens, the sequence view. */
 export function Canvas() {
   const nav = useNav();
+  const kit: Kit = { nav, canvas: useCanvas(), Legend, Placed, DrawnAs, changeKey, kindWord, sizeLine, scenarioOf, stepWhen };
   return (
     <Show when={nav.state().lens === "order"} fallback={<Drawing />}>
       <div {...stylex.attrs(s.canvas)} data-perf="canvas">
@@ -156,7 +162,7 @@ export function Canvas() {
           )}
         >
           <Loading fallback={<div {...stylex.attrs(s.orderLoading)} aria-busy="true" data-perf="order-loading" />}>
-            <Order />
+            <Order kit={kit} />
           </Loading>
         </Errored>
       </div>

@@ -514,7 +514,7 @@ function TrunkRows(props: { lines: string[]; rowLine: (id: string | undefined) =
   );
 }
 
-export const changeBadge = stylex.create({
+const changeBadge = stylex.create({
   added: { borderColor: colors.open, color: colors.open },
   modified: { borderColor: colors.warn, color: colors.warn },
   inside: { borderColor: colors.warn, color: colors.warn },
@@ -523,7 +523,7 @@ export const changeBadge = stylex.create({
   none: { borderColor: colors.line, color: colors.muted },
 });
 
-export const changeBar = stylex.create({
+const changeBar = stylex.create({
   added: { borderInlineStartColor: colors.open },
   modified: { borderInlineStartColor: colors.warn },
   inside: { borderInlineStartColor: colors.warn },
@@ -593,6 +593,3 @@ const s = stylex.create({
     width: "100%",
   },
 });
-
-/** The cards' text styles, for another drawing's cards (the order of actions'). */
-export const cardText = s;

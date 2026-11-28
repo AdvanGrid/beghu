@@ -31,16 +31,39 @@ import type { Scenario } from "../../bindings/analysis";
 import { keysIn, touch, type Action } from "../../keys";
 import { showBinding } from "../../keyNames";
 import { colors, fonts, graph } from "../../tokens.stylex";
-import { changeBadge, changeBar, cardText, DrawnAs, Placed } from "../canvas/Cards";
+import type { DrawnAs, Placed } from "../canvas/Cards";
 import type { KeyRow } from "../canvas/key";
-import { arrowFill, arrowStroke, Legend } from "../canvas/Legend";
-import { changeKey, CHANGE_WORD, kindWord, sizeLine } from "../canvas/look";
-import { useCanvas } from "../canvas/store";
-import { part, useNav } from "../nav";
+import type { Legend } from "../canvas/Legend";
+import type { changeKey, ChangeKey, kindWord, sizeLine } from "../canvas/look";
+import type { CanvasStore } from "../canvas/store";
+import type { Nav } from "../nav";
 import type { Sel } from "../state";
-import { CHANGE } from "../ui";
+import { chaptersParam, LEVELS, parseChapters, scenarioParam } from "./params";
 import { chaptersOf, CHAR, DOWN, ACROSS, LINE, placeOf, sequence, type Row, type SeqInput, type Sequence } from "./sequence";
-import { chaptersParam, LEVELS, parseChapters, scenarioOf, scenarioParam, stepWhen } from "./state";
+import type { scenarioOf, stepWhen } from "./state";
+
+/**
+ * What the lens takes from the view's chunk, handed over by the canvas (canvas/Canvas.tsx). Its
+ * chunk imports nothing of the view's: any import back into it makes Rolldown wrap the view's
+ * exports in a namespace object, whose helper it keeps in highlight.js's chunk, which the view
+ * would then load on every open (8 KB of `browser.pr-view.kb`).
+ */
+export interface Kit {
+  nav: Nav;
+  canvas: CanvasStore;
+  Legend: typeof Legend;
+  Placed: typeof Placed;
+  DrawnAs: typeof DrawnAs;
+  changeKey: typeof changeKey;
+  kindWord: typeof kindWord;
+  sizeLine: typeof sizeLine;
+  scenarioOf: typeof scenarioOf;
+  stepWhen: typeof stepWhen;
+}
+
+/** A change in words (ui.tsx's `CHANGE`, canvas/look.ts's `CHANGE_WORD`). */
+const CHANGE = { added: "added", removed: "removed", modified: "changed", unchanged: "unchanged" } as const;
+const CHANGE_WORD: Record<ChangeKey, string> = { added: "added", modified: "changed", inside: "changed inside", removed: "removed", unchanged: "unchanged", none: "" };
 
 /** How long opening and closing take (ms): the styles' transitions say it too. */
 const MOTION_MS = 320;
@@ -53,9 +76,9 @@ const keysFor = (action: Action): string => keysIn(action, "canvas").map(showBin
 /** What the pointer is over in the drawing, and where (in the frame's px). */
 type Hover = { kind: "step" | "lane" | "pill" | "chapter"; id: string; x: number; y: number };
 
-export function Order() {
-  const nav = useNav();
-  const c = useCanvas();
+export function Order(props: { kit: Kit }) {
+  const kit = props.kit;
+  const { nav, canvas: c, scenarioOf, Legend } = kit;
   const o = c.order;
   const m = () => nav.model();
   const scenarioId = createMemo(() => scenarioOf(m(), nav.state().scenario));
@@ -213,7 +236,7 @@ export function Order() {
       if (!dbl) nav.select({ kind: "step", scenario: scn.id, n: Number(id) + 1 });
     } else if (kind === "lane") {
       if (dbl) split(id);
-      else nav.select(part(id));
+      else nav.select({ kind: "part", ids: [id] });
     } else if (kind === "chapter") {
       if (!dbl) toggleChapter(Number(id));
     } else if (kind === "pill") {
@@ -313,11 +336,11 @@ export function Order() {
     return s?.rows.find((r) => r.shown && (r.kind === "step" || r.kind === "inner"))?.key;
   });
 
-  const ctx: Ctx = { nav, seq: () => seq()!, sc: () => sc()!, els, selStep, selPart, faded, stop };
+  const ctx: Ctx = { kit, nav, seq: () => seq()!, sc: () => sc()!, els, selStep, selPart, faded, stop };
 
   return (
     <div ref={root} {...stylex.attrs(s.root)} data-perf="order">
-      <Bar sc={sc()} chapters={chapters().length} open={open()} setOpen={setOpen} show={show} seq={seq()} />
+      <Bar kit={kit} sc={sc()} chapters={chapters().length} open={open()} setOpen={setOpen} show={show} seq={seq()} />
       <Show
         when={sc() && seq()}
         fallback={
@@ -359,7 +382,8 @@ const laneKey = (id: string) => `lane:${id}`;
 
 /** What the two drawings share. */
 interface Ctx {
-  nav: ReturnType<typeof useNav>;
+  kit: Kit;
+  nav: Nav;
   seq: () => Sequence;
   sc: () => Scenario;
   els: Map<string, SVGGElement>;
@@ -371,9 +395,9 @@ interface Ctx {
 
 // ---- The bar -------------------------------------------------------------------------------------
 
-function Bar(props: { sc: Scenario | undefined; chapters: number; open: ReadonlySet<number>; setOpen: (o: ReadonlySet<number>) => void; show: (sc: string | undefined, o: ReadonlySet<number>) => void; seq: Sequence | undefined }) {
-  const nav = useNav();
-  const o = useCanvas().order;
+function Bar(props: { kit: Kit; sc: Scenario | undefined; chapters: number; open: ReadonlySet<number>; setOpen: (o: ReadonlySet<number>) => void; show: (sc: string | undefined, o: ReadonlySet<number>) => void; seq: Sequence | undefined }) {
+  const nav = props.kit.nav;
+  const o = props.kit.canvas.order;
   const m = () => nav.model();
   const splits = () => [...o.split()].filter((id) => props.seq?.lanes.some((l) => l.from.includes(id)) || props.seq?.lanes.some((l) => l.id === id));
   return (
@@ -675,7 +699,7 @@ function Target(props: { ctx: Ctx; kind: Hover["kind"]; id: string; k: string; l
 function Head(props: { ctx: Ctx; id: string; splits: boolean; x: number; y: number; w: number; h: number }) {
   const m = () => props.ctx.nav.model();
   const n = () => m().nodes.get(props.id);
-  const key = () => (n() ? changeKey(m(), n()!) : "none");
+  const key = () => (n() ? props.ctx.kit.changeKey(m(), n()!) : "none");
   const sel = () => props.ctx.selPart().some((p) => p === props.id || m().within(p, props.id));
   const chars = () => Math.floor((props.w - 18) / CHAR);
   /** The name's room, less the ⊞ beside it. */
@@ -686,7 +710,7 @@ function Head(props: { ctx: Ctx; id: string; splits: boolean; x: number; y: numb
     const up = m().ancestors(props.id).filter((x) => x !== sys && m().nodes.has(x));
     return up.length ? `${m().nodes.get(up.at(-1)!)!.name} › ` : "";
   };
-  const words = () => `${top()}${n() ? kindWord(n()!) : "part"}${key() === "none" ? "" : ` · ${CHANGE_WORD[key()]}`}`;
+  const words = () => `${top()}${n() ? props.ctx.kit.kindWord(n()!) : "part"}${key() === "none" ? "" : ` · ${CHANGE_WORD[key()]}`}`;
   return (
     <Target ctx={props.ctx} kind="lane" id={props.id} k={laneKey(props.id)} label={`${words()}: ${n()?.name ?? props.id}${props.splits ? ", double-click to split it into its parts" : ""}`} selected={sel()}>
       <rect x={props.x} y={props.y} width={props.w} height={props.h} rx={6} {...stylex.attrs(s.head, sel() && s.headSel)} />
@@ -726,7 +750,7 @@ function Card(props: { what: string; x: number; y: number; ctx: Ctx; rows: KeyRo
   const [kind, id] = untrack(() => props.what.split("\u0000")) as [Hover["kind"], string];
   const drawn = (key: string) => props.rows.filter((r) => r.items.has(key));
   return (
-    <Placed x={props.x} y={props.y} interactive={false} perf="hover-card" onEnter={() => {}} onLeave={() => {}}>
+    <ctx.kit.Placed x={props.x} y={props.y} interactive={false} perf="hover-card" onEnter={() => {}} onLeave={() => {}}>
       {kind === "step" ? (
         <StepCard ctx={ctx} i={Number(id)} rows={drawn(`s:${id}`)} />
       ) : kind === "lane" ? (
@@ -736,7 +760,7 @@ function Card(props: { what: string; x: number; y: number; ctx: Ctx; rows: KeyRo
       ) : (
         <ChapterCard ctx={ctx} k={Number(id)} rows={drawn(`c:${id}`)} />
       )}
-    </Placed>
+    </ctx.kit.Placed>
   );
 }
 
@@ -755,26 +779,26 @@ function StepCard(props: { ctx: Ctx; i: number; rows: KeyRow[] }) {
   };
   return (
     <div data-perf="step-card">
-      <div {...stylex.attrs(cardText.kind)}>
-        Step {props.i + 1} of {sc().steps.length} · <span {...stylex.attrs(cardText.badge, changeBadge[st().change])}>{CHANGE[st().change]}</span>
+      <div {...stylex.attrs(card.kind)}>
+        Step {props.i + 1} of {sc().steps.length} · <span {...stylex.attrs(card.badge, badge[st().change])}>{CHANGE[st().change]}</span>
       </div>
-      <div {...stylex.attrs(cardText.name)}>
+      <div {...stylex.attrs(card.name)}>
         {m().name(st().from)} → {m().name(st().to)}
       </div>
-      <p {...stylex.attrs(cardText.p)}>{st().action}</p>
-      <Show when={st().data}>{(d) => <div {...stylex.attrs(cardText.small)} data-perf="card-carries">carries {d()}</div>}</Show>
-      <div {...stylex.attrs(cardText.small)} data-perf="card-when">
-        when: {WHEN[stepWhen(m(), sc().id, props.i)]}
+      <p {...stylex.attrs(card.p)}>{st().action}</p>
+      <Show when={st().data}>{(d) => <div {...stylex.attrs(card.small)} data-perf="card-carries">carries {d()}</div>}</Show>
+      <div {...stylex.attrs(card.small)} data-perf="card-when">
+        when: {WHEN[props.ctx.kit.stepWhen(m(), sc().id, props.i)]}
       </div>
       <Show when={line()}>
         {(e) => (
-          <div {...stylex.attrs(cardText.small)} data-perf="card-line">
+          <div {...stylex.attrs(card.small)} data-perf="card-line">
             its line: {m().name(e().from)} → {m().name(e().to)}: {e().label} ({e().kind})
           </div>
         )}
       </Show>
-      <Show when={rolled()}>{(t) => <div {...stylex.attrs(cardText.small)}>{t()}, at this zoom</div>}</Show>
-      <DrawnAs rows={props.rows} />
+      <Show when={rolled()}>{(t) => <div {...stylex.attrs(card.small)}>{t()}, at this zoom</div>}</Show>
+      <props.ctx.kit.DrawnAs rows={props.rows} />
     </div>
   );
 }
@@ -782,7 +806,7 @@ function StepCard(props: { ctx: Ctx; i: number; rows: KeyRow[] }) {
 function LaneCard(props: { ctx: Ctx; id: string; rows: KeyRow[] }) {
   const m = () => props.ctx.nav.model();
   const n = () => m().nodes.get(props.id);
-  const key = () => (n() ? changeKey(m(), n()!) : "none");
+  const key = () => (n() ? props.ctx.kit.changeKey(m(), n()!) : "none");
   /** The parts the steps name that this lifeline stands for at this zoom, itself aside. */
   const holds = () => {
     const out = new Set<string>();
@@ -792,35 +816,35 @@ function LaneCard(props: { ctx: Ctx; id: string; rows: KeyRow[] }) {
   const lane = () => props.ctx.seq().lanes.find((l) => l.id === props.id);
   return (
     <div data-perf="lane-card">
-      <div {...stylex.attrs(cardText.kind)}>
-        {n() ? kindWord(n()!) : "part"}
+      <div {...stylex.attrs(card.kind)}>
+        {n() ? props.ctx.kit.kindWord(n()!) : "part"}
         <Show when={key() !== "none"}>
           {" "}
-          <span {...stylex.attrs(cardText.badge, changeBadge[key()])}>{CHANGE_WORD[key()]}</span>
+          <span {...stylex.attrs(card.badge, badge[key()])}>{CHANGE_WORD[key()]}</span>
         </Show>
       </div>
-      <div {...stylex.attrs(cardText.name)}>{m().name(props.id)}</div>
+      <div {...stylex.attrs(card.name)}>{m().name(props.id)}</div>
       <Show when={n()}>
         {(x) => (
           <>
-            <p {...stylex.attrs(cardText.p)}>{x().summary}</p>
+            <p {...stylex.attrs(card.p)}>{x().summary}</p>
             <Show when={x().changeSummary}>
-              <p {...stylex.attrs(cardText.p, cardText.changeLine, changeBar[key()])}>{x().changeSummary}</p>
+              <p {...stylex.attrs(card.p, card.changeLine, bar[key()])}>{x().changeSummary}</p>
             </Show>
-            <Show when={sizeLine(m(), x().id)}>{(t) => <div {...stylex.attrs(cardText.small)}>{t()}</div>}</Show>
+            <Show when={props.ctx.kit.sizeLine(m(), x().id)}>{(t) => <div {...stylex.attrs(card.small)}>{t()}</div>}</Show>
           </>
         )}
       </Show>
       <Show when={holds().length > 0}>
-        <div {...stylex.attrs(cardText.small)} data-perf="lane-holds">
+        <div {...stylex.attrs(card.small)} data-perf="lane-holds">
           At this zoom it holds {holds().length} {holds().length === 1 ? "part" : "parts"} the steps name: {holds().slice(0, 5).map((x) => m().nodes.get(x)?.name ?? x).join(", ")}
           {holds().length > 5 ? `, and ${holds().length - 5} more` : ""}
         </div>
       </Show>
       <Show when={lane()?.splits}>
-        <div {...stylex.attrs(cardText.small)}>Double-click its head to split it into its parts.</div>
+        <div {...stylex.attrs(card.small)}>Double-click its head to split it into its parts.</div>
       </Show>
-      <DrawnAs rows={props.rows} />
+      <props.ctx.kit.DrawnAs rows={props.rows} />
     </div>
   );
 }
@@ -832,23 +856,23 @@ function PillCard(props: { ctx: Ctx; k: string; rows: KeyRow[] }) {
     <Show when={r()}>
       {(x) => (
         <div data-perf="pill-card">
-          <div {...stylex.attrs(cardText.name)}>
+          <div {...stylex.attrs(card.name)}>
             {x().steps.length} steps inside {m().nodes.get(x().from)?.name ?? x().from}
           </div>
-          <ul {...stylex.attrs(cardText.list)}>
+          <ul {...stylex.attrs(card.list)}>
             <For each={x().steps}>
               {(i) => {
                 const st = props.ctx.sc().steps[i]!;
                 return (
-                  <li {...stylex.attrs(cardText.small)} data-perf="pill-step">
+                  <li {...stylex.attrs(card.small)} data-perf="pill-step">
                     {i + 1}. <span {...stylex.attrs(labelTone[st.change])}>{CHANGE[st.change]}</span> {m().name(st.from)} → {m().name(st.to)}: {st.action}
                   </li>
                 );
               }}
             </For>
           </ul>
-          <div {...stylex.attrs(cardText.small)}>Click to {x().open ? "fold them" : "open them in place"}.</div>
-          <DrawnAs rows={props.rows} />
+          <div {...stylex.attrs(card.small)}>Click to {x().open ? "fold them" : "open them in place"}.</div>
+          <props.ctx.kit.DrawnAs rows={props.rows} />
         </div>
       )}
     </Show>
@@ -863,14 +887,14 @@ function ChapterCard(props: { ctx: Ctx; k: number; rows: KeyRow[] }) {
     <Show when={c()}>
       {(x) => (
         <div data-perf="chapter-card">
-          <div {...stylex.attrs(cardText.kind)}>
+          <div {...stylex.attrs(card.kind)}>
             Chapter {props.k + 1} · {stepRange(x().steps)}
           </div>
-          <div {...stylex.attrs(cardText.name)}>{x().title}</div>
+          <div {...stylex.attrs(card.name)}>{x().title}</div>
           <Show when={lanes().length > 0}>
-            <div {...stylex.attrs(cardText.small)}>Through {lanes().map((id) => m().nodes.get(id)?.name ?? id).join(", ")}</div>
+            <div {...stylex.attrs(card.small)}>Through {lanes().map((id) => m().nodes.get(id)?.name ?? id).join(", ")}</div>
           </Show>
-          <DrawnAs rows={props.rows} />
+          <props.ctx.kit.DrawnAs rows={props.rows} />
         </div>
       )}
     </Show>
@@ -880,6 +904,47 @@ function ChapterCard(props: { ctx: Ctx; k: number; rows: KeyRow[] }) {
 // ---- Styles ---------------------------------------------------------------------------------------
 
 const fadeIn = stylex.keyframes({ from: { opacity: 0 } });
+
+/** A step's colour by its change (the change tokens). */
+const arrowStroke = stylex.create({
+  added: { stroke: colors.open },
+  modified: { stroke: colors.warn },
+  removed: { stroke: colors.danger },
+  unchanged: { stroke: colors.muted },
+});
+const arrowFill = stylex.create({
+  added: { fill: colors.open },
+  modified: { fill: colors.warn },
+  removed: { fill: colors.danger },
+  unchanged: { fill: colors.muted },
+});
+
+/** The hover cards' words, as the canvas's cards (canvas/Cards.tsx) set them. */
+const card = stylex.create({
+  kind: { color: colors.muted, fontSize: 11.5 },
+  name: { marginBlock: 2, fontSize: 14, fontWeight: 650, overflowWrap: "anywhere" },
+  p: { marginBlock: 4, lineHeight: 1.4, overflowWrap: "anywhere" },
+  changeLine: { borderInlineStartStyle: "solid", borderInlineStartWidth: 3, paddingInlineStart: 8 },
+  small: { color: colors.muted, fontSize: 11.5, lineHeight: 1.4 },
+  badge: { borderRadius: 999, borderStyle: "solid", borderWidth: 1, paddingInline: 6, fontSize: 10.5, fontWeight: 600 },
+  list: { margin: 0, padding: 0, gap: 6, listStyle: "none", display: "flex", flexDirection: "column", marginTop: 4 },
+});
+const badge = stylex.create({
+  added: { borderColor: colors.open, color: colors.open },
+  modified: { borderColor: colors.warn, color: colors.warn },
+  inside: { borderColor: colors.warn, color: colors.warn },
+  removed: { borderColor: colors.danger, color: colors.danger },
+  unchanged: { borderColor: colors.line, color: colors.muted },
+  none: { borderColor: colors.line, color: colors.muted },
+});
+const bar = stylex.create({
+  added: { borderInlineStartColor: colors.open },
+  modified: { borderInlineStartColor: colors.warn },
+  inside: { borderInlineStartColor: colors.warn },
+  removed: { borderInlineStartColor: colors.danger },
+  unchanged: { borderInlineStartColor: colors.line },
+  none: { borderInlineStartColor: colors.line },
+});
 
 const labelTone = stylex.create({
   added: { fill: colors.open, color: colors.open },
