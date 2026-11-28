@@ -28,7 +28,7 @@ import { hiddenBy, parseLines, type Sel } from "./state";
 import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, ui } from "./ui";
 import { colors } from "../tokens.stylex";
 import { touched } from "./canvas/look";
-import { useCanvas } from "./canvas/store";
+import { useCanvas, useLight } from "./canvas/store";
 import { ConflictWalk, LineWalk, PartWalk, PrWalk, PurposeWalk, UnclaimedWalk } from "./Walk";
 
 export function Panel(props: { note?: string; dismiss: () => void }) {
@@ -491,8 +491,13 @@ function PartPanel(props: { n: Node }) {
           <For each={n.responsibilities}>
             {(r) => {
               const users = () => m().usersOf(n.id, r.id);
+              // "Used by N parts": hovering the row lights its users on the canvas and in Path's current column.
+              const lit = useLight();
+              const light = () => {
+                if (users().length) lit.on(users());
+              };
               return (
-                <li data-perf="responsibility">
+                <li data-perf="responsibility" onPointerEnter={light} onPointerLeave={() => lit.off()} onFocusIn={light} onFocusOut={() => lit.off()}>
                   <Fold
                     nested
                     summary={
