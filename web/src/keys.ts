@@ -71,7 +71,11 @@
 // keys, fixed there, as the list's are: the nearest block that way is selected), and `nextLine`
 // and `previousLine` (] and [: the selected part's lines one by one, round it clockwise from
 // twelve o'clock, so a line is reached without a pointer). Space + drag pans, fixed: it's the
-// canvas's own pointer gesture, not a key.
+// canvas's own pointer gesture, not a key. Under the order of actions lens (pr-view/order/) the
+// drawing is the same area: it offers `nextStep` and `previousStep` (j and k: the scenario's
+// steps one by one, opening the chapter or pill a step is folded into), `openFold` (opens or folds
+// the chapter or pill with the focus, splits a lifeline into its children), `outLevel` (folds the
+// pill or chapter round the selected step) and `canvasEscape`.
 //
 // This file is in first-load JS, so it holds only what dispatch needs; the words the hint bar
 // and the overlay show are in Hints.tsx, loaded after first paint.
@@ -128,6 +132,8 @@ export const GITHUB: Readonly<Record<Action, readonly string[]>> = {
   partDown: [],
   nextLine: ["]"],
   previousLine: ["["],
+  nextStep: ["j"],
+  previousStep: ["k"],
   help: ["?", "Ctrl+?"],
 };
 
@@ -190,6 +196,8 @@ export const WHERE: Readonly<Record<Action, readonly Area[]>> = {
   partDown: ["canvas"],
   nextLine: ["canvas"],
   previousLine: ["canvas"],
+  nextStep: ["canvas"],
+  previousStep: ["canvas"],
   help: ANYWHERE,
 };
 
