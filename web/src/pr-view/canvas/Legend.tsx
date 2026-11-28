@@ -4,7 +4,7 @@
 // browser. It lists only the styles the current drawing uses (key.ts), each row a sample in the
 // real style, its words and a count. Hovering a row fades everything not drawn in that style;
 // clicking pins it (until clicked again, another row is clicked, or Escape), and the pinned row
-// stays highlighted.
+// stays highlighted. Path shows the same key over its columns, with its own rows (path/key.ts).
 import * as stylex from "@stylexjs/stylex";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { colors, fonts, graph } from "../../tokens.stylex";
@@ -37,12 +37,13 @@ export function useKeyRows() {
   return useCanvas().rows;
 }
 
-export function Legend(props: { hover: (id: string | undefined) => void; pin: () => string | undefined; setPin: (id: string | undefined) => void }) {
+/** `rows`: the key's rows, the canvas's unless given (Path's). */
+export function Legend(props: { hover: (id: string | undefined) => void; pin: () => string | undefined; setPin: (id: string | undefined) => void; rows?: () => KeyRow[] }) {
   const c = useCanvas();
   const [open, setOpen] = createSignal(readOpen());
   const sections = createMemo(() => {
     const out: { name: string; rows: KeyRow[] }[] = [];
-    for (const r of c.rows()) {
+    for (const r of (props.rows ?? c.rows)()) {
       const last = out.at(-1);
       if (last?.name === r.section) last.rows.push(r);
       else out.push({ name: r.section, rows: [r] });

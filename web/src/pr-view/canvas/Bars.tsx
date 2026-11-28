@@ -1,6 +1,8 @@
-// The canvas's controls. The toolbar above it (shared with Path, slice 10): Lens, Show, Colour by,
+// The canvas's controls. The toolbar above it (shared with Path, #184): Lens, Show, Colour by,
 // Boxes' two slots, Outlines, the Lines menu, and the no-lines grid's toggle; each a view-wide
-// setting in the URL, replacing its history entry (slice 7). The bar under it: ← Back (saying
+// setting in the URL, replacing its history entry (slice 7). Above Path, Boxes is greyed (Path
+// draws none) and the no-lines toggle is Path's own row; Path's "N lines hidden by Lines" opens
+// the Lines menu. The bar under it: ← Back (saying
 // what it undoes) and Start over. The zoom bar, floating over the canvas's bottom right: − / + /
 // Fit and Fold to groups.
 //
@@ -8,7 +10,7 @@
 // "Code view at ‹part› ›" for the selected part; in the code view left from the fold, "← Back to
 // ‹place›", which returns to the fold as it was.
 import * as stylex from "@stylexjs/stylex";
-import { createMemo, createSignal, For, onSettled, Show, type Element } from "solid-js";
+import { createMemo, createSignal, For, onSettled, Show, type Accessor, type Element } from "solid-js";
 import type { Edge } from "../../bindings/analysis";
 import { colors, fonts } from "../../tokens.stylex";
 import { useNav } from "../nav";
@@ -23,16 +25,24 @@ const WHEN_WORD = { runtime: "Run time", build: "Build", test: "Tests" } as cons
 const KINDS = ["call", "data", "event"] as const;
 const KIND_WORD = { call: "Calls", data: "Data", event: "Events" } as const;
 
-export function Toolbar() {
+/** The Lines menu's open state, when its owner opens it too (Path's note). */
+export interface MenuOpen {
+  open: Accessor<boolean>;
+  setOpen: (open: boolean) => void;
+}
+
+/** `path`: above Path, whose `lines` open the Lines menu, and whose `counted` lines its counts are of. */
+export function Toolbar(props: { path?: boolean; lines?: MenuOpen; counted?: Accessor<readonly Edge[]> }) {
   const nav = useNav();
   const c = useCanvas();
   const m = () => nav.model();
   const st = () => c.settings();
   const boxes = (own: string, outside: string) => nav.set("boxes", `${own},${outside}`);
-  /** Under the fold, Show and Boxes don't apply: greyed, saying why. */
-  const folded = () => c.mode().kind === "fold";
+  /** Under the fold, Show and Boxes don't apply: greyed, saying why. Path applies Show, and draws no boxes. */
+  const folded = () => !props.path && c.mode().kind === "fold";
+  const noBoxes = () => (props.path ? PATH_NO_BOXES : folded() ? BOXES_IGNORED : undefined);
   return (
-    <div {...stylex.attrs(s.bar)} role="toolbar" aria-label="What the canvas draws" data-perf="canvas-toolbar">
+    <div {...stylex.attrs(s.bar)} role="toolbar" aria-label={props.path ? "What Path lists" : "What the canvas draws"} data-perf={props.path ? "path-toolbar" : "canvas-toolbar"}>
       <Picker label="Lens" perf="lens" value={nav.state().lens === "order" ? "modules" : st().lens} onChange={(v) => nav.set("lens", v === "modules" ? undefined : v)}>
         <For each={LENSES}>
           {(l) => (
@@ -52,12 +62,12 @@ export function Toolbar() {
       </Picker>
       <span {...stylex.attrs(s.group)} role="group" aria-label="Boxes">
         <span {...stylex.attrs(s.label)}>Boxes</span>
-        <Picker label="Own parts" perf="boxes-own" small value={st().own ?? "none"} disabled={folded() ? BOXES_IGNORED : undefined} onChange={(v) => boxes(v, st().outside ?? "none")}>
+        <Picker label="Own parts" perf="boxes-own" small value={st().own ?? "none"} disabled={noBoxes()} onChange={(v) => boxes(v, st().outside ?? "none")}>
           <option value="folder">Folder</option>
           <For each={facetsFor(m(), "inside-")}>{(f) => <option value={f.id}>{f.name}</option>}</For>
           <option value="none">None</option>
         </Picker>
-        <Picker label="Outside" perf="boxes-outside" small value={st().outside ?? "none"} disabled={folded() ? BOXES_IGNORED : undefined} onChange={(v) => boxes(st().own ?? "none", v)}>
+        <Picker label="Outside" perf="boxes-outside" small value={st().outside ?? "none"} disabled={noBoxes()} onChange={(v) => boxes(st().own ?? "none", v)}>
           <For each={facetsFor(m(), "outside-")}>{(f) => <option value={f.id}>{f.name}</option>}</For>
           <option value="none">None</option>
         </Picker>
@@ -66,8 +76,8 @@ export function Toolbar() {
         <option value="none">None</option>
         <For each={facetsFor(m())}>{(f) => <option value={f.id}>{f.name}</option>}</For>
       </Picker>
-      <LinesMenu />
-      <Show when={c.scene().lonely.length > 0 || c.showLonely()}>
+      <LinesMenu open={props.lines} counted={props.counted} />
+      <Show when={!props.path && (c.scene().lonely.length > 0 || c.showLonely())}>
         <button type="button" {...stylex.attrs(ui.button)} aria-pressed={c.showLonely() ? "true" : "false"} data-perf="show-lonely" onClick={() => c.setShowLonely(!c.showLonely())}>
           {c.showLonely() ? "Hide" : "Show"} {c.scene().lonely.length} {c.scene().lonely.length === 1 ? "part" : "parts"} with no lines
         </button>
@@ -77,6 +87,7 @@ export function Toolbar() {
 }
 
 const BOXES_IGNORED = "Boxes are ignored under the purpose's fold; they return when you leave it";
+const PATH_NO_BOXES = "Path draws no boxes; they're the canvas's";
 
 /** A picker; `disabled` greys it, saying why. */
 function Picker(props: { label: string; perf: string; value: string; small?: boolean; disabled?: string; onChange: (v: string) => void; children: Element }) {
@@ -95,10 +106,12 @@ function Picker(props: { label: string; perf: string; value: string; small?: boo
  * with the connections it draws at this level. Data flow fixes Kind to lines with `data`, shown
  * greyed.
  */
-function LinesMenu() {
+function LinesMenu(props: { open?: MenuOpen; counted?: Accessor<readonly Edge[]> }) {
   const nav = useNav();
   const c = useCanvas();
-  const [open, setOpen] = createSignal(false);
+  const [own, setOwn] = createSignal(false);
+  const open = () => (props.open ? props.open.open() : own());
+  const setOpen = (v: boolean) => (props.open ? props.open.setOpen(v) : setOwn(v));
   let root!: HTMLDivElement;
   const st = () => c.settings();
   /** The connections a value would draw at this level: the lens's lines with it whose ends are drawn apart (in the no-lines grid too). */
@@ -110,7 +123,7 @@ function LinesMenu() {
       const a = sc.wouldHold(e.from), b = sc.wouldHold(e.to);
       return a !== undefined && b !== undefined && a !== b;
     };
-    const es = m.a.edges.filter((e) => lensHas(e, st().lens, m) && drawnApart(e));
+    const es = props.counted ? props.counted() : m.a.edges.filter((e) => lensHas(e, st().lens, m) && drawnApart(e));
     const when = new Map<string, number>(), kind = new Map<string, number>();
     for (const e of es) {
       if (st().lens === "data" || st().lines.kind.has(e.kind)) when.set(e.when, (when.get(e.when) ?? 0) + 1);

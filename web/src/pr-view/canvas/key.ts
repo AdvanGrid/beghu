@@ -34,7 +34,7 @@ export interface KeyRow {
   trunks: ReadonlySet<string>;
 }
 
-const CHANGE_ROW: Record<ChangeKey, string> = {
+export const CHANGE_ROW: Record<ChangeKey, string> = {
   added: "Added",
   modified: "Changed",
   inside: "Changed inside: a part within it changed",
