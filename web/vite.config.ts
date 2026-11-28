@@ -149,6 +149,16 @@ function onlyAssets(): Plugin {
 }
 
 /**
+ * highlight.js's core, in a chunk group of its own (it was one already), so Rolldown gives its
+ * runtime (a few helpers: highlight.js's CommonJS wrapper, a module namespace's object) a tiny
+ * chunk of its own. Left in the chunk of the first module needing a helper, the runtime sat in
+ * highlight.js's core, and the PR view loaded all of it (8 KB) once Path (#184), its own chunk,
+ * imported the canvas from the view's chunk: the router's import of the view then needs a
+ * namespace object.
+ */
+const HLJS_CORE = { name: "hljs", test: /[\\/]highlight\.js[\\/](es|lib)[\\/]core\.js$/ };
+
+/**
  * Keeps first-load JS in one file. Everything the entry reaches through static imports goes in
  * the entry chunk, so only code reached solely through a dynamic import (the issue panel, the
  * router's forms support) is split off. Without this, Rolldown hoists the code those lazy chunks
@@ -276,6 +286,6 @@ export default defineConfig({
     // Every target supports <link rel="modulepreload">: no polyfill in first-load JS.
     modulePreload: { polyfill: false },
     manifest: true,
-    rolldownOptions: { output: { postBanner: banner, codeSplitting: { groups: [{ name: "index", test: firstLoad.test }] } } },
+    rolldownOptions: { output: { postBanner: banner, codeSplitting: { groups: [{ name: "index", test: firstLoad.test }, HLJS_CORE] } } },
   },
 });
