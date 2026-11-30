@@ -62,7 +62,12 @@ CI runs all of these; run them before you commit:
   deployers verify the image against (`docs/deploy.md`, "The published image"): don't rename it
   or add a trigger
 - The browser suite, against a running stack: `./dev-ctl start --scale 1k`, then
-  `npm --prefix web run e2e` (set `DEV_APP_PORT` as for `./dev-ctl` if you changed it)
+  `npm --prefix web run e2e` (set `DEV_APP_PORT` as for `./dev-ctl` if you changed it). It runs in
+  Chromium, and the PR view's phone specs also in WebKit (`phone-webkit`, iOS Safari's stand-in):
+  `npx playwright install --with-deps chromium webkit` in `web/`, as CI does. A host without
+  WebKit's system libraries runs the phone specs in Chromium's mobile emulation (`phone`) and
+  leaves `phone-webkit` to CI. A real iPhone (Safari) and Android phone, in both themes, stay a
+  manual check on the PR view's build checklist (#186)
 
 ## Rules
 

@@ -431,7 +431,8 @@ jobs:
           [ "$code" = 1 ] && grep -q '^beghu: ' err.txt
 
   e2e:
-    # Playwright on full Chromium (new headless mode) against the ./dev-ctl stack in fixture mode.
+    # Playwright on full Chromium (new headless mode) against the ./dev-ctl stack in fixture mode,
+    # and on WebKit for the PR view's phone specs (phone-webkit, iOS Safari's stand-in).
     # The stale-page specs (back-forward, accounts, deploy) turn the back-forward cache on
     # (web/e2e/bfcache.ts); deploy.spec.ts builds the web app twice through ./dev-ctl deploy.
     runs-on: ubuntu-latest
@@ -456,8 +457,8 @@ jobs:
           npm --prefix web ci --ignore-scripts
           npm --prefix tools/dev-ctl ci --ignore-scripts
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install Chromium and WebKit
+        run: npx playwright install --with-deps chromium webkit
         working-directory: web
 
       - name: Start the stack

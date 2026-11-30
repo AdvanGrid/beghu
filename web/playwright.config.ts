@@ -1,7 +1,8 @@
 // The browser suite: full Chromium (new headless mode) against a running `./dev-ctl` stack in
-// fixture mode. Start it first (`./dev-ctl start --scale 1k`); BEGHU_APP_URL points at its app
+// fixture mode, and WebKit for the PR view's phone specs (`phone-webkit`, iOS Safari's stand-in).
+// Start it first (`./dev-ctl start --scale 1k`); BEGHU_APP_URL points at its app
 // (default http://localhost:5173, or set DEV_APP_PORT as for ./dev-ctl).
-import { defineConfig } from "@playwright/test";
+import { defineConfig, devices } from "@playwright/test";
 
 const app = process.env.BEGHU_APP_URL ?? `http://localhost:${process.env.DEV_APP_PORT ?? 5173}`;
 
@@ -20,7 +21,7 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [
-    { name: "browser", testIgnore: /(live|held|held-restore|held-detail|relationships|relationship-writes|tree|focus|writes|edits|markdown-style|media|pickers|repos|sync|prs|analyse|pr-view|canvas|purposes|path|order|lost-access|moves|create|roles|prefs|deploy)\.spec\.ts$/ },
+    { name: "browser", testIgnore: /(live|held|held-restore|held-detail|relationships|relationship-writes|tree|focus|writes|edits|markdown-style|media|pickers|repos|sync|prs|analyse|pr-view|canvas|purposes|path|order|phone|touch|lost-access|moves|create|roles|prefs|deploy)\.spec\.ts$/ },
     // The specs that edit (live.spec.ts with held.spec.ts, held-restore.spec.ts and held-detail.spec.ts,
     // relationships.spec.ts with relationship-writes.spec.ts, tree.spec.ts and focus.spec.ts, writes.spec.ts with
     // markdown-style.spec.ts, edits.spec.ts and media.spec.ts, pickers.spec.ts, repos.spec.ts,
@@ -64,13 +65,20 @@ export default defineConfig({
     { name: "purposes", testMatch: /purposes\.spec\.ts$/, dependencies: ["canvas"], timeout: 60_000, workers: 1 },
     // path.spec.ts reads tomsj's analysis of #191 (cases served on the way in), and order.spec.ts
     // the same (v1 served on the way in); neither changes anything of the stack's, so they run
-    // beside each other and lost-access, and moves waits for all three.
+    // beside each other, the phone's and lost-access, and moves waits for them all.
     { name: "path", testMatch: /\/path\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1 },
     { name: "order", testMatch: /\/order\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1 },
     { name: "lost-access", testMatch: /lost-access\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000 },
+    // The PR view on a phone (#186), at iPhone 13's size with touch: phone.spec.ts in Chromium's
+    // mobile emulation, and again in WebKit (iOS Safari's engine); and touch at desktop width,
+    // touch.spec.ts, in Chromium (its touch events are DevTools'). Each only reads tomsj's analysis
+    // of #191, beside path and order.
+    { name: "phone", testMatch: /\/phone\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { viewport: devices["iPhone 13"].viewport, isMobile: true, hasTouch: true } },
+    { name: "phone-webkit", testMatch: /\/phone\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { ...devices["iPhone 13"], channel: undefined } },
+    { name: "touch", testMatch: /\/touch\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { hasTouch: true } },
     // Deletes and transfers fixture issues for good (until `./dev-ctl reset`), and renames a
     // label every tab shows: alone, after the rest but create and prefs.
-    { name: "moves", testMatch: /moves\.spec\.ts$/, dependencies: ["lost-access", "path", "order"], timeout: 60_000, workers: 1 },
+    { name: "moves", testMatch: /moves\.spec\.ts$/, dependencies: ["lost-access", "path", "order", "phone", "phone-webkit", "touch"], timeout: 60_000, workers: 1 },
     // Makes new issues, which every tab's lists take in, and archives a repo, which changes what
     // every tab's create form offers: after the rest but prefs, alone.
     { name: "create", testMatch: /create\.spec\.ts$/, dependencies: ["moves"], timeout: 60_000, workers: 1 },
