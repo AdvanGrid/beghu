@@ -130,6 +130,8 @@ pub(crate) fn seed(tx: &Transaction) -> rusqlite::Result<()> {
         }
     }
     crate::pulls::seed_recorded(tx)?;
+    // The fixture's body history, for Diff mode to show.
+    crate::history::seed(tx)?;
     Ok(())
 }
 

@@ -55,6 +55,13 @@ export const LABEL: Record<Action, string> = {
   nextStep: "Select the next step",
   previousStep: "Select the previous step",
   help: "All keys",
+  diff: "Diff on / off",
+  fromOlder: "Older end: older",
+  fromNewer: "Older end: newer",
+  toOlder: "Newer end: older",
+  toNewer: "Newer end: newer",
+  nextChange: "Next change",
+  previousChange: "Previous change",
 };
 
 /** The keys that write: dimmed while writes are paused (a banner shows), as their buttons are. */
@@ -75,7 +82,8 @@ const LIST_QUICK: Action[] = ["next", "previous", "scrollDown", "scrollUp", "col
 const QUICK: Record<"page" | "list" | "panel" | "composer" | "editor" | "lightbox" | "text" | "canvas", Action[]> = {
   page: LIST_QUICK,
   list: LIST_QUICK,
-  panel: ["next", "previous", "scrollDown", "scrollUp", "labels", "assignees", "milestone", "comment", "editTitle", "closeReopen", "imageOpen", "focusIssue", "toList", "help"],
+  // Diff mode's change keys are on offer only while it's on.
+  panel: ["next", "previous", "scrollDown", "scrollUp", "labels", "assignees", "milestone", "comment", "editTitle", "closeReopen", "diff", "nextChange", "previousChange", "imageOpen", "focusIssue", "toList", "help"],
   lightbox: ["imageClose"],
   canvas: ["nextStep", "previousStep", "openFold", "nextLine", "outLevel", "zoomIn", "zoomOut", "zoomFit", "canvasEscape", "help"],
   // Only bindings with Ctrl or Cmd work while typing.
@@ -111,6 +119,7 @@ const PICKER: Syntax[] = [
 const SECTIONS: { name: string; areas: Area[]; actions: Action[]; own?: Syntax[] }[] = [
   { name: "List", areas: ["list", "page"], actions: ["next", "previous", "scrollDown", "scrollUp", "first", "last", "collapse", "expand", "openIssue", "create", "toggleMode", "focusIssue"] },
   { name: "Issue", areas: ["panel"], actions: ["scrollDown", "scrollUp", "labels", "assignees", "milestone", "blockedBy", "blocking", "relatesTo", "comment", "editTitle", "closeReopen", "imageOpen", "toList"] },
+  { name: "Diff", areas: ["panel"], actions: ["diff", "fromOlder", "fromNewer", "toOlder", "toNewer", "nextChange", "previousChange"] },
   { name: "Image", areas: ["lightbox"], actions: ["imageClose"] },
   { name: "PR view's canvas", areas: ["canvas"], actions: ["partLeft", "partRight", "partUp", "partDown", "nextLine", "previousLine", "nextStep", "previousStep", "openFold", "outLevel", "zoomIn", "zoomOut", "zoomReset", "zoomFit", "canvasEscape"] },
   { name: "Comment box", areas: ["composer"], actions: ["send", "openIssue"] },

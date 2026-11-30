@@ -1,4 +1,4 @@
--- The beghu CLI's sign-ins and credentials (migration 0014).
+-- The beghu CLI's sign-ins and credentials (migration 0015).
 
 -- A new `beghu login`. Logins past their expiry go first, so a dead one's code can come again.
 -- name: prune_cli_logins :exec
