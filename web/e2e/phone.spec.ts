@@ -62,6 +62,12 @@ async function steadyView(page: Page) {
   return last;
 }
 const height = async (page: Page) => Number(await drawer(page).getAttribute("data-height"));
+/** Waits for the drawer to finish gliding: its box as tall as its height (plus its top border). It
+ * glides up from nothing as the view first draws, so its tabs aren't where they'll be until then. */
+const drawerAtRest = (page: Page) =>
+  expect
+    .poll(async () => Math.abs((await drawer(page).boundingBox())!.height - (await height(page))) <= 1.5, { intervals: [50, 100, 100, 250] })
+    .toBe(true);
 
 async function signIn(page: Page): Promise<void> {
   await page.goto("/auth/login?login=tomsj");
@@ -73,6 +79,7 @@ async function open(page: Page, search = ""): Promise<void> {
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   await expect(drawer(page)).toBeVisible();
   await settled(page);
+  await drawerAtRest(page);
 }
 
 /** The centre of a drawn item's visible face, on the page. */
@@ -430,6 +437,9 @@ test("the drawer drags by a tab and by its handle, a finger's drag never a tab s
   const finger = (type: "touchStart" | "touchMove" | "touchEnd", p?: { x: number; y: number }) =>
     cdp.send("Input.dispatchTouchEvent", { type, touchPoints: p ? [{ x: p.x, y: p.y, id: 0 }] : [] });
   const drag = async (from: { x: number; y: number }, toY: number) => {
+    // The finger lands on what drags the drawer: its handle or its tabs.
+    const on = await page.evaluate((p) => !!document.elementFromPoint(p.x, p.y)?.closest('[data-perf="phone-grip"], [role="tablist"]'), from);
+    expect(on, "the drag starts on the drawer's handle or tabs").toBe(true);
     await finger("touchStart", from);
     for (let i = 1; i <= 10; i++) await finger("touchMove", { x: from.x, y: from.y + ((toY - from.y) * i) / 10 });
     await finger("touchEnd");
@@ -439,7 +449,7 @@ test("the drawer drags by a tab and by its handle, a finger's drag never a tab s
   await drag({ x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 }, 40);
   await expect.poll(() => height(page)).toBeGreaterThanOrEqual(vh - 44 - 56 - 1);
   await expect(page.locator('[data-perf="phone-tab-elements"]')).toHaveAttribute("aria-selected", "true");
-  await page.waitForTimeout(300); // the drawer's height glides
+  await drawerAtRest(page);
   // Down by the handle: 150 px.
   const grip = (await page.locator('[data-perf="phone-grip"]').boundingBox())!;
   await drag({ x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 }, vh - 60);
