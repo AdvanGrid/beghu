@@ -7,9 +7,9 @@
 // the whole key; Drawn as at the end of Details; the order of actions with time running across,
 // its bar inside the screen, its key folded behind Key and saying "double-tap", and the map
 // fitted again on leaving it; the map at its fit from its first frame on a load, with no glide;
-// no app header or key-hint bar, and a way out to the PR while the view loads, fails or has no
-// analysis; and at 720 px the desktop view, unchanged, a block opened on either side of it
-// staying open.
+// Start over under View wherever there's something to start over from; no app header or key-hint
+// bar, and a way out to the PR while the view loads, fails or has no analysis; and at 720 px the
+// desktop view, unchanged, a block opened on either side of it staying open.
 //
 // The projects run it at a phone's size with touch: `phone` in Chromium's mobile emulation and
 // `phone-webkit` in WebKit (iPhone 13's viewport), as iOS Safari's stand-in
@@ -749,6 +749,41 @@ test("the order of actions' key starts folded behind Key, unremembered, and says
   await page.touchscreen.tap(at!.x, at!.y);
   await page.touchscreen.tap(at!.x, at!.y);
   await expect(page.locator(`[data-perf="split-chip"][data-id="${attr(at!.id)}"]`)).toBeVisible();
+});
+
+test("Start over is under View wherever there's something to start over from, and says why it's disabled at the start", async ({ page }) => {
+  await open(page);
+  const startOver = elements(page).locator('[data-perf="phone-start-over"]');
+  const why = elements(page).locator('[data-perf="phone-start-over-why"]');
+  // At the start: disabled, saying why.
+  await expect(startOver).toBeDisabled();
+  await expect(why).toBeVisible();
+  await expect(startOver).toHaveAttribute("aria-describedby", (await why.getAttribute("id"))!);
+  // A block opened: the drawer is about it, and View is under its list, Start over enabled.
+  await tapItem(page, CHANGED);
+  await settled(page);
+  await expect(elements(page)).toHaveAttribute("data-level", "group");
+  await expect(elements(page).locator('[data-perf="phone-view"]')).toHaveCount(1);
+  await expect(startOver).toBeEnabled();
+  await expect(why).toHaveCount(0);
+  // A part picked inside it: still there.
+  const box = (await page.locator(`[data-perf="group-block"][data-item^="box:changed:"]:not([hidden] *)`).first().getAttribute("data-item"))!;
+  await tapItem(page, box);
+  await settled(page);
+  await expect(item(page, box)).toHaveAttribute("aria-expanded", "true");
+  await expect(elements(page).locator('[data-perf="phone-view"]')).toHaveCount(1);
+  await expect(startOver).toBeEnabled();
+  // Start over from there: everything folded to groups again, and the whole drawing fitted.
+  await startOver.scrollIntoViewIfNeeded();
+  await startOver.tap();
+  await settled(page);
+  await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator('[data-perf="block"]:not([hidden] *):not([data-grid])')).toHaveCount(0);
+  await steadyView(page);
+  await expectFitted(page);
+  // Nothing to start over from now: View goes from a list that isn't the PR's or a purpose's.
+  if ((await elements(page).getAttribute("data-level")) === "pr") await expect(startOver).toBeDisabled();
+  else await expect(elements(page).locator('[data-perf="phone-view"]')).toHaveCount(0);
 });
 
 test("at 720 px and wider the desktop view is unchanged; below it, the phone's, the selection kept", async ({ page }) => {
