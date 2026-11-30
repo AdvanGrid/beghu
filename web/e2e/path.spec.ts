@@ -6,7 +6,13 @@
 // restored from a link, and Back and Forward; the Lines menu hiding lines, with the column's
 // note; a purpose as the root (its stops in walk order, then the rest folded, dots, the parts that
 // don't serve it faded and last, its lines in its colour); the unclaimed parts; a partly drawn
-// part's rest row; the PR's top-level parts without purposes; the key; and both themes.
+// part's rest row; the PR's top-level parts without purposes; the key; and both themes. And the
+// review's (#203): a setting's change keeping the URL's trail; users counted by the line's owner,
+// as the column lists them under the Lines menu; the columns as named groups, focus after a pick;
+// stepping through the panel's "used by" users; layout A's order whatever the canvas draws; old
+// IDs forwarded on the trail (a cold link, Show it); `path=` typed and encoded for any ID; a
+// hover a cut took away; the Lines menu's counts by what the current column hangs on; `path=`
+// only when worth restoring; the tabs' panel and arrow keys.
 //
 // v2 has no written stops, and no partly drawn part: those come from v2 edited on the way in, or
 // a hand-written case, served as #191's graph (analyses.ts).
@@ -16,7 +22,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
-import { committed, serve } from "./analyses";
+import { committed, GRAPH, serve, serveNewer } from "./analyses";
 
 type Json = Record<string, any>;
 const V2 = committed("v2");
@@ -40,6 +46,27 @@ const lineTo = (page: Page, col: number, node: string) => stage(page).locator(`[
 const columns = async (page: Page) => Number(await stage(page).getAttribute("data-columns"));
 const nodesIn = (page: Page, col: number) => cards(page, col).evaluateAll((els) => els.filter((e) => (e as HTMLElement).dataset.kind === "part").map((e) => (e as HTMLElement).dataset.node!));
 const yOf = async (l: Locator) => Number(await l.getAttribute("data-y"));
+const crumbs = (page: Page) => page.locator('[data-perf="path-crumb"]');
+
+/** Every string in `a` that's exactly `from` (but a `kind`'s), as `to`: an ID renamed throughout. */
+function rename(a: Json, from: string, to: string): void {
+  const walk = (x: unknown): unknown => {
+    if (Array.isArray(x)) return x.map(walk);
+    if (x && typeof x === "object") {
+      for (const [k, v] of Object.entries(x)) (x as Json)[k] = k === "kind" ? v : walk(v);
+      return x;
+    }
+    return x === from ? to : x;
+  };
+  walk(a);
+}
+
+/** A line like `like` (an existing one's shape), from `from` to `to`, using `uses`. */
+function addLine(a: Json, like: string, from: string, to: string, uses: string, when = "runtime"): Json {
+  const e = { ...structuredClone(a.edges.find((x: Json) => x.id === like)), id: `e2e:${from}->${to}:${uses}:${when}`, from, to, uses, when };
+  a.edges.push(e);
+  return e;
+}
 
 async function signIn(context: BrowserContext, login = "tomsj"): Promise<Page> {
   const page = await context.newPage();
@@ -99,7 +126,7 @@ test("Picks add columns beside each other, each starting level with the card it 
   // count of 8), starting level with it: the staircase.
   const src = card(page, 1, "crates-analysis-db.src");
   await face(src).click();
-  await expect.poll(() => param(page, "path")).toBe("pr,purpose:analysis-run,crates-analysis-db.src");
+  await expect.poll(() => param(page, "path")).toBe("pr,purpose:analysis-run,part:crates-analysis-db.src");
   expect(param(page, "sel")).toBe("part:crates-analysis-db.src");
   expect(await columns(page)).toBe(3);
   await expect(src).toHaveAttribute("data-picked", "");
@@ -133,7 +160,7 @@ test("Picks add columns beside each other, each starting level with the card it 
   const xOf = (l: Locator) => l.evaluate((el) => (el as HTMLElement).style.getPropertyValue("--x"));
   const x1 = await xOf(cards(page, 1).first());
   await face(card(page, 1, "crates-server.src.analyses.runs")).click();
-  await expect.poll(() => param(page, "path")).toBe("pr,purpose:analysis-run,crates-server.src.analyses.runs");
+  await expect.poll(() => param(page, "path")).toBe("pr,purpose:analysis-run,part:crates-server.src.analyses.runs");
   expect(await columns(page)).toBe(3);
   expect(await yOf(cards(page, 1).first())).toBe(top);
   expect(await xOf(cards(page, 1).first())).toBe(x1);
@@ -142,15 +169,16 @@ test("Picks add columns beside each other, each starting level with the card it 
   // Explored cards keep their ✓.
   await expect(card(page, 1, "crates-analysis-db.src")).toHaveAttribute("data-seen", "");
 
-  // The trail: its first crumb goes back to the PR, with nothing picked.
+  // The trail: its first crumb goes back to the PR, with nothing picked: no `path` at all, as
+  // that's where Path starts with none.
   await page.locator('[data-perf="path-crumb"][data-crumb="0"]').click();
-  await expect.poll(() => param(page, "path")).toBe("pr");
+  await expect.poll(() => param(page, "path")).toBeNull();
   expect(param(page, "sel")).toBeNull();
   expect(await columns(page)).toBe(1);
   await expect(purposeCard(page, 0, "purpose:analysis-run")).toHaveAttribute("data-seen", "");
   // Back walks the picks, as the panel's trail does.
   await page.goBack();
-  await expect.poll(() => param(page, "path")).toBe("pr,purpose:analysis-run,crates-server.src.analyses.runs");
+  await expect.poll(() => param(page, "path")).toBe("pr,purpose:analysis-run,part:crates-server.src.analyses.runs");
   expect(await columns(page)).toBe(3);
   expect(param(page, "sel")).toBe("part:crates-server.src.analyses.runs");
 });
@@ -171,7 +199,7 @@ test("From the PR to any part: the whole system's top-level parts, then each one
     await expect.poll(() => param(page, "sel")).toBe(`part:${chain[k]}`);
     if (k < chain.length - 1) await expect(stage(page).locator(`[data-perf="path-head"][data-col="${k + 2}"]`).first()).toHaveText(new RegExp(`^Inside ${nodeOf(V2, chain[k]!).name}`, "i"));
   }
-  expect(param(page, "path")).toBe(`pr,system,${chain.join(",")}`);
+  expect(param(page, "path")).toBe(`pr,system,${chain.map((c) => `part:${c}`).join(",")}`);
   expect(await columns(page)).toBe(chain.length + 2);
   await expect(panel(page).locator("h2").first()).toHaveText(nodeOf(V2, chain.at(-1)!).name);
 });
@@ -183,7 +211,7 @@ test("A part's card lists its responsibilities; picking one gives a column of th
   await expect(cards(page, 0)).toHaveCount(1);
   expect(param(page, "path")).toBeNull();
   await face(card(page, 0, "crates-analysis-db.src")).click();
-  await expect.poll(() => param(page, "path")).toBe("part:crates-analysis-db.src,crates-analysis-db.src");
+  await expect.poll(() => param(page, "path")).toBe("part:crates-analysis-db.src,part:crates-analysis-db.src");
 
   // The panel's "used by N parts": hovering the row lights the users' cards in the current
   // column (crates-server holds them all), and fades the rest.
@@ -275,7 +303,7 @@ test("Tab switches keep the selection: Path restarts at one it doesn't show; the
 
 test("path= from a link restores the trail, its picks and its ✓; a pick the analysis doesn't have cuts it there", async ({ context }) => {
   const page = await signIn(context);
-  await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=pr,purpose:analysis-run,crates-analysis-db.src");
+  await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=pr,purpose:analysis-run,part:crates-analysis-db.src");
   expect(await columns(page)).toBe(3);
   await expect(purposeCard(page, 0, "purpose:analysis-run")).toHaveAttribute("data-picked", "");
   await expect(card(page, 1, "crates-analysis-db.src")).toHaveAttribute("data-picked", "");
@@ -285,14 +313,14 @@ test("path= from a link restores the trail, its picks and its ✓; a pick the an
   // The last column is in view.
   await expect(cards(page, 2).first()).toBeInViewport();
 
-  await open(page, "?tab=path&path=pr,purpose:analysis-run,no-such-part");
+  await open(page, "?tab=path&path=pr,purpose:analysis-run,part:no-such-part");
   expect(await columns(page)).toBe(2);
   await expect(page.locator('[data-perf="path-crumb"]')).toHaveCount(2);
 });
 
 test("The Lines menu: Path leaves hidden lines out, and the column ends with how many, which opens the menu", async ({ context }) => {
   const page = await signIn(context);
-  await open(page, "?tab=path&sel=part:crates-analysis&path=part:crates-analysis,crates-analysis");
+  await open(page, "?tab=path&sel=part:crates-analysis&path=part:crates-analysis,part:crates-analysis");
   const w = subtree(V2, "crates-analysis");
   const crossing = V2.edges.filter((e: Json) => w.has(e.from) !== w.has(e.to) && isCode(V2, e.from) && isCode(V2, e.to));
   const hidden = (on: string[]) => crossing.filter((e: Json) => !on.includes(e.when)).length;
@@ -347,7 +375,7 @@ test("A purpose as the root: its stops in walk order, then the rest folded; dots
   // A pick keeps the purpose as the root: the parts that serve it first, the rest faded and last
   // in each section, their lines faint; the others' lines take its colour.
   await face(upload).click();
-  await expect.poll(() => param(page, "path")).toBe("purpose:analysis-run,crates-server.src.analyses.upload");
+  await expect.poll(() => param(page, "path")).toBe("purpose:analysis-run,part:crates-server.src.analyses.upload");
   expect(param(page, "sel")).toBe("part:crates-server.src.analyses.upload");
   const faded = card(page, 1, "crates-analysis");
   await expect(faded).toHaveAttribute("data-faded", "");
@@ -369,6 +397,9 @@ test("The unclaimed parts: Path's first column lists them, each with its reason;
   const us = V2.unclaimed.map((u: Json) => u.node);
   expect(await nodesIn(page, 0)).toEqual(us);
   await expect(card(page, 0, us[0])).toHaveAttribute("title", V2.unclaimed[0].reason);
+  // Not only in a tooltip: its bottom line and its name for a screen reader.
+  await expect(card(page, 0, us[0])).toContainText(V2.unclaimed[0].reason);
+  await expect(face(card(page, 0, us[0]))).toHaveAttribute("aria-label", new RegExp(`serves no purpose: ${V2.unclaimed[0].reason.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
   await expect(page.locator('[data-perf="path-crumb"]')).toHaveText([`${us.length} changed parts serve no purpose`]);
 
   await open(page, "?tab=path");
@@ -386,7 +417,7 @@ test("A partly drawn part: inside it, its modules, then a rest row, 'N folders n
     nodeOf(x, "crates-server").drawn = { partial: true, folders: 40 };
   });
   const n = nodeOf(a, "crates-server");
-  await open(page, "?tab=path&sel=part:crates-server&path=part:crates-server,crates-server");
+  await open(page, "?tab=path&sel=part:crates-server&path=part:crates-server,part:crates-server");
   const kids = a.nodes.filter((x: Json) => x.parent === "crates-server").map((x: Json) => x.id);
   await expect(stage(page).locator('[data-perf="path-head"][data-col="1"]').first()).toHaveText(new RegExp(`Inside ${n.name} \\(${kids.length}\\)`, "i"));
   const rest = stage(page).locator('[data-perf="path-card"][data-col="1"][data-kind="rest"]');
@@ -424,7 +455,7 @@ test("With no purposes, the PR's first column is its top-level parts in layout A
 
 test("The key lists only what Path draws, and hovering a row fades the rest", async ({ context }) => {
   const page = await signIn(context);
-  await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=pr,purpose:analysis-run,crates-analysis-db.src");
+  await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=pr,purpose:analysis-run,part:crates-analysis-db.src");
   const legend = page.locator('[data-perf="path"] [data-perf="legend"]');
   await expect(legend).toBeVisible();
   const ids = await legend.locator('[data-perf="legend-row"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.row!));
@@ -433,6 +464,8 @@ test("The key lists only what Path draws, and hovering a row fades the rest", as
   expect(ids).toContain("line:serves");
   expect(ids).not.toContain("trunk");
   expect(ids.some((x) => x.startsWith("column:"))).toBe(false);
+  // Path shows no labels on hover: a line's are the panel's, once selected.
+  await expect(legend.locator('[data-perf="legend-row"][data-row="line:labels"]')).toContainText("No labels: select a line");
   await legend.locator('[data-perf="legend-row"][data-row="seen"]').hover();
   await expect(card(page, 1, "crates-analysis-db.src")).toHaveAttribute("data-lit", "");
   await expect(card(page, 2, "crates-server")).not.toHaveAttribute("data-lit", "");
@@ -449,7 +482,7 @@ test("Both themes: Path's ground, cards, lines and trail take their tokens' ligh
   const rgb = (hex: string) => `rgb(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)})`;
   for (const [i, scheme] of (["light", "dark"] as const).entries()) {
     await page.emulateMedia({ colorScheme: scheme });
-    await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=part:crates-analysis-db.src,crates-analysis-db.src");
+    await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=part:crates-analysis-db.src,part:crates-analysis-db.src");
     expect(await page.locator('[data-perf="path"]').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(rgb(halves("graph", "canvas")[i]!));
     // An added part's card: the added edge.
     expect(await card(page, 0, "crates-analysis-db.src").evaluate((el) => getComputedStyle(el).borderTopColor)).toBe(rgb(halves("colors", "open")[i]!));
@@ -460,4 +493,331 @@ test("Both themes: Path's ground, cards, lines and trail take their tokens' ligh
     for (const st of strokes) expect([rgb(halves("graph", "line")[i]!), rgb(halves("graph", "lineQuiet")[i]!)]).toContain(st);
     expect(await page.locator('[data-perf="path-crumb"]').last().evaluate((el) => getComputedStyle(el).color)).toBe(rgb(halves("colors", "fg")[i]!));
   }
+});
+
+test("A setting's change keeps the URL's trail: a line kind turned off cuts the columns there, and turned back on brings them back", async ({ context }) => {
+  const page = await signIn(context);
+  // crates-server is one of crates-analysis-db.src's far ends by calls alone.
+  const trail = "part:crates-analysis-db.src,part:crates-analysis-db.src,part:crates-server";
+  await open(page, `?tab=path&sel=part:crates-server&path=${trail}`);
+  expect(await columns(page)).toBe(3);
+  await page.locator('[data-perf="path"] [data-perf="lines-menu"]').click();
+  const calls = page.locator('[data-perf="path"] [data-perf="lines-option"][data-value="call"] input');
+  await calls.uncheck();
+  await expect.poll(() => param(page, "lines")).not.toBeNull();
+  await expect.poll(() => columns(page)).toBe(2);
+  await expect(card(page, 1, "crates-server")).toHaveCount(0);
+  // The URL keeps the trail and the selection: Path didn't restart.
+  expect(param(page, "path")).toBe(trail);
+  expect(param(page, "sel")).toBe("part:crates-server");
+  await calls.check();
+  await expect.poll(() => columns(page)).toBe(3);
+  await expect(card(page, 1, "crates-server")).toHaveAttribute("data-picked", "");
+  expect(param(page, "path")).toBe(trail);
+  // So does the lens: Data flow and back.
+  await page.keyboard.press("Escape");
+  await page.locator('[data-perf="path"] [data-perf="picker-lens"]').selectOption("data");
+  await expect.poll(() => param(page, "lens")).toBe("data");
+  expect(param(page, "path")).toBe(trail);
+  await page.locator('[data-perf="path"] [data-perf="picker-lens"]').selectOption("modules");
+  await expect.poll(() => columns(page)).toBe(3);
+});
+
+test("A responsibility's users are counted by the line's owner, as the panel counts them: a parent and its child sharing an ID each keep their own; the count is what the column lists under Lines", async ({ context }) => {
+  const page = await signIn(context);
+  // crates-analysis-db and its src both have a responsibility `store`; every recorded line names
+  // src's. Two more name the crate's own, one a test line the Lines menu hides by default.
+  const like = "e.crate-server.src.analyses.runs.to.crate-analysis-db";
+  await serve(page, "v2", (x) => {
+    addLine(x, like, "crates-server.src.accounts", "crates-analysis-db", "store");
+    addLine(x, like, "crates-server.src.auth", "crates-analysis-db", "store", "test");
+  });
+  await open(page, "?tab=path&sel=part:crates-analysis-db&path=part:crates-analysis-db,part:crates-analysis-db");
+  const own = card(page, 0, "crates-analysis-db").locator('[data-perf="path-resp"][data-resp="store"]');
+  // Its own two, not src's eight under it: one listed, one line hidden by Lines.
+  await expect(own).toContainText("1 user · 1 hidden ›");
+  const ref = panel(page).locator('[data-perf="walk-reference"] details').first();
+  if ((await ref.getAttribute("open")) === null) await ref.locator("> summary").click();
+  await expect(panel(page).locator('[data-perf="responsibility"] [data-perf="used-by"]')).toHaveText("· used by 2 parts");
+  await own.click();
+  await expect.poll(() => param(page, "path")).toBe("part:crates-analysis-db,uses:crates-analysis-db/store");
+  expect(await nodesIn(page, 1)).toEqual(["crates-server.src.accounts"]);
+  await expect(stage(page).locator('[data-perf="path-hidden"][data-col="1"]')).toHaveText("1 line hidden by Lines ›");
+  // Tests shown: both, the count with them.
+  await stage(page).locator('[data-perf="path-hidden"][data-col="1"]').click();
+  await page.locator('[data-perf="path"] [data-perf="lines-option"][data-value="test"] input').check();
+  await expect(own).toContainText("2 users ›");
+  expect((await nodesIn(page, 1)).sort()).toEqual(["crates-server.src.accounts", "crates-server.src.auth"]);
+  await expect(stage(page).locator('[data-perf="path-hidden"][data-col="1"]')).toHaveCount(0);
+
+  // src's `store` keeps its eight, as the panel says.
+  await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=part:crates-analysis-db.src,part:crates-analysis-db.src");
+  await expect(card(page, 0, "crates-analysis-db.src").locator('[data-perf="path-resp"][data-resp="store"]')).toContainText("8 users ›");
+});
+
+test("Each column is a group named by its headings and what it hangs off; headings are headings; after a pick, focus moves to the new column's first card", async ({ context }) => {
+  const page = await signIn(context);
+  await open(page, "?tab=path");
+  const run = purposeOf(V2, "purpose:analysis-run");
+  // A column's group is a zero-size frame its rows are placed from: there, if not "visible".
+  await expect(page.getByRole("group", { name: `Column 1: Purposes (${tops.length}), at All purposes` })).toBeAttached();
+  await expect(page.getByRole("heading", { level: 3, name: `Purposes (${tops.length})` })).toBeVisible();
+  // By keyboard: the purpose's card, Enter.
+  await face(purposeCard(page, 0, "purpose:analysis-run")).focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => param(page, "path")).toBe("pr,purpose:analysis-run");
+  await expect(face(cards(page, 1).first())).toBeFocused();
+  await expect(page.getByRole("group", { name: new RegExp(`^Column 2: .*, from ${run.name}$`) })).toBeAttached();
+  // And again, from another card: the next column's first card has focus.
+  await face(card(page, 1, "crates-analysis-db.src")).focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => columns(page)).toBe(3);
+  await expect(face(cards(page, 2).first())).toBeFocused();
+  await expect(face(cards(page, 2).first())).toBeInViewport();
+  const name = `${nodeOf(V2, "crates-analysis-db").name} › ${nodeOf(V2, "crates-analysis-db.src").name}`;
+  await expect(page.getByRole("group", { name: new RegExp(`^Column 3: Lines from ${nodeOf(V2, "crates-analysis-db.src").name} \\(\\d+\\).*, from ${name}$`) })).toBeAttached();
+  // A pick by pointer moves it too: into the new column.
+  await card(page, 2, "crates-server").locator('[data-perf="path-face"]').click();
+  await expect.poll(() => columns(page)).toBe(4);
+  await expect(page.locator('[data-perf="path-column"][data-col="3"] :focus')).toHaveCount(1);
+});
+
+test("The panel's used by: a click selects the first user and keeps the row lit; the row and ‹ › step through the users, wrapping; × or another pick ends it", async ({ context }) => {
+  const page = await signIn(context);
+  await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=part:crates-analysis-db.src,uses:crates-analysis-db.src/store");
+  // The users in the panel's order (the lines' order).
+  const users = [...new Set<string>(V2.edges.filter((e: Json) => e.uses === "store" && e.to === "crates-analysis-db.src").map((e: Json) => e.from))];
+  const ref = panel(page).locator('[data-perf="walk-reference"] details').first();
+  if ((await ref.getAttribute("open")) === null) await ref.locator("> summary").click();
+  const row = panel(page).locator('[data-perf="responsibility"]', { hasText: nodeOf(V2, "crates-analysis-db.src").responsibilities.find((r: Json) => r.id === "store").text });
+  await row.locator('[data-perf="used-by"]').click();
+  await expect.poll(() => param(page, "sel")).toBe(`part:${users[0]}`);
+  // The row, lit above the user's panel; Path keeps its trail (the users are its column), all of them lit.
+  const step = panel(page).locator('[data-perf="used-by-step"]');
+  await expect(step.locator('[data-perf="used-by-row"]')).toContainText(`used by ${users.length} parts`);
+  await expect(step.locator('[data-perf="used-by-at"]')).toHaveText(`1 of ${users.length}`);
+  await expect(panel(page).locator("h2").first()).toHaveText(nodeOf(V2, users[0]!).name);
+  expect(param(page, "path")).toBe("part:crates-analysis-db.src,uses:crates-analysis-db.src/store");
+  for (const u of users) await expect(card(page, 1, u)).toHaveAttribute("data-lit", "");
+  // A click on the row: the next; ›, the next again; ‹ back; ‹ from the first wraps to the last.
+  await step.locator('[data-perf="used-by-row"]').click();
+  await expect.poll(() => param(page, "sel")).toBe(`part:${users[1]}`);
+  await expect(step.locator('[data-perf="used-by-at"]')).toHaveText(`2 of ${users.length}`);
+  await step.locator('[data-perf="used-by-next"]').click();
+  await expect.poll(() => param(page, "sel")).toBe(`part:${users[2]}`);
+  await step.locator('[data-perf="used-by-prev"]').click();
+  await step.locator('[data-perf="used-by-prev"]').click();
+  await step.locator('[data-perf="used-by-prev"]').click();
+  await expect.poll(() => param(page, "sel")).toBe(`part:${users.at(-1)}`);
+  await expect(step.locator('[data-perf="used-by-at"]')).toHaveText(`${users.length} of ${users.length}`);
+  // ×: it ends, the selection stays, nothing's lit.
+  await step.locator('[data-perf="used-by-stop"]').click();
+  await expect(step).toHaveCount(0);
+  expect(param(page, "sel")).toBe(`part:${users.at(-1)}`);
+  await expect(card(page, 1, users[0]!)).not.toHaveAttribute("data-lit", "");
+  // Another pick ends it too.
+  await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=part:crates-analysis-db.src,uses:crates-analysis-db.src/store");
+  if ((await ref.getAttribute("open")) === null) await ref.locator("> summary").click();
+  await row.locator('[data-perf="used-by"]').click();
+  await expect(step).toBeVisible();
+  await face(card(page, 1, users[3]!)).click();
+  await expect(step).toHaveCount(0);
+});
+
+test("Layout A's order: the whole system's column lists each heading's parts as layout A draws them, whatever the canvas draws now; its card counts what it lists", async ({ context }) => {
+  const page = await signIn(context);
+  // v2 without purposes: the canvas draws layout A, and Path's first column is its parts.
+  await serve(page, "v2", (x) => {
+    x.purposes = [];
+    x.unclaimed = [];
+  });
+  await open(page, "");
+  const plain = async () => {
+    const out: Record<string, string[]> = {};
+    let head = "";
+    for (const el of await stage(page).locator('[data-col="0"]:is([data-perf="path-head"], [data-perf="path-card"][data-kind="part"])').all()) {
+      if ((await el.getAttribute("data-perf")) === "path-head") out[(head = (await el.textContent())!.replace(/ \(\d+\)$/, ""))] = [];
+      else out[head]!.push((await el.getAttribute("data-node"))!);
+    }
+    return out;
+  };
+  // The canvas's top-level blocks, top to bottom then left to right.
+  const drawn: { id: string; x: number; y: number }[] = [];
+  for (const el of await viewport(page).locator("[data-item]").all()) {
+    const id = (await el.getAttribute("data-item"))!;
+    if (nodeOf(V2, id)?.parent !== "system") continue;
+    const b = (await el.boundingBox())!;
+    drawn.push({ id, x: b.x, y: b.y });
+  }
+  drawn.sort((a, b) => a.y - b.y || a.x - b.x);
+  await page.locator('[data-perf="tab-path"]').click();
+  await expect(stage(page)).toBeVisible();
+  const asA = await plain();
+  expect(Object.keys(asA).length).toBeGreaterThan(1);
+  for (const ids of Object.values(asA)) expect(ids).toEqual(drawn.map((d) => d.id).filter((id) => ids.includes(id)));
+
+  // v2 itself: the canvas draws the fold, and the whole system's column keeps layout A's order.
+  await page.unroute(GRAPH);
+  await open(page, "?tab=path");
+  const sys = stage(page).locator('[data-perf="path-card"][data-col="0"][data-kind="system"]');
+  await face(sys).click();
+  await expect.poll(() => columns(page)).toBe(2);
+  const listed = await nodesIn(page, 1);
+  await expect(sys).toContainText(`${listed.length} top-level parts, as the canvas lays them out`);
+  const order = Object.values(asA).flat();
+  const byHead: Record<string, string[]> = {};
+  let head = "";
+  for (const el of await stage(page).locator('[data-col="1"]:is([data-perf="path-head"], [data-perf="path-card"][data-kind="part"])').all()) {
+    if ((await el.getAttribute("data-perf")) === "path-head") byHead[(head = (await el.textContent())!)] = [];
+    else byHead[head]!.push((await el.getAttribute("data-node"))!);
+  }
+  for (const ids of Object.values(byHead)) expect(ids.filter((id) => order.includes(id))).toEqual(order.filter((id) => ids.includes(id)));
+});
+
+test("Old IDs on the trail go where the analysis carried them, one step: a cold link's, and across Show it", async ({ context }) => {
+  const page = await signIn(context);
+  // v2 merged crates-server.src.media into crates-server.src.
+  const merged = V2.carried.find((c: Json) => c.was === "crates-server.src.media");
+  expect(merged.now).toEqual(["crates-server.src"]);
+  await open(page, "?tab=path&sel=part:crates-server.src.media&path=pr,system,part:crates-server,part:crates-server.src.media");
+  expect(await columns(page)).toBe(4);
+  await expect(card(page, 2, "crates-server.src")).toHaveAttribute("data-picked", "");
+  await expect.poll(() => param(page, "sel")).toBe("part:crates-server.src");
+  await expect(crumbs(page).last()).toHaveText(`${nodeOf(V2, "crates-server").name} › ${nodeOf(V2, "crates-server.src").name}`);
+  // The next pick writes the new ID.
+  await face(card(page, 3, "crates-server.src.analyses")).click();
+  await expect.poll(() => param(page, "path")).toBe("pr,system,part:crates-server,part:crates-server.src,part:crates-server.src.analyses");
+  // As a root too.
+  await open(page, "?tab=path&sel=part:crates-server.src.media&path=part:crates-server.src.media,part:crates-server.src.media");
+  expect(await columns(page)).toBe(2);
+  await expect(card(page, 0, "crates-server.src")).toHaveAttribute("data-picked", "");
+
+  // Show it: a newer analysis that renamed the picked part.
+  const page2 = await context.newPage();
+  await page2.setViewportSize({ width: 1500, height: 950 });
+  await serveNewer(page2, "v2", (x) => {
+    rename(x, "crates-analysis-db.src", "crates-analysis-db.lib");
+    x.carried.push({ kind: "renamed", was: "crates-analysis-db.src", now: ["crates-analysis-db.lib"], cause: "correction", reason: "test rename", claims: [] });
+  });
+  await open(page2, "?tab=path&sel=part:crates-analysis-db.src&path=pr,purpose:analysis-run,part:crates-analysis-db.src");
+  expect(await columns(page2)).toBe(3);
+  const pill = page2.locator('[data-perf="newer"]');
+  await expect(pill).toBeVisible({ timeout: 20_000 });
+  await pill.getByRole("button", { name: "Show it" }).click();
+  await expect.poll(() => param(page2, "sel")).toBe("part:crates-analysis-db.lib");
+  await expect(card(page2, 1, "crates-analysis-db.lib")).toHaveAttribute("data-picked", "");
+  expect(await columns(page2)).toBe(3);
+  expect(param(page2, "path")).toBe("pr,purpose:analysis-run,part:crates-analysis-db.src");
+});
+
+test("path= is typed and encoded: parts named system, unclaimed, purpose:… and uses:…, and IDs with , ~ / %, all read back as themselves", async ({ context }) => {
+  const page = await signIn(context);
+  const odd = "odd~id/with%2C";
+  const resp = "keep,it~safe/100%";
+  await serve(page, "v2", (x) => {
+    rename(x, "system", "root");
+    rename(x, "crates-dbrt", "system");
+    rename(x, "crates-sqlcheck", "unclaimed");
+    rename(x, "crates-contract", "purpose:not-one");
+    rename(x, "crates-md-ast", "uses:a/b");
+    rename(x, "crates-control-db", odd);
+    nodeOf(x, odd).responsibilities.push({ ...nodeOf(x, odd).responsibilities[0], id: resp, text: "Keeps it safe" });
+    addLine(x, "e.crate-server.src.analyses.runs.to.crate-analysis-db", "crates-server.src.accounts", odd, resp);
+  });
+  for (const id of ["system", "unclaimed", "purpose:not-one", "uses:a/b", odd]) {
+    await open(page, "?tab=path");
+    await face(stage(page).locator('[data-perf="path-card"][data-col="0"][data-kind="system"]')).click();
+    const lonely = stage(page).locator('[data-perf="path-lonely"][data-col="1"]');
+    if ((await card(page, 1, id).count()) === 0) await lonely.click();
+    await face(card(page, 1, id)).click();
+    await expect.poll(() => param(page, "sel")).toBe(`part:${id}`);
+    const path = param(page, "path")!;
+    // A cold link of it: the same columns, the part picked.
+    await page.reload();
+    await expect(stage(page)).toBeVisible();
+    expect(await columns(page)).toBe(3);
+    await expect(card(page, 1, id)).toHaveAttribute("data-picked", "");
+    expect(param(page, "path")).toBe(path);
+  }
+  // Spelled out for the odd one and its responsibility.
+  await card(page, 1, odd).locator(`[data-perf="path-resp"][data-resp="${attr(resp)}"]`).click();
+  // A responsibility's pick stands in its part's place on the trail.
+  await expect.poll(() => param(page, "path")).toBe("pr,system,uses:odd%7Eid%2Fwith%252C/keep%2Cit%7Esafe%2F100%25");
+  await page.reload();
+  await expect(stage(page)).toBeVisible();
+  expect(await columns(page)).toBe(3);
+  expect(await nodesIn(page, 2)).toEqual(["crates-server.src.accounts"]);
+  // Malformed entries end the trail where they start, and nothing throws.
+  for (const bad of ["pr,system,uses:a,part:", "pr,system,%E0%A4%A,part:%ZZ", "pr,,system", "nonsense,system"]) {
+    await page.goto(`${VIEW}?tab=path&path=${encodeURIComponent(bad)}`);
+    await expect(stage(page)).toBeVisible();
+    expect(await columns(page)).toBeLessThanOrEqual(2);
+  }
+});
+
+test("A hovered card a cut takes away leaves nothing faded", async ({ context }) => {
+  const page = await signIn(context);
+  await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=part:crates-analysis-db.src,part:crates-analysis-db.src");
+  await card(page, 1, "crates-server").hover();
+  await expect(page.locator('[data-perf="path"]')).toHaveAttribute("style", /--fade: 0\.2/);
+  // The trail's first crumb, by keyboard, with the pointer still where the card was.
+  await page.locator('[data-perf="path-crumb"][data-crumb="0"]').focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => columns(page)).toBe(1);
+  await expect(page.locator('[data-perf="path"]')).toHaveAttribute("style", /--fade: 1/);
+  await expect(stage(page).locator('[data-perf="path-card"][data-lit]')).toHaveCount(0);
+});
+
+test("The Lines menu counts what the current column hangs on: nothing at a purpose, the unclaimed parts or the start; the lines between top-level parts at the whole system", async ({ context }) => {
+  const page = await signIn(context);
+  await open(page, "?tab=path");
+  const menu = page.locator('[data-perf="path"] [data-perf="lines-menu"]');
+  const counts = () => page.locator('[data-perf="path"] [data-perf="lines-count"]').allTextContents();
+  await menu.click();
+  expect((await counts()).every((n) => n === "0")).toBe(true);
+  await menu.click();
+  await face(purposeCard(page, 0, "purpose:analysis-run")).click();
+  await menu.click();
+  expect((await counts()).every((n) => n === "0")).toBe(true);
+  await menu.click();
+  await face(stage(page).locator('[data-perf="path-card"][data-col="0"][data-kind="unclaimed"]')).click();
+  await menu.click();
+  expect((await counts()).every((n) => n === "0")).toBe(true);
+  await menu.click();
+  await face(stage(page).locator('[data-perf="path-card"][data-col="0"][data-kind="system"]')).click();
+  await menu.click();
+  expect(Number(await page.locator('[data-perf="path"] [data-perf="lines-option"][data-value="runtime"] [data-perf="lines-count"]').textContent())).toBeGreaterThan(0);
+  // No column hangs a note on the first: it lists without lines.
+  await expect(stage(page).locator('[data-perf="path-hidden"][data-col="0"]')).toHaveCount(0);
+});
+
+test("path= rides into the canvas's entries only when it's worth restoring; the tabs control real panels and switch with the arrow keys", async ({ context }) => {
+  const page = await signIn(context);
+  await open(page, "?sel=part:crates-analysis-db.src");
+  // Path not shown yet: its panel's there for the tab's aria-controls.
+  await expect(page.locator('[data-perf="tab-path"]')).toHaveAttribute("aria-controls", "pr-view-panel-path");
+  await expect(page.locator("#pr-view-panel-path")).toHaveCount(1);
+  await expect(page.locator("#pr-view-panel-canvas")).toHaveCount(1);
+  await expect(page.locator('[data-perf="tab-path"]')).toHaveAttribute("tabindex", "-1");
+  // The arrow keys, Home and End, from the canvas's tab.
+  await page.locator('[data-perf="tab-canvas"]').focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => param(page, "tab")).toBe("path");
+  await expect(page.locator('[data-perf="tab-path"]')).toBeFocused();
+  await expect(page.locator('[data-perf="tab-path"]')).toHaveAttribute("tabindex", "0");
+  await expect(stage(page)).toBeVisible();
+  // Started at the selection: no trail to keep, so back on the canvas, no `path`.
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(() => param(page, "tab")).toBeNull();
+  await expect(page.locator('[data-perf="tab-canvas"]')).toBeFocused();
+  expect(param(page, "path")).toBeNull();
+  await page.keyboard.press("End");
+  await expect.poll(() => param(page, "tab")).toBe("path");
+  // A pick: a trail worth restoring, which the canvas's entries keep.
+  await face(card(page, 0, "crates-analysis-db.src")).click();
+  await expect.poll(() => param(page, "path")).toBe("part:crates-analysis-db.src,part:crates-analysis-db.src");
+  await page.locator('[data-perf="tab-path"]').focus();
+  await page.keyboard.press("Home");
+  await expect.poll(() => param(page, "tab")).toBeNull();
+  expect(param(page, "path")).toBe("part:crates-analysis-db.src,part:crates-analysis-db.src");
 });
