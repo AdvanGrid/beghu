@@ -5,9 +5,10 @@
 // to the far end; the drawer's heights and tabs; Back through each kind of step, the map's zoom
 // and place restored; a purpose's fold within 8 blocks; the key strip following Colour by, and
 // the whole key; Drawn as at the end of Details; the order of actions with time running across,
-// its bar inside the screen, and the map fitted again on leaving it; no app header or key-hint
-// bar, and a way out to the PR while the view loads, fails or has no analysis; and at 720 px the
-// desktop view, unchanged, a block opened on either side of it staying open.
+// its bar inside the screen, and the map fitted again on leaving it; the map at its fit from its
+// first frame on a load, with no glide; no app header or key-hint bar, and a way out to the PR
+// while the view loads, fails or has no analysis; and at 720 px the desktop view, unchanged, a
+// block opened on either side of it staying open.
 //
 // The projects run it at a phone's size with touch: `phone` in Chromium's mobile emulation and
 // `phone-webkit` in WebKit (iPhone 13's viewport), as iOS Safari's stand-in
@@ -213,6 +214,59 @@ test("the drawer is at half from its first frames on a load, with no glide up to
   await page.locator('[data-perf="phone-grip"]').tap();
   await expect.poll(() => height(page)).toBe(150);
   expect(await glidesSoFar()).toBe(1);
+});
+
+test("the map is at its fit from its first drawn frame on a load, with no glide to it", async ({ page }) => {
+  // From the page's start: the drawing's transform at each frame the map has drawn it.
+  await page.addInitScript(() => {
+    const w = window as unknown as { views: { x: number; y: number; z: number }[]; ticks: number };
+    w.views = [];
+    w.ticks = 0;
+    const tick = () => {
+      w.ticks++;
+      const vp = document.querySelector<HTMLElement>('[data-perf="canvas-viewport"]');
+      const world = document.querySelector<HTMLElement>('[data-perf="canvas-world"]');
+      if (vp?.dataset.drawn && world) {
+        const st = world.style;
+        w.views.push({ x: parseFloat(st.getPropertyValue("--tx")), y: parseFloat(st.getPropertyValue("--ty")), z: Number(st.getPropertyValue("--z")) });
+      }
+      if (w.views.length < 40 && w.ticks < 2000) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.goto(VIEW);
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  // 40 frames is past the glide's 300 ms.
+  await page.waitForFunction(() => (window as unknown as { views: unknown[] }).views.length >= 40);
+  const fitted = await steadyView(page);
+  expect(fitted.z).toBeLessThan(1);
+  const views = await page.evaluate(() => (window as unknown as { views: { x: number; y: number; z: number }[] }).views);
+  // Every drawn frame, the first included, at the fit: no frame at zoom 1, none on the way.
+  for (const v of views) expect({ x: Math.round(v.x), y: Math.round(v.y), z: Number(v.z.toFixed(3)) }).toEqual(fitted);
+  await expectFitted(page);
+  // A later fit still glides: Fit, after an open moved the view.
+  await tapItem(page, CHANGED);
+  const moved = await steadyView(page);
+  expect(moved).not.toEqual(fitted);
+  await page.evaluate(() => {
+    const w = window as unknown as { zs: number[] };
+    w.zs = [];
+    const world = document.querySelector<HTMLElement>('[data-perf="canvas-world"]')!;
+    const tick = () => {
+      w.zs.push(Number(world.style.getPropertyValue("--z")));
+      if (w.zs.length < 30) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.locator('[data-perf="phone-fit"]').tap();
+  await page.waitForFunction(() => (window as unknown as { zs: number[] }).zs.length >= 30);
+  const zs = await page.evaluate(() => (window as unknown as { zs: number[] }).zs);
+  // A frame between the block's zoom and the whole (opened) drawing's: it glided (one is enough,
+  // as a busy host may draw few frames in its 300 ms).
+  const to = (await steadyView(page)).z;
+  expect(to).not.toBeCloseTo(moved.z, 2);
+  const between = zs.filter((z) => z > Math.min(moved.z, to) + 0.001 && z < Math.max(moved.z, to) - 0.001);
+  expect(between.length).toBeGreaterThan(0);
 });
 
 test("a way out to the PR while the view loads, when it fails, and with no analysis yet", async ({ page }) => {
