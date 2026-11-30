@@ -1,0 +1,23 @@
+- Picks add columns beside each other, each starting level with the card it came from; ✓ stays; an earlier pick and the trail cut back
+- From the PR to any part: the whole system's top-level parts, then each one's inside, down to a module
+- A part's card lists its responsibilities; picking one gives a column of the parts that use it; the panel's used-by row lights them
+- Tab switches keep the selection: Path restarts at one it doesn't show; the canvas opens down to one inside a folded block
+- path= from a link restores the trail, its picks and its ✓; a pick the analysis doesn't have cuts it there
+- The Lines menu: Path leaves hidden lines out, and the column ends with how many, which opens the menu
+- A purpose as the root: its stops in walk order, then the rest folded; dots; parts that don't serve it faded and last, their lines faint
+- The unclaimed parts: Path's first column lists them, each with its reason; from the PR, a pick of their row
+- A partly drawn part: inside it, its modules, then a rest row, 'N folders not drawn'
+- With no purposes, the PR's first column is its top-level parts in layout A's order; parts with no lines shown are left out until shown
+- The key lists only what Path draws, and hovering a row fades the rest
+- Both themes: Path's ground, cards, lines and trail take their tokens' light and dark halves
+- A setting's change keeps the URL's trail: a line kind turned off cuts the columns there, and turned back on brings them back
+- A responsibility's users are counted by the line's owner, as the panel counts them: a parent and its child sharing an ID each keep their own; the count is what the column lists under Lines
+- Each column is a group named by its headings and what it hangs off; headings are headings; after a pick, focus moves to the new column's first card
+- The panel's used by: a click selects the first user and keeps the row lit; the row and ‹ › step through the users, wrapping; × or another pick ends it
+- Layout A's order: the whole system's column lists each heading's parts as layout A draws them, whatever the canvas draws now; its card counts what it lists
+- Old IDs on the trail go where the analysis carried them, one step: a cold link's, and across Show it
+- path= is typed and encoded: parts named system, unclaimed, purpose:… and uses:…, and IDs with , ~ / %, all read back as themselves
+- A hovered card a cut takes away leaves nothing faded
+- The Lines menu counts what the current column hangs on: nothing at a purpose, the unclaimed parts or the start; the lines between top-level parts at the whole system
+- path= rides into the canvas's entries only when it's worth restoring; the tabs control real panels and switch with the arrow keys
+- Under the order of actions lens, Path lists what it lists under Modules: the lens picker says so, Boxes stays greyed, the Lines menu is Path's own
