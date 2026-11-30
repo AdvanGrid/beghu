@@ -28,7 +28,7 @@
 // of every tab's list: it runs on its own after analyse.spec.ts (playwright.config.ts).
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
 import { devCtl, status } from "./stack";
 
 test.describe.configure({ mode: "serial" });
@@ -47,6 +47,12 @@ const CLAIMS = "**/api/AdvanGrid/beghu/pulls/191/analysis/*/v*/claims";
 const panel = (page: Page) => page.locator('[data-perf="view-panel"]');
 const note = (page: Page) => page.locator('[data-perf="forward-note"]');
 const selOf = (page: Page) => new URL(page.url()).searchParams.get("sel");
+/**
+ * Opens a responsibility's fold by its start, its mark and words: its summary also holds the
+ * "used by N parts" button (#184), which a click at the middle can land on, depending on how
+ * wide the fonts set the words, and which steps to the first user instead.
+ */
+const openResponsibility = (summary: Locator) => summary.click({ position: { x: 4, y: 4 } });
 
 async function signIn(context: BrowserContext, login: string): Promise<Page> {
   const page = await context.newPage();
@@ -422,7 +428,7 @@ test("The claims failing: every place says so and the counts stay; one Retry rea
   const p = panel(page).locator('[data-perf="part-panel"]');
   // Two places: a question's claims and a responsibility's.
   await p.locator('[data-perf="question"] summary').first().click();
-  await p.locator('[data-perf="responsibility"] summary').first().click();
+  await openResponsibility(p.locator('[data-perf="responsibility"] summary').first());
   const failures = p.locator('[data-perf="claims-failed"]');
   await expect(failures).toHaveCount(2);
   await expect(failures.first()).toContainText("Couldn't load the evidence");
@@ -703,7 +709,7 @@ test("A newer analysis shows a pill, never swaps by itself, and Show it keeps th
   const p1 = panel(survives).locator('[data-perf="part-panel"]');
   await expect(p1).toContainText(kept.summary);
   // A claims place opened, so Show it must put the newer analysis's claims there.
-  await p1.locator('[data-perf="responsibility"] summary').first().click();
+  await openResponsibility(p1.locator('[data-perf="responsibility"] summary').first());
   await expect(p1.locator('[data-perf="responsibility"] [data-perf="claim"]').first()).toBeVisible();
   const above = await context.newPage();
   await open(above, `?sel=purpose:${sub.was.slice("purpose:".length)}`);
@@ -728,7 +734,7 @@ test("A newer analysis shows a pill, never swaps by itself, and Show it keeps th
   await expect(page.locator('[data-perf="block"][data-id="ext-image-hosts"]')).toHaveAttribute("data-selected", "");
   await reference(page);
   const r = panel(page).locator('[data-perf="responsibility"]').first();
-  await r.locator("summary").first().click();
+  await openResponsibility(r.locator("summary").first());
   const und = r.locator('[data-perf="claim"]', { hasText: "couldn't determine" }).first();
   await und.locator("summary").click();
   await expect(und).toContainText("Looked at:");
@@ -763,7 +769,7 @@ test("A newer analysis shows a pill, never swaps by itself, and Show it keeps th
   expect(selOf(survives)).toBe(`part:${kept.id}`);
   await expect(note(survives)).toHaveCount(0);
   await expect(p1.locator('[data-perf="responsibility"]')).toHaveCount(keptNow.responsibilities.length);
-  await p1.locator('[data-perf="responsibility"] summary').first().click();
+  await openResponsibility(p1.locator('[data-perf="responsibility"] summary').first());
   const claimNow = SPLIT.claims.find((c: Json) => c.id === keptNow.responsibilities[0].claims[0]);
   await expect(p1.locator('[data-perf="responsibility"] [data-perf="claim"]').first()).toContainText(claimNow.text);
 
