@@ -400,6 +400,10 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
       go({ ...st(), path, sel: to }, replace);
     },
     set: (key: Replacing, value: string | undefined) => go({ ...st(), [key]: value }, true),
+    setAll: (values, push = false) => {
+      if ("sel" in values) setNote(undefined);
+      go({ ...st(), ...values }, !push);
+    },
   };
   onSettled(() => {
     props.onNav(nav);

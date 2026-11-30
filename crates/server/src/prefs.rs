@@ -96,6 +96,8 @@ actions! {
     PartDown = "partDown",
     NextLine = "nextLine",
     PreviousLine = "previousLine",
+    NextStep = "nextStep",
+    PreviousStep = "previousStep",
     Help = "help",
 }
 

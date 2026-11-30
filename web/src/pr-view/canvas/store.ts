@@ -35,6 +35,7 @@ import { part, type Nav } from "../nav";
 import { drawnFolders } from "../Panel";
 import type { Sel } from "../state";
 import { placeOf, purposesOf, samePlace, selOfPlace, type Place } from "../purposes";
+import { createOrderState, type OrderState } from "../order/state";
 import { FOLD_BUDGET, isFoldOut, planOf, planState, type FoldInput, type FoldPlan } from "./fold";
 import { keyRows, type KeyRow } from "./key";
 import { COLUMNS, sceneOf, topParts, type CanvasState, type FoldArgs, type Scene } from "./scene";
@@ -94,6 +95,8 @@ export interface CanvasStore {
   /** Selects user `at` of a responsibility (wrapping), stepping through them; undefined ends it. */
   step: (s: Stepping | undefined) => void;
   model: Accessor<Model>;
+  /** The order of actions lens's own working state (order/state.ts). */
+  order: OrderState;
 }
 
 /** A responsibility's users being stepped through: its part, its ID, its users, and the one selected. */
@@ -377,6 +380,7 @@ export function createCanvasStore(nav: Nav): CanvasStore {
     light,
     stepping,
     step: stepTo,
+    order: createOrderState(),
     open(id, at) {
       const s = untrack(state);
       if (s.folded.has(id)) {
