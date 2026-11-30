@@ -12,6 +12,10 @@
 //   it opens the line's details in the Details tab and lights its whole route on the map; Go ›
 //   (and the row) moves to the far end.
 // - Anything else (a conflict, a step, a boundary): Path's first column for it, its parts.
+// - Under the order of actions lens the map draws the scenarios, not the blocks: what acts on the
+//   blocks' drawing goes (the PR's blocks, "Open it on the map" and "Fold it on the map", Open
+//   inside), leaving the picks (which the Details tab follows) and View, where the lens changes
+//   back.
 import * as stylex from "@stylexjs/stylex";
 import { createMemo, createSignal, Errored, For, Loading, Match, Show, Switch, type Accessor } from "solid-js";
 import type { Edge } from "../../bindings/analysis";
@@ -32,7 +36,7 @@ import { purposesOf, type Purposes } from "../purposes";
 import { pathOf, type PLine, type Row } from "../path/columns";
 import { rootOf, type Trail } from "../path/trail";
 import { sameSel, type Sel } from "../state";
-import { Analysed } from "../View";
+import type { Analysed } from "../Analysed";
 import type { PhoneCtl } from "./Phone";
 
 /** What the drawer is about. */
@@ -88,14 +92,18 @@ export function selOfItem(sc: Scene, id: string): Sel | undefined {
   return frame?.node ? part(frame.node.id) : undefined;
 }
 
-export function Elements(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail: Accessor<IssueDetail> }) {
+export function Elements(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail: Accessor<IssueDetail>; Analysed: typeof Analysed }) {
+  const nav = useNav();
   const sub = () => props.ctl.subject();
-  const view = () => <ViewSection ctl={props.ctl} graph={props.graph} detail={props.detail} />;
+  const view = () => <ViewSection ctl={props.ctl} graph={props.graph} detail={props.detail} Analysed={props.Analysed} />;
+  const order = () => nav.state().lens === "order";
   return (
     <div {...stylex.attrs(s.list)} data-perf="phone-elements" data-level={sub().kind}>
       <Switch>
         <Match when={sub().kind === "pr"}>
-          <Blocks ctl={props.ctl} />
+          <Show when={!order()}>
+            <Blocks ctl={props.ctl} />
+          </Show>
           {view()}
         </Match>
         <Match when={sub().kind === "purpose" || sub().kind === "unclaimed"}>
@@ -216,6 +224,7 @@ function Rows(props: { ctl: PhoneCtl; rows: readonly Row[]; toggle: (key: string
 /** A block: a group's parts, or an open part's inside; its lines to other blocks; fold or open it on the map. */
 function BlockList(props: { ctl: PhoneCtl; id: string; inside: boolean }) {
   const nav = useNav();
+  const order = () => nav.state().lens === "order";
   const c = useCanvas();
   const m = () => nav.model();
   const group = () => (props.inside ? undefined : c.scene().groups.get(props.id));
@@ -232,6 +241,7 @@ function BlockList(props: { ctl: PhoneCtl; id: string; inside: boolean }) {
         </div>
         <div {...stylex.attrs(s.headName)}>{props.inside ? m().name(props.id) : (group()?.title ?? props.id)}</div>
         <div {...stylex.attrs(s.actions)}>
+          <Show when={!order()}>
           <Show
             when={item() && !item()!.folded}
             fallback={
@@ -243,6 +253,7 @@ function BlockList(props: { ctl: PhoneCtl; id: string; inside: boolean }) {
             <button type="button" {...stylex.attrs(s.button)} data-perf="phone-fold-block" onClick={() => props.ctl.foldBlock(props.id)}>
               Fold it on the map
             </button>
+          </Show>
           </Show>
           <Show when={props.inside}>
             <button type="button" {...stylex.attrs(s.button)} data-perf="phone-details" onClick={() => props.ctl.details(part(props.id))}>
@@ -320,7 +331,7 @@ function PartList(props: { ctl: PhoneCtl; id: string }) {
               <button type="button" {...stylex.attrs(s.button)} data-perf="phone-details" onClick={() => props.ctl.details(part(props.id))}>
                 Details
               </button>
-              <Show when={inside()}>
+              <Show when={inside() && nav.state().lens !== "order"}>
                 <button type="button" {...stylex.attrs(s.button)} data-perf="phone-open-inside" onClick={() => props.ctl.openInside(props.id)}>
                   Open inside ({inside()} {inside() === 1 ? "part" : "parts"})
                 </button>
@@ -401,7 +412,7 @@ function Chip(props: { ctl: PhoneCtl; line: PLine }) {
 }
 
 /** "View": the canvas's toolbar (lens, Show, Colour by, Boxes, Outlines, the Lines menu), Start over, and when the analysis was made. */
-function ViewSection(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail: Accessor<IssueDetail> }) {
+function ViewSection(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail: Accessor<IssueDetail>; Analysed: typeof Analysed }) {
   const c = useCanvas();
   return (
     <>
@@ -418,7 +429,7 @@ function ViewSection(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail: Acc
         <div {...stylex.attrs(s.analysed)}>
           <Errored fallback={null}>
             <Loading fallback={null}>
-              <Analysed graph={props.graph()} detail={props.detail()} />
+              <props.Analysed graph={props.graph()} detail={props.detail()} />
             </Loading>
           </Errored>
         </div>

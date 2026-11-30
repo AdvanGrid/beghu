@@ -62,6 +62,11 @@ export const fonts = stylex.defineVars({
 export const media = stylex.defineConsts({
   /** Below 900 px of viewport the issue panel sits under the list instead of beside it. */
   stacked: "@media (max-width: 899px)",
+  /**
+   * Below 720 px of viewport the PR view is the phone's (#186): pr-view/View.tsx's `matchMedia`
+   * reads this same query, and on the view the app's header and key-hint bar give it the room.
+   */
+  phone: "@media (max-width: 719.98px)",
 });
 
 /**

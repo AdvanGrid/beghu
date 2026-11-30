@@ -4,9 +4,9 @@
 // Elements.tsx) and Details (the desktop panel for the selection, ending with a folded "Drawn as":
 // the hover card's content). There are no Canvas and Path tabs.
 //
-// - The top bar: Back while there's a step to go back to (else "←" to the PR's panel, as the
-//   desktop's top bar), and a title naming what the drawer shows: the whole system, a purpose, a
-//   block, a part, or "Inside ‹part›".
+// - The top bar: "← Back" while there's a step to go back to; the PR's number, always, leading to
+//   its panel (as the desktop's top bar's ← does; "← #‹n›" while there's no Back); and a title
+//   naming what the drawer shows: the whole system, a purpose, a block, a part, or "Inside ‹part›".
 // - The drawer: about 150 px, half the screen, or nearly full. It drags by its handle or its tabs
 //   (a press on a tab becomes a drag once the finger moves; a still tap switches tabs); a tap on
 //   the handle toggles between 150 px and half; a pick opens it to at least half. Picking on the
@@ -18,26 +18,32 @@
 //   or folding a block, Open inside, Up, a jump to Details (a line's chip, a part's Details
 //   button), and a purpose fold. Each entry keeps the map's view, the tab and what the drawer was
 //   about, so Back (the phone's or the top bar's) restores them with the canvas. The settings
-//   (lens, Show, Colour by, Lines) aren't steps, nor is switching tabs by hand.
+//   (lens, Show, Colour by, Lines) aren't steps, nor is switching tabs by hand. A double tap that
+//   opens inside a part is one step with the pick its first tap made: Back goes to before both.
+// - The drawer's tabs are ARIA tabs (one tab stop, the arrow keys, Home and End switch), over one
+//   tab panel; its handle says whether the drawer is up past its peek (`aria-expanded`). Its
+//   foot keeps clear of a phone's home indicator (`env(safe-area-inset-bottom)`).
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createSignal, onSettled, Show, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack, type Accessor } from "solid-js";
 import { useLocation } from "@solidjs/router";
 import type { IssueDetail } from "../../api";
 import type { Graph } from "../../analysis";
 import { parseAt } from "../../at";
 import { colors, fonts } from "../../tokens.stylex";
-import { Canvas, type View } from "../canvas/Canvas";
+import { Canvas, DOUBLE_MS, type View } from "../canvas/Canvas";
 import { useCanvas } from "../canvas/store";
 import { part, useNav } from "../nav";
 import { Panel } from "../Panel";
 import { purposesOf } from "../purposes";
 import { sameSel, type Sel } from "../state";
+import type { Analysed } from "../Analysed";
 import type { PhoneSteps } from "../View";
 import { Elements, subjectTitle, type Subject } from "./Elements";
 import { DrawnAsFold } from "./DrawnAs";
 import { createMap } from "./Map";
 
 export type Tab = "elements" | "details";
+const TABS: readonly Tab[] = ["elements", "details"];
 
 /** The drawer's heights (px): its peek, and how much of the map nearly full leaves. */
 const PEEK = 150;
@@ -60,8 +66,11 @@ export interface PhoneCtl {
   foldBlock: (id: string) => void;
   /** Shows an open block in the drawer: a step. */
   showBlock: (id: string) => void;
-  /** Opens a part with parts inside in place, the drawer showing its inside: a step. */
-  openInside: (part: string) => void;
+  /**
+   * Opens a part with parts inside in place, the drawer showing its inside: a step. A double
+   * tap's (`double`) joins the step its first tap's pick of the part made, if it made one.
+   */
+  openInside: (part: string, double?: boolean) => void;
   /** Out one level from the part the drawer is inside, picking it: a step. */
   up: () => void;
   /** What the drawer is inside of, and its name and the name of what Up goes out to. */
@@ -80,7 +89,11 @@ interface Kept {
   kept?: Subject;
 }
 
-export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor<Graph>; detail: Accessor<IssueDetail>; note?: string; dismiss: () => void }) {
+/**
+ * The phone's view. `Analysed` is the view's (Analysed.tsx), handed over rather than imported, so
+ * this chunk imports nothing back from the view's.
+ */
+export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor<Graph>; detail: Accessor<IssueDetail>; note?: string; dismiss: () => void; Analysed: typeof Analysed }) {
   const nav = useNav();
   const c = useCanvas();
   const m = () => nav.model();
@@ -131,8 +144,11 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
     drawer,
   });
 
+  /** The last pick a tap or a row made a step of: its part, and when. */
+  let picked: { id: string; at: number } | undefined;
   /** Makes what follows a step of its own, the drawer opening to at least half. */
   const step = () => {
+    picked = undefined;
     props.steps.step();
     atLeastHalf();
   };
@@ -172,6 +188,7 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
       step();
       setInside(undefined);
       nav.select(sel);
+      if (sel?.kind === "part" && sel.ids.length === 1) picked = { id: sel.ids[0]!, at: performance.now() };
       map.want({ kind: "centre" });
     },
     openBlock(id) {
@@ -207,8 +224,12 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
       setInside(undefined);
       nav.select(s);
     },
-    openInside(id) {
-      step();
+    openInside(id, double = false) {
+      // The double tap's first tap picked the part, a step of its own just now: this is that
+      // step's too (the selection doesn't change, so the URL doesn't), and Back goes to before it.
+      const joins = double && picked?.id === id && performance.now() - picked.at < 2 * DOUBLE_MS;
+      if (joins) atLeastHalf();
+      else step();
       c.open(id, id);
       setInside(id);
       nav.select(part(id));
@@ -321,6 +342,15 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
     setTab(t);
     atLeastHalf();
   };
+  /** The tabs' keys: the arrows, Home and End move to a tab, switching to it. */
+  const roam = (e: KeyboardEvent) => {
+    const at = TABS.indexOf(tab());
+    const to = e.key === "ArrowRight" ? (at + 1) % TABS.length : e.key === "ArrowLeft" ? (at + TABS.length - 1) % TABS.length : e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : -1;
+    if (to < 0 || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    switchTab(TABS[to]!);
+    document.getElementById(`phone-tab-${TABS[to]!}`)?.focus();
+  };
 
   const title = createMemo(() => subjectTitle(m(), purposesOf(m()), sc(), subject()));
   const pr = () => parseAt(props.where);
@@ -329,18 +359,14 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
   return (
     <div {...stylex.attrs(s.phone)} data-perf="phone">
       <header {...stylex.attrs(s.bar)} data-perf="phone-bar">
-        <Show
-          when={props.steps.canBack()}
-          fallback={
-            <a href={prHref()} {...stylex.attrs(s.back)} aria-label={`Back to ${pr()?.repo}#${pr()?.number}`} data-perf="phone-pr">
-              ← #{pr()?.number}
-            </a>
-          }
-        >
+        <Show when={props.steps.canBack()}>
           <button type="button" {...stylex.attrs(s.back, s.backButton)} data-perf="phone-back" onClick={() => history.back()}>
             ← Back
           </button>
         </Show>
+        <a href={prHref()} {...stylex.attrs(s.back, props.steps.canBack() && s.prQuiet)} aria-label={`Back to ${pr()?.repo}#${pr()?.number}`} data-perf="phone-pr">
+          {props.steps.canBack() ? "" : "← "}#{pr()?.number}
+        </a>
         <span {...stylex.attrs(s.title)} data-perf="phone-title" title={title()}>
           {title()}
         </span>
@@ -354,20 +380,39 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
           data-height={String(drawer())}
         >
           {/* A button, so iOS Safari sends its tap a click. */}
-          <button type="button" {...stylex.attrs(s.grip)} {...grip} onClick={() => (swallow ? (swallow = false) : toggle())} data-perf="phone-grip" aria-label="Drawer height: half or low">
+          <button
+            type="button"
+            {...stylex.attrs(s.grip)}
+            {...grip}
+            onClick={() => (swallow ? (swallow = false) : toggle())}
+            data-perf="phone-grip"
+            aria-label="Drawer height"
+            aria-expanded={drawer() > PEEK + 4 ? "true" : "false"}
+          >
             <span {...stylex.attrs(s.gripBar)} />
           </button>
-          <div {...stylex.attrs(s.tabs)} {...grip} role="tablist" aria-label="Drawer">
-            <button type="button" role="tab" aria-selected={tab() === "elements" ? "true" : "false"} {...stylex.attrs(s.tab, tab() === "elements" && s.tabOn)} data-perf="phone-tab-elements" onClick={() => switchTab("elements")}>
-              Elements
-            </button>
-            <button type="button" role="tab" aria-selected={tab() === "details" ? "true" : "false"} {...stylex.attrs(s.tab, tab() === "details" && s.tabOn)} data-perf="phone-tab-details" onClick={() => switchTab("details")}>
-              Details
-            </button>
+          <div {...stylex.attrs(s.tabs)} {...grip} role="tablist" aria-label="What the drawer shows" onKeyDown={roam}>
+            <For each={TABS}>
+              {(t) => (
+                <button
+                  type="button"
+                  role="tab"
+                  id={`phone-tab-${t}`}
+                  aria-controls="phone-tab-panel"
+                  aria-selected={tab() === t ? "true" : "false"}
+                  tabindex={tab() === t ? 0 : -1}
+                  {...stylex.attrs(s.tab, tab() === t && s.tabOn)}
+                  data-perf={`phone-tab-${t}`}
+                  onClick={() => switchTab(t)}
+                >
+                  {t === "elements" ? "Elements" : "Details"}
+                </button>
+              )}
+            </For>
           </div>
-          <div {...stylex.attrs(s.body)} data-perf="phone-drawer-body">
+          <div {...stylex.attrs(s.body)} role="tabpanel" id="phone-tab-panel" aria-labelledby={`phone-tab-${tab()}`} data-perf="phone-drawer-body">
             <Show when={tab() === "elements"}>
-              <Elements ctl={ctl} graph={props.graph} detail={props.detail} />
+              <Elements ctl={ctl} graph={props.graph} detail={props.detail} Analysed={props.Analysed} />
             </Show>
             <Show when={tab() === "details"}>
               <Panel note={props.note} dismiss={props.dismiss} />
@@ -381,7 +426,9 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
 }
 
 const s = stylex.create({
-  phone: { display: "flex", flexDirection: "column", flexGrow: 1, minHeight: 0, minWidth: 0 },
+  // `manipulation`: no double-tap zoom of the page, so a double tap is the map's (and no 300 ms
+  // wait for it on the drawer's buttons).
+  phone: { display: "flex", flexDirection: "column", flexGrow: 1, touchAction: "manipulation", minHeight: 0, minWidth: 0 },
   bar: {
     gap: 10,
     paddingInline: 12,
@@ -403,6 +450,7 @@ const s = stylex.create({
     whiteSpace: "nowrap",
   },
   backButton: { borderWidth: 0, paddingBlock: 8, paddingInline: 0, backgroundColor: "transparent", cursor: "pointer", fontFamily: fonts.ui },
+  prQuiet: { color: colors.muted, fontSize: 13 },
   title: { overflow: "hidden", fontSize: 15, fontWeight: 650, textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 },
   area: { flexGrow: 1, position: "relative", minHeight: 0 },
   drawer: {
@@ -452,5 +500,5 @@ const s = stylex.create({
     borderBottomWidth: 2,
   },
   tabOn: { color: colors.fg, borderBottomColor: colors.accent, },
-  body: { overscrollBehavior: "contain", flexGrow: 1, minHeight: 0, overflowY: "auto", },
+  body: { overscrollBehavior: "contain", flexGrow: 1, minHeight: 0, overflowY: "auto", paddingBottom: "env(safe-area-inset-bottom)" },
 });
