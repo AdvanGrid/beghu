@@ -4,7 +4,7 @@
 // (Prefs.tsx) uses `LABEL` too.
 import * as stylex from "@stylexjs/stylex";
 import { createSignal, For, Show } from "solid-js";
-import { area, available, deniedWhy, keysIn, touch, type Action, type Area } from "./keys";
+import { area, available, deniedWhy, doesNow, keysIn, touch, type Action, type Area } from "./keys";
 import { showBinding } from "./keyNames";
 import { writesPaused } from "./live";
 import { colors, fonts } from "./tokens.stylex";
@@ -131,7 +131,7 @@ function keysOf(action: Action, where: Area): string[] {
  */
 export function Hints() {
   const offered = (where: Area, actions: Action[]): Syntax[] =>
-    actions.filter((x) => available(x) && keysOf(x, where).length > 0).map((x) => ({ syntax: keysOf(x, where).join(" "), does: LABEL[x], off: off(x) }));
+    actions.filter((x) => available(x) && keysOf(x, where).length > 0).map((x) => ({ syntax: keysOf(x, where).join(" "), does: doesNow(x) ?? LABEL[x], off: off(x) }));
   const quick = (): Syntax[] => {
     const a = area();
     if (a === "filter") return SEARCH;
@@ -214,7 +214,7 @@ function Help() {
                       const off = () => why() !== undefined;
                       return (
                         <tr aria-disabled={off() ? "true" : undefined} title={why()} {...stylex.attrs(off() && s.off)}>
-                          <td {...stylex.attrs(s.does)}>{LABEL[a]}</td>
+                          <td {...stylex.attrs(s.does)}>{doesNow(a) ?? LABEL[a]}</td>
                           <td {...stylex.attrs(s.keys)}>
                             <Show when={keys().length > 0} fallback={<span {...stylex.attrs(s.unbound)}>unbound</span>}>
                               <span {...stylex.attrs(s.chord)}>

@@ -73,9 +73,11 @@
 // twelve o'clock, so a line is reached without a pointer). Space + drag pans, fixed: it's the
 // canvas's own pointer gesture, not a key. Under the order of actions lens (pr-view/order/) the
 // drawing is the same area: it offers `nextStep` and `previousStep` (j and k: the scenario's
-// steps one by one, opening the chapter or pill a step is folded into), `openFold` (opens or folds
-// the chapter or pill with the focus, splits a lifeline into its children), `outLevel` (folds the
-// pill or chapter round the selected step) and `canvasEscape`.
+// steps one by one, opening the chapter or pill a step is folded into), `openFold` (opens what has
+// the focus: a chapter or pill opens or folds, a lifeline splits into its children; what can't
+// open, a step or a lifeline that doesn't split, is selected; Space does the same on them, as on a
+// button), `outLevel` (folds the pill or chapter round the selected step, the selection cleared)
+// and `canvasEscape`.
 //
 // This file is in first-load JS, so it holds only what dispatch needs; the words the hint bar
 // and the overlay show are in Hints.tsx, loaded after first paint.
@@ -507,7 +509,7 @@ export function setKeymap(given: Overrides): Refused[] {
 }
 
 /** One offer of a touchpoint: what its key runs, or why it's refused (reactive; undefined: allowed). */
-type Offer = { run: () => void; seq: number; why: () => string | undefined };
+type Offer = { run: () => void; seq: number; why: () => string | undefined; does?: string };
 
 /** The touchpoints on offer: each action's handlers, the latest last. */
 const handlers = new Map<Action, Offer[]>();
@@ -518,10 +520,11 @@ const changed = () => queueMicrotask(() => setOffered((n) => n + 1));
 
 /**
  * Offers `action`: its key runs `run`, unless `why` gives a reason the account's role doesn't
- * allow it now: then the key refuses (`refusedKey`). The latest offer of an action wins until it's
+ * allow it now: then the key refuses (`refusedKey`). `does` says what it does here, where that
+ * isn't what the hint bar says of it elsewhere. The latest offer of an action wins until it's
  * withdrawn, which happens with the calling component (or by calling the result).
  */
-export function touch(action: Action, run: () => void, why?: () => string | undefined): () => void {
+export function touch(action: Action, run: () => void, why?: () => string | undefined, does?: string): () => void {
   // The reason is read in the offering view's own context and kept in a signal of its own, which
   // is all anyone else (the hint bar) reads: a view whose read failed shows that failure in its
   // own boundary, and it never reaches theirs.
@@ -531,7 +534,7 @@ export function touch(action: Action, run: () => void, why?: () => string | unde
     createEffect(why, (w) => void keep(w));
     reason = kept;
   }
-  const entry: Offer = { run, seq: ++seq, why: reason };
+  const entry: Offer = { run, seq: ++seq, why: reason, does };
   const list = handlers.get(action) ?? [];
   list.push(entry);
   handlers.set(action, list);
@@ -557,6 +560,12 @@ export function available(action: Action): boolean {
 export function deniedWhy(action: Action): string | undefined {
   offered();
   return handlers.get(action)?.at(-1)?.why();
+}
+
+/** What `action`'s latest offer says it does, if it says. Reactive. */
+export function doesNow(action: Action): string | undefined {
+  offered();
+  return handlers.get(action)?.at(-1)?.does;
 }
 
 /** A key the role refused: which action, why, and a count that tells one refusal from the next. */

@@ -25,8 +25,12 @@
 //   Picking another scenario drops a step of the one before from the selection, in the same
 //   entry, so the panel and the drawing always show the same scenario.
 // - **Keys** (the `canvas` area, keys.ts): j / k the next and previous step (opening what holds
-//   it), Enter opens or folds the chapter or pill with the focus or splits the lifeline with it,
-//   Backspace folds the pill or chapter round the selected step, Escape clears the selection.
+//   it). Enter (and Space, as on a button) opens what has the focus, as the canvas's opens a
+//   block: a chapter or pill opens or folds, a lifeline splits into its children; what can't open
+//   (a step, a lifeline that doesn't split) is selected, as a click would. Backspace folds the pill
+//   or chapter round the selected step, as the canvas's folds the frame round its selection; a
+//   chapter or pill isn't a selection, so the selection clears to the scenario and the focus goes
+//   to what folded. Escape clears the selection.
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, type Element } from "solid-js";
 import type { Scenario } from "../../bindings/analysis";
@@ -310,30 +314,43 @@ export function Order(props: { kit: Kit }) {
   };
   touch("nextStep", () => stepTo(1));
   touch("previousStep", () => stepTo(-1));
-  touch("openFold", () => {
+  /** Opens what has the focus: a chapter or pill opens or folds, a lifeline splits; else selects it. */
+  const enter = () => {
     const a = document.activeElement;
-    if (a instanceof SVGGElement && a.dataset.order && frame.contains(a)) {
-      const kind = a.dataset.order;
-      if (kind === "lane") split(a.dataset.id!);
-      else act(a, false);
-    }
-  });
-  touch("outLevel", () => {
-    // Folds the pill, else the chapter, round the selected step; the focus goes to what folded.
-    const s = untrack(seq);
-    const i = untrack(selStep);
-    if (!s || i === undefined) return;
-    const pill = s.rows.find((r) => r.kind === "pill" && r.open && r.steps.includes(i));
-    if (pill) {
-      togglePill(pill.key);
-      queueMicrotask(() => els.get(pill.key)?.focus({ preventScroll: true }));
-      return;
-    }
-    const k = s.rows.find((r) => r.steps.includes(i))?.chapter;
-    if (k === undefined || !s.chaptered || !untrack(open).has(k)) return;
-    toggleChapter(k);
-    queueMicrotask(() => els.get(`c:${k}`)?.focus({ preventScroll: true }));
-  });
+    if (!(a instanceof SVGGElement) || !a.dataset.order || !frame.contains(a)) return;
+    const l = a.dataset.order === "lane" ? untrack(seq)?.lanes.find((x) => x.id === a.dataset.id) : undefined;
+    if (l?.splits) o.toggleSplit(l.id);
+    else act(a, false);
+  };
+  touch("openFold", enter, undefined, "Open or fold a chapter or pill, split a lifeline, or select a step");
+  /** Focuses a target once the drawing has drawn what changed. */
+  const focusSoon = (key: string) => requestAnimationFrame(() => els.get(key)?.focus({ preventScroll: true }));
+  touch(
+    "outLevel",
+    () => {
+      // Folds the pill, else the chapter, round the selected step: neither is a selection, so the
+      // selection clears to the scenario (and a reload keeps the chapter folded); the focus goes
+      // to what folded.
+      const s = untrack(seq);
+      const i = untrack(selStep);
+      if (!s || i === undefined) return;
+      const pill = s.rows.find((r) => r.kind === "pill" && r.open && r.shown && r.steps.includes(i));
+      if (pill) {
+        togglePill(pill.key);
+        nav.select(undefined);
+        focusSoon(pill.key);
+        return;
+      }
+      const k = s.rows.find((r) => r.steps.includes(i))?.chapter;
+      if (k === undefined || !s.chaptered || !untrack(open).has(k)) return;
+      const now = new Set(untrack(open));
+      now.delete(k);
+      show(untrack(scenarioId), now, { sel: undefined }, true);
+      focusSoon(`c:${k}`);
+    },
+    undefined,
+    "Fold the chapter or pill round the step",
+  );
   touch("canvasEscape", () => {
     if (untrack(keyPin) !== undefined) return setKeyPin(undefined);
     nav.select(undefined);
@@ -352,7 +369,7 @@ export function Order(props: { kit: Kit }) {
   const label = createMemo(() => {
     const next = keysFor("nextStep"), prev = keysFor("previousStep"), openK = keysFor("openFold");
     const steps = next && prev ? `${next} and ${prev} step through it` : "";
-    return `The scenario's steps in order${steps ? `: ${steps}` : ""}${openK ? `, ${openK} opens or folds a chapter or pill, or splits a lifeline` : ""}`;
+    return `The scenario's steps in order${steps ? `: ${steps}` : ""}${openK ? `, ${openK} or Space opens or folds a chapter or pill, splits a lifeline, or selects a step` : ""}`;
   });
   /** The one tab stop among the steps: the selected one, else the first drawn. */
   const stop = createMemo(() => {
@@ -386,6 +403,12 @@ export function Order(props: { kit: Kit }) {
           data-perf="order-drawing"
           onClick={onClick}
           onDblClick={onDblClick}
+          onKeyDown={(e) => {
+            // Space on a target is Enter's, as on a button.
+            if (e.key !== " " || e.ctrlKey || e.metaKey || e.altKey || hit(e.target) !== document.activeElement) return;
+            e.preventDefault();
+            enter();
+          }}
           onPointerOver={onOver}
           onPointerMove={onMove}
           onPointerLeave={() => {
@@ -742,7 +765,7 @@ function Head(props: { ctx: Ctx; id: string; splits: boolean; x: number; y: numb
   };
   const words = () => `${top()}${n() ? props.ctx.kit.kindWord(n()!) : "part"}${key() === "none" ? "" : ` · ${CHANGE_WORD[key()]}`}`;
   return (
-    <Target ctx={props.ctx} kind="lane" id={props.id} k={laneKey(props.id)} label={`${words()}: ${n()?.name ?? props.id}${props.splits ? ", double-click to split it into its parts" : ""}`} selected={sel()}>
+    <Target ctx={props.ctx} kind="lane" id={props.id} k={laneKey(props.id)} label={`${words()}: ${n()?.name ?? props.id}${props.splits ? `, ${[keysFor("openFold"), "Space"].filter(Boolean).join(" or ")} splits it into its parts` : ""}`} selected={sel()}>
       <rect x={props.x} y={props.y} width={props.w} height={props.h} rx={6} {...stylex.attrs(s.head, sel() && s.headSel)} />
       <text x={props.x + 10} y={props.y + 17} {...stylex.attrs(s.small, headTone[key()])}>
         {clip(words(), chars())}
@@ -1094,16 +1117,18 @@ const s = stylex.create({
   },
   enter: { animationDuration: { default: "240ms", "@media (prefers-reduced-motion: reduce)": "0s" }, animationFillMode: "backwards", animationName: fadeIn },
   hidden: { opacity: 0, pointerEvents: "none" },
-  target: { outline: "none", cursor: "pointer", },
+  // The focus ring, on each target's own shape (its band, pill, head or step's box): `--ring`, read
+  // by those shapes' strokes.
+  target: { "--ring": { default: null, ":focus-visible": colors.accent }, "--ring-w": { default: null, ":focus-visible": "3" }, outline: "none", cursor: "pointer", },
   faded: { opacity: 0.2 },
-  band: { fill: graph.outsideFill, stroke: { default: colors.line, ":hover": graph.partEdge }, strokeWidth: 1 },
+  band: { fill: graph.outsideFill, stroke: { default: `var(--ring, ${colors.line})`, ":hover": `var(--ring, ${graph.partEdge})` }, strokeWidth: "var(--ring-w, 1)" },
   bandOpen: { fill: graph.part },
   rail: { stroke: graph.partEdge, strokeDasharray: "3 3", strokeWidth: 1.5 },
   railDot: { fill: graph.partEdge },
-  pill: { fill: graph.part, stroke: graph.partEdge, strokeDasharray: "4 3", strokeWidth: 1.4 },
-  head: { fill: graph.part, stroke: graph.partEdge, strokeWidth: 1.2 },
-  headSel: { fill: colors.selected, stroke: colors.accent, strokeWidth: 2 },
-  hitBox: { fill: "transparent" },
+  pill: { fill: graph.part, stroke: `var(--ring, ${graph.partEdge})`, strokeDasharray: "4 3", strokeWidth: "var(--ring-w, 1.4)" },
+  head: { fill: graph.part, stroke: `var(--ring, ${graph.partEdge})`, strokeWidth: "var(--ring-w, 1.2)" },
+  headSel: { fill: colors.selected, stroke: colors.accent, strokeWidth: "var(--ring-w, 2)" },
+  hitBox: { fill: "transparent", stroke: "var(--ring, none)", strokeWidth: "var(--ring-w, 0)" },
   hitSel: { fill: colors.selected },
   arrow: { fill: "none", strokeWidth: 1.8 },
   arrowSel: { strokeWidth: 3 },
