@@ -21,7 +21,11 @@ export type Sample =
   | { kind: "line"; changed?: boolean; dashed?: boolean; dotted?: boolean; thick?: boolean; both?: boolean; tone?: number }
   | { kind: "trunk" }
   | { kind: "area"; area: "column" | "changed" | "frame" | "box" | "shared" | "grid" }
-  | { kind: "ring"; colour?: number; more?: boolean };
+  | { kind: "ring"; colour?: number; more?: boolean }
+  | { kind: "lifeline" }
+  | { kind: "arrow"; change?: "added" | "modified" | "removed" | "unchanged"; loop?: boolean }
+  | { kind: "pill" }
+  | { kind: "chapter" };
 
 export interface KeyRow {
   id: string;

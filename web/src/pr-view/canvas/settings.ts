@@ -9,8 +9,9 @@
 //   Kind is fixed to them (shown greyed). Every kind of part.
 // - External connections: lines that touch an outside system, a store or a person, and lines
 //   crossing a boundary; parts on no boundary-crossing line are faded.
-// - Order of actions is slice 11's: the toolbar lists it disabled, and a URL naming it draws
-//   Modules and services.
+// - Order of actions (#185, order/): the Canvas tab draws the scenarios' sequence view in the
+//   canvas's place. The canvas's own settings stay as they were (its lens reads Modules and
+//   services underneath, for the panel), and the toolbar greys what doesn't apply.
 //
 // Show applies at the top level: the whole system; the change and what it connects to (the
 // changed group's parts, and every part a drawn line joins to one); or changed parts only.
@@ -21,12 +22,12 @@ import { parseLines, type Lines, type ViewState } from "../state";
 
 export type Lens = "modules" | "data" | "external";
 
-/** The lens picker's choices, in order. Order of actions comes with slice 11. */
+/** The lens picker's choices, in order. */
 export const LENSES: readonly { id: string; name: string; disabled?: boolean }[] = [
   { id: "modules", name: "Modules and services" },
   { id: "data", name: "Data flow" },
   { id: "external", name: "External connections" },
-  { id: "order", name: "Order of actions", disabled: true },
+  { id: "order", name: "Order of actions" },
 ];
 
 export type ShowWhat = "all" | "reach" | "changed";

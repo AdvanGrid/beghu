@@ -35,8 +35,14 @@
 // a button named by its face (kind, change, name) and, if it opens, the key that opens it
 // (`aria-expanded` false; true on an open frame, box or column), `aria-current` while selected; a
 // line is named by its ends.
+//
+// Under the order of actions lens (#185) the Canvas tab draws the scenarios' sequence view
+// (order/Order.tsx, its own chunk, loaded when the lens is picked) under the same toolbar, in the
+// drawing's place; the canvas's state waits in its store, as it was.
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createProjection, createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createProjection, createSignal, Errored, For, lazy, Loading, onCleanup, onSettled, Show, untrack } from "solid-js";
+import { ChunkFailed } from "../../router";
+import { ui } from "../ui";
 import { keysIn, touch, type Action } from "../../keys";
 import { showBinding } from "../../keyNames";
 import { colors, fonts, graph } from "../../tokens.stylex";
@@ -45,9 +51,11 @@ import type { P, Rect } from "../layout/types";
 import type { Model } from "../model";
 import { part, useNav } from "../nav";
 import type { Sel } from "../state";
-import { Cards, type Hover } from "./Cards";
+import { Cards, DrawnAs, Placed, type Hover } from "./Cards";
+import type { Kit } from "../order/Order";
+import { scenarioOf, stepWhen } from "../order/state";
 import { Legend, useKeyRows } from "./Legend";
-import { changeKey, faceOf, fillOf, ringsOf, titleOf, CHANGE_WORD, type ChangeKey, type Face } from "./look";
+import { changeKey, faceOf, fillOf, kindWord, ringsOf, sizeLine, titleOf, CHANGE_WORD, type ChangeKey, type Face } from "./look";
 import { arrow, countAt, rounded, tipOf } from "./paths";
 import type { DLine, Item, Scene } from "./scene";
 import { useCanvas } from "./store";
@@ -123,7 +131,46 @@ interface Looks {
   openKeys: () => string;
 }
 
+/**
+ * The order of actions lens: its own chunk, loaded when the lens is picked. It takes what it uses
+ * of the view's chunk as one `kit` (order/Order.tsx `Kit`), never importing it back.
+ */
+const Order = lazy(
+  () =>
+    import("../order/Order").catch((e: unknown) => {
+      throw new ChunkFailed(`can't load the order of actions: ${String(e)}`);
+    }),
+  { export: "Order" },
+);
+
+/** The Canvas tab: the canvas's drawing, or under the order of actions lens, the sequence view. */
 export function Canvas() {
+  const nav = useNav();
+  const kit: Kit = { nav, canvas: useCanvas(), Legend, Placed, DrawnAs, changeKey, kindWord, sizeLine, scenarioOf, stepWhen };
+  return (
+    <Show when={nav.state().lens === "order"} fallback={<Drawing />}>
+      <div {...stylex.attrs(s.canvas)} data-perf="canvas">
+        <Toolbar />
+        <Errored
+          fallback={(_err, reset) => (
+            <p {...stylex.attrs(ui.p, ui.muted, s.orderFailed)} role="alert" data-perf="order-failed">
+              Couldn't load the order of actions ·{" "}
+              <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={reset}>
+                Retry
+              </button>
+            </p>
+          )}
+        >
+          <Loading fallback={<div {...stylex.attrs(s.orderLoading)} aria-busy="true" data-perf="order-loading" />}>
+            <Order kit={kit} />
+          </Loading>
+        </Errored>
+      </div>
+    </Show>
+  );
+}
+
+function Drawing() {
   const nav = useNav();
   const c = useCanvas();
   const m = () => nav.model();
@@ -1532,6 +1579,8 @@ const s = stylex.create({
     minHeight: 0,
   },
   grab: { cursor: "grabbing" },
+  orderLoading: { flexGrow: 1 },
+  orderFailed: { padding: 24 },
 });
 
 const st = stylex.create({

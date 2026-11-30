@@ -137,8 +137,13 @@ CI runs all of these; run them before you commit:
   rules (no overlaps, groups packed from the top, every line routed once and laid one way, no
   line through a part, trunks exactly where lines share a stretch, an open or fold moving only
   what it pushes, anchors that hold through a fold) on the committed synthetic graph, a dense
-  scope and random graphs: they're geometry no HTTP answer or page shows. The three web
-  tests run under `npm run test:lint`.
+  scope and random graphs: they're geometry no HTTP answer or page shows. And the order of
+  actions lens's drawing rules (`web/src/pr-view/order/sequence.test.ts`), which check its pure
+  layout (every step drawn once with its own number, shown rows never overlapping, hidden rows
+  waiting where they grow out of, every row kept in one fixed order whatever is open, lifelines
+  rolled up to the zoom level and a split one's children side by side, every label inside its
+  row) on every committed scenario, at every zoom level and both directions: geometry too. The
+  four web tests run under `npm run test:lint`.
 - **Perf budgets are owner-reviewed.** `perf-budgets.toml` holds every gate's limit with a reason
   (CODEOWNERS). A new gate gets its budget in the same change, calibrated from a measured run
   (+15% for timings, +5% for bytes, exact for counts); a limit never moves just to pass a PR.

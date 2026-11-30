@@ -4,7 +4,7 @@
 // (Prefs.tsx) uses `LABEL` too.
 import * as stylex from "@stylexjs/stylex";
 import { createSignal, For, Show } from "solid-js";
-import { area, available, deniedWhy, keysIn, touch, type Action, type Area } from "./keys";
+import { area, available, deniedWhy, doesNow, keysIn, touch, type Action, type Area } from "./keys";
 import { showBinding } from "./keyNames";
 import { writesPaused } from "./live";
 import { colors, fonts } from "./tokens.stylex";
@@ -52,6 +52,8 @@ export const LABEL: Record<Action, string> = {
   partDown: "Select the part below",
   nextLine: "Select the part's next line",
   previousLine: "Select the part's previous line",
+  nextStep: "Select the next step",
+  previousStep: "Select the previous step",
   help: "All keys",
 };
 
@@ -75,7 +77,7 @@ const QUICK: Record<"page" | "list" | "panel" | "composer" | "editor" | "lightbo
   list: LIST_QUICK,
   panel: ["next", "previous", "scrollDown", "scrollUp", "labels", "assignees", "milestone", "comment", "editTitle", "closeReopen", "imageOpen", "focusIssue", "toList", "help"],
   lightbox: ["imageClose"],
-  canvas: ["openFold", "nextLine", "outLevel", "zoomIn", "zoomOut", "zoomFit", "canvasEscape", "help"],
+  canvas: ["nextStep", "previousStep", "openFold", "nextLine", "outLevel", "zoomIn", "zoomOut", "zoomFit", "canvasEscape", "help"],
   // Only bindings with Ctrl or Cmd work while typing.
   composer: ["send", "openIssue", "focusFilter", "help"],
   editor: ["saveEdit", "cancelEdit", "help"],
@@ -110,7 +112,7 @@ const SECTIONS: { name: string; areas: Area[]; actions: Action[]; own?: Syntax[]
   { name: "List", areas: ["list", "page"], actions: ["next", "previous", "scrollDown", "scrollUp", "first", "last", "collapse", "expand", "openIssue", "create", "toggleMode", "focusIssue"] },
   { name: "Issue", areas: ["panel"], actions: ["scrollDown", "scrollUp", "labels", "assignees", "milestone", "blockedBy", "blocking", "relatesTo", "comment", "editTitle", "closeReopen", "imageOpen", "toList"] },
   { name: "Image", areas: ["lightbox"], actions: ["imageClose"] },
-  { name: "PR view's canvas", areas: ["canvas"], actions: ["partLeft", "partRight", "partUp", "partDown", "nextLine", "previousLine", "openFold", "outLevel", "zoomIn", "zoomOut", "zoomReset", "zoomFit", "canvasEscape"] },
+  { name: "PR view's canvas", areas: ["canvas"], actions: ["partLeft", "partRight", "partUp", "partDown", "nextLine", "previousLine", "nextStep", "previousStep", "openFold", "outLevel", "zoomIn", "zoomOut", "zoomReset", "zoomFit", "canvasEscape"] },
   { name: "Comment box", areas: ["composer"], actions: ["send", "openIssue"] },
   { name: "Title or description editor", areas: ["editor"], actions: ["saveEdit", "cancelEdit"] },
   { name: "Picker", areas: ["picker"], actions: [], own: PICKER },
@@ -129,7 +131,7 @@ function keysOf(action: Action, where: Area): string[] {
  */
 export function Hints() {
   const offered = (where: Area, actions: Action[]): Syntax[] =>
-    actions.filter((x) => available(x) && keysOf(x, where).length > 0).map((x) => ({ syntax: keysOf(x, where).join(" "), does: LABEL[x], off: off(x) }));
+    actions.filter((x) => available(x) && keysOf(x, where).length > 0).map((x) => ({ syntax: keysOf(x, where).join(" "), does: doesNow(x) ?? LABEL[x], off: off(x) }));
   const quick = (): Syntax[] => {
     const a = area();
     if (a === "filter") return SEARCH;
@@ -212,7 +214,7 @@ function Help() {
                       const off = () => why() !== undefined;
                       return (
                         <tr aria-disabled={off() ? "true" : undefined} title={why()} {...stylex.attrs(off() && s.off)}>
-                          <td {...stylex.attrs(s.does)}>{LABEL[a]}</td>
+                          <td {...stylex.attrs(s.does)}>{doesNow(a) ?? LABEL[a]}</td>
                           <td {...stylex.attrs(s.keys)}>
                             <Show when={keys().length > 0} fallback={<span {...stylex.attrs(s.unbound)}>unbound</span>}>
                               <span {...stylex.attrs(s.chord)}>

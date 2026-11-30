@@ -138,7 +138,7 @@ export function Cards(props: {
 }
 
 /** A card placed clear of the pointer, inside the viewport. */
-function Placed(props: { x: number; y: number; perf: string; interactive: boolean; onEnter: () => void; onLeave: () => void; children: Element }) {
+export function Placed(props: { x: number; y: number; perf: string; interactive: boolean; onEnter: () => void; onLeave: () => void; children: Element }) {
   let el!: HTMLDivElement;
   const [at, setAt] = createSignal(untrack(() => ({ x: props.x + 16, y: props.y + 18 })));
   createEffect(
@@ -176,7 +176,7 @@ function Placed(props: { x: number; y: number; perf: string; interactive: boolea
   );
 }
 
-function DrawnAs(props: { rows: KeyRow[]; lead?: string[] }) {
+export function DrawnAs(props: { rows: KeyRow[]; lead?: string[] }) {
   return (
     <Show when={props.rows.length > 0 || (props.lead?.length ?? 0) > 0}>
       <div {...stylex.attrs(s.drawnAs)} data-perf="drawn-as">
