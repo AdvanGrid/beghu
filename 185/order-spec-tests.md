@@ -1,0 +1,14 @@
+- the lens picker loads the order of actions in the canvas's place: its own chunk, the scenario picker and the URL
+- a flow opens folded to its chapters; opening one shows its steps, numbered as the scenario numbers them
+- lifelines roll up to a zoom level; a double-click on a head splits it, and its chip joins it back
+- steps inside one lifeline fold into a pill that opens in place
+- time runs down or across, with a switch, remembered by the browser
+- hover cards: a step's from → to, action, what it carries, change, when and line; a lifeline's part; Drawn as
+- the legend lists only what's drawn, and a row fades the rest
+- the Lines menu follows the scenario's steps: run time, or build for a deploy's flow
+- a step is a selection: its panel, and a step picked anywhere opens down to itself
+- keys: Tab reaches the drawing's things, with a focus ring; j and k step through the flow, Enter opens or splits, Backspace folds round the step, Escape clears
+- Backspace folds the pill round the selected step, and clears the selection to the scenario
+- a step folded in a pill, reached from another scenario, shows with its pill open: a cold URL, and Back and Forward
+- picking another scenario drops a step of the one before from the selection, in the same entry; a reload shows the same
+- opening and closing animate, and snap under reduced motion
