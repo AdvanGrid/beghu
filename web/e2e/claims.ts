@@ -2,10 +2,10 @@
 // and the stack-wide state some of them change. Files under this checkout's .dev/e2e, which
 // global-setup.ts empties before each run: each issue is claimed by one test, and a lock lets
 // tests run side by side unless one needs the stack to itself.
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Page } from "@playwright/test";
+import { test, type Page } from "@playwright/test";
 
 const DIR = fileURLToPath(new URL("../../.dev/e2e", import.meta.url));
 const CLAIMS = join(DIR, "claims");
@@ -33,9 +33,29 @@ function claim(id: number): boolean {
   }
 }
 
-/** Claims the issue with id `id` for this test, by name: false if another test has it. */
+/**
+ * Claims the issue with id `id` for this test, by name: false if another test has it. The claim
+ * holds the test's name (its project and title path), so the same test claims it again: its
+ * retry, and its `--repeat-each` copies. Only tests that read the item, and leave it as they found
+ * it, name theirs; the ones that edit take an unclaimed one (`claimBelowTheTop`).
+ */
 export function claimId(id: number): boolean {
-  return claim(id);
+  const info = test.info();
+  const mine = `${info.project.name} › ${info.titlePath.join(" › ")}`;
+  const at = join(CLAIMS, String(id));
+  // Written whole beside the claim, then linked to it: the link is the claim, made at once with
+  // its name in it, or refused if the claim is there.
+  const draft = `${at}.${process.pid}.${info.workerIndex}`;
+  writeFileSync(draft, mine);
+  try {
+    linkSync(draft, at);
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    return readFileSync(at, "utf8") === mine;
+  } finally {
+    rmSync(draft, { force: true });
+  }
 }
 
 export type Row = {
