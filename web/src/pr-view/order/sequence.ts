@@ -3,8 +3,9 @@
 //
 // - **Lifelines** (lanes) roll up to a zoom level: a step's end is drawn on its ancestor at that
 //   depth (1, the system's top-level parts; 2, one level in; 3, two; 0, as written), or deeper
-//   where the reader split a lifeline into its children. Lanes go in order of first appearance;
-//   a split lane's children take its place, side by side, so nothing else moves.
+//   where the reader split a lifeline into its children. Lanes go in order of first appearance,
+//   by their whole chain (a top-level part's lanes together, whatever the zoom or split); a split
+//   lane's children take its place, side by side, so nothing else moves.
 // - **Rows** (columns, when time runs across): a scenario's chapters in order, each a band with
 //   its title and step count (none for a flow of one chapter), then its steps. A step between two
 //   lanes is an arrow; steps that stay inside one lane fold into a "N steps inside" pill, one run
@@ -19,7 +20,7 @@
 //   one's title in a band over its columns).
 //
 // Labels are wrapped here, by an estimate of the UI font's width (`CHAR`), so they fit their room:
-// the test checks every label lies in its row and in the drawing.
+// the test checks every label's box lies in its row and in the drawing.
 import type { Change } from "../../bindings/analysis.ts";
 
 export type Dir = "down" | "across";
@@ -209,23 +210,24 @@ function lanesOf(input: SeqInput): { id: string; from: string[] }[] {
     for (const x of input.chain(id)) if (!firstSeen.has(x)) firstSeen.set(x, n);
     if (!firstSeen.has(id)) firstSeen.set(id, n);
   });
-  const lanes = new Map<string, string[]>();
+  const lanes = new Map<string, { chain: readonly string[]; from: string[] }>();
   for (const id of ends) {
     const lane = laneOf(input, id);
     if (lanes.has(lane)) continue;
-    // The path from the lane's unsplit ancestor at the level down to it: what orders it.
+    // Its whole chain orders it, so a top-level part's lanes stay together at any zoom or split;
+    // the path from its unsplit ancestor at the level down to it is what it was split from.
     const ch = input.chain(lane);
     const base = input.level <= 0 ? ch.length - 1 : Math.min(ch.length - 1, input.level - 1);
-    lanes.set(lane, ch.length ? ch.slice(base) : [lane]);
+    lanes.set(lane, { chain: ch.length ? ch : [lane], from: ch.length ? ch.slice(base, -1) : [] });
   }
   const key = (path: readonly string[]) => path.map((x) => firstSeen.get(x) ?? 0);
   return [...lanes.entries()]
     .sort(([, a], [, b]) => {
-      const ka = key(a), kb = key(b);
+      const ka = key(a.chain), kb = key(b.chain);
       for (let k = 0; k < Math.min(ka.length, kb.length); k++) if (ka[k] !== kb[k]) return ka[k]! - kb[k]!;
       return ka.length - kb.length;
     })
-    .map(([id, path]) => ({ id, from: path.slice(0, -1) }));
+    .map(([id, l]) => ({ id, from: l.from }));
 }
 
 /** The drawing of `input`'s scenario, with time running `dir`. */
