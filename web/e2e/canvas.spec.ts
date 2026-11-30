@@ -18,6 +18,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
+import { serve } from "./analyses";
 
 type Json = Record<string, any>;
 const V2 = JSON.parse(readFileSync(fileURLToPath(new URL("../../fixtures/pr-view/beghu-191/analysis-v2.json", import.meta.url)), "utf8")) as Json;
@@ -1033,6 +1034,38 @@ test("Clicks: one selects, the background clears, a drag on the background pans,
   // A click on the background clears it.
   await page.mouse.click(vp.x + vp.width - 40, vp.y + vp.height - 120);
   await expect.poll(() => selOf(page)).toBeNull();
+});
+
+test("A part whose ID holds `,` or `%`: selected by a click, through a reload and Back, panel and all", async ({ context }) => {
+  // Two top-level parts renamed throughout v2 (their parts and lines with them): one with a `,`
+  // and a `%2C` that must stay as written, one with a bare `%`.
+  const A = "crates,analysis%2C", B = "crates%server";
+  const page = await signIn(context);
+  await serve(page, "v2", (a) => {
+    const renamed = JSON.parse(JSON.stringify(a).replaceAll("crates-analysis", A).replaceAll("crates-server", B)) as Json;
+    Object.assign(a, renamed);
+    layoutA({ analysis: a });
+  });
+  // `sel` percent-encodes an ID's `,` and `%`, so each reads back as the one part.
+  const sel = (id: string) => `part:${id.replace(/[%,]/g, (c) => (c === "," ? "%2C" : "%25"))}`;
+  const shows = (id: string) => expect(panel(page).locator('[data-perf="walk-part"]')).toHaveAttribute("data-id", id);
+  await open(page);
+  await block(page, A).click();
+  await expect.poll(() => selOf(page)).toBe(sel(A));
+  await shows(A);
+  await page.reload();
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  expect(selOf(page)).toBe(sel(A));
+  await shows(A);
+  await block(page, B).click();
+  await expect.poll(() => selOf(page)).toBe(sel(B));
+  await shows(B);
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(sel(A));
+  await shows(A);
+  await page.goForward();
+  await expect.poll(() => selOf(page)).toBe(sel(B));
+  await shows(B);
 });
 
 test("The Group panel: a column folded by Fold to groups, its counts, neighbours and members", async ({ context }) => {

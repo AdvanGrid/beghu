@@ -23,24 +23,6 @@ const enc = (id: string) => id.replace(/[%,~/]/g, (c) => `%${c.charCodeAt(0).toS
 /** Back again; any other `%` stays as it is, so a hand-edited link never throws. */
 const dec = (x: string) => x.replace(/%(25|2C|7E|2F)/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
 
-/** A selection with each of its IDs passed through `f`. */
-function mapIds(s: Sel, f: (id: string) => string): Sel {
-  switch (s.kind) {
-    case "part":
-    case "line":
-    case "purpose":
-      return { kind: s.kind, ids: s.ids.map(f) };
-    case "conflict":
-    case "group":
-    case "boundary":
-      return { kind: s.kind, id: f(s.id) };
-    case "step":
-      return { kind: "step", scenario: f(s.scenario), n: s.n };
-    case "unclaimed":
-      return s;
-  }
-}
-
 /** Where Path's first column comes from. */
 export type Root = { kind: "pr" } | { kind: "purpose"; id: string } | { kind: "unclaimed" } | { kind: "sel"; sel: Sel };
 
@@ -92,7 +74,7 @@ export function selOfPick(p: Pick): Sel | undefined {
 
 export function rootString(r: Root): string {
   if (r.kind === "pr") return "pr";
-  return selString(mapIds(selOfRoot(r)!, enc)).replace(/,/g, "~");
+  return selString(selOfRoot(r)!, enc).replace(/,/g, "~");
 }
 
 export function pickString(p: Pick): string {
@@ -137,9 +119,9 @@ export function parseTrail(v: string | undefined): Trail | undefined {
   let root: Root;
   if (head === "pr") root = { kind: "pr" };
   else {
-    const sel = parseSel(head.replace(/~/g, ","));
+    const sel = parseSel(head.replace(/~/g, ","), dec);
     if (!sel) return undefined;
-    root = rootOf(mapIds(sel, dec));
+    root = rootOf(sel);
   }
   const picks: Pick[] = [];
   for (const x of rest) {
