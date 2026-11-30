@@ -22,6 +22,8 @@
 // - **A step is a selection** (`sel=step:…`): the panel's step panel. Picking one anywhere (the
 //   panel's flow, a cold URL) shows its scenario, opens its chapter (`chapter`, in place of the
 //   entry) and its pill.
+//   Picking another scenario drops a step of the one before from the selection, in the same
+//   entry, so the panel and the drawing always show the same scenario.
 // - **Keys** (the `canvas` area, keys.ts): j / k the next and previous step (opening what holds
 //   it), Enter opens or folds the chapter or pill with the focus or splits the lifeline with it,
 //   Backspace folds the pill or chapter round the selected step, Escape clears the selection.
@@ -90,7 +92,9 @@ export function Order(props: { kit: Kit }) {
     const s = sc();
     return s ? chaptersOf(s.steps.length, s.chapters) : [];
   });
-  const open = createMemo(() => parseChapters(nav.state().chapter, chapters().length));
+  // The URL's `chapter` alone, so a selection's change (j, k) doesn't lay the drawing out again.
+  const chapterParam = createMemo(() => nav.state().chapter);
+  const open = createMemo(() => parseChapters(chapterParam(), chapters().length));
   /** The pills opened in this scenario (their keys are kept per scenario). */
   const pills = createMemo(() => {
     const id = scenarioId();
@@ -114,9 +118,10 @@ export function Order(props: { kit: Kit }) {
     return i && sequence(i, o.dir());
   });
 
-  // Another scenario starts with no lifeline split (its pills are its own).
+  // Leaving a scenario joins its lifelines back and folds its pills; the pill a step it's reached
+  // by is in (reveal) is the next one's, and stays open.
   createEffect(scenarioId, (id, was) => {
-    if (was !== undefined && id !== was) o.reset();
+    if (was !== undefined && id !== was) o.reset(was);
   });
 
   /** The selected step's 0-based index, when it's this scenario's. */
@@ -129,10 +134,18 @@ export function Order(props: { kit: Kit }) {
     return s?.kind === "part" ? s.ids : [];
   });
 
-  /** Sets the scenario and its open chapters, in place of the current entry. */
-  const show = (scenario: string | undefined, chs: ReadonlySet<number>) => {
+  /**
+   * Sets the scenario and its open chapters, in place of the current entry; with `sel`, the
+   * selection too (`push`: as a new entry).
+   */
+  const show = (scenario: string | undefined, chs: ReadonlySet<number>, also: { sel?: Sel | undefined } = {}, push = false) => {
     const first = m().a.scenarios[0]?.id;
-    nav.setAll({ scenario: scenario === undefined || scenario === first ? undefined : scenarioParam(scenario), chapter: chaptersParam(chs) });
+    nav.setAll({ scenario: scenario === undefined || scenario === first ? undefined : scenarioParam(scenario), chapter: chaptersParam(chs), ...also }, push);
+  };
+  /** The picker: another scenario, folded, dropping a step of another from the selection. */
+  const pick = (id: string) => {
+    const now = untrack(nav.sel);
+    show(id, new Set(), now?.kind === "step" && now.scenario !== id ? { sel: undefined } : {});
   };
   const setOpen = (chs: ReadonlySet<number>) => show(untrack(scenarioId), chs);
   const toggleChapter = (k: number) => {
@@ -353,7 +366,7 @@ export function Order(props: { kit: Kit }) {
 
   return (
     <div ref={root} {...stylex.attrs(s.root)} data-perf="order">
-      <Bar kit={kit} sc={sc()} chapters={chapters().length} open={open()} setOpen={setOpen} show={show} seq={seq()} />
+      <Bar kit={kit} sc={sc()} chapters={chapters().length} open={open()} setOpen={setOpen} pick={pick} seq={seq()} />
       <Show
         when={sc() && seq()}
         fallback={
@@ -412,7 +425,7 @@ interface Ctx {
 
 // ---- The bar -------------------------------------------------------------------------------------
 
-function Bar(props: { kit: Kit; sc: Scenario | undefined; chapters: number; open: ReadonlySet<number>; setOpen: (o: ReadonlySet<number>) => void; show: (sc: string | undefined, o: ReadonlySet<number>) => void; seq: Sequence | undefined }) {
+function Bar(props: { kit: Kit; sc: Scenario | undefined; chapters: number; open: ReadonlySet<number>; setOpen: (o: ReadonlySet<number>) => void; pick: (sc: string) => void; seq: Sequence | undefined }) {
   const nav = props.kit.nav;
   const o = props.kit.canvas.order;
   const m = () => nav.model();
@@ -426,7 +439,7 @@ function Bar(props: { kit: Kit; sc: Scenario | undefined; chapters: number; open
           data-perf="scenario-picker"
           value={props.sc?.id ?? ""}
           disabled={m().a.scenarios.length === 0}
-          onChange={(e) => props.show(e.currentTarget.value, new Set())}
+          onChange={(e) => props.pick(e.currentTarget.value)}
         >
           <For each={m().a.scenarios}>
             {(x) => (

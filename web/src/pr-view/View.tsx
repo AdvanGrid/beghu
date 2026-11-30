@@ -334,7 +334,10 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     },
     tab: (tab: Tab) => go({ ...st(), tab }, false),
     set: (key: Replacing, value: string | undefined) => go({ ...st(), [key]: value }, true),
-    setAll: (values) => go({ ...st(), ...values }, true),
+    setAll: (values, push = false) => {
+      if ("sel" in values) setNote(undefined);
+      go({ ...st(), ...values }, !push);
+    },
   };
 
   const canvas = createCanvasStore(nav);

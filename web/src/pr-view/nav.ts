@@ -17,8 +17,11 @@ export interface Nav {
   tab: (tab: Tab) => void;
   /** Sets a view-wide setting (undefined: its default), in place of the current entry. */
   set: (key: Replacing, value: string | undefined) => void;
-  /** Sets several view-wide settings at once, in place of the current entry. */
-  setAll: (values: Partial<Record<Replacing, string | undefined>>) => void;
+  /**
+   * Sets several view-wide settings at once, in place of the current entry; with `sel`, the
+   * selection with them (a scenario picked drops another's step). `push`: as a new entry, a pick's.
+   */
+  setAll: (values: Partial<Record<Replacing, string | undefined>> & { sel?: Sel | undefined }, push?: boolean) => void;
   model: () => Model;
 }
 

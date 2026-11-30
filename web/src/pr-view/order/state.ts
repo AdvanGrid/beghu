@@ -1,8 +1,10 @@
 // The order of actions lens's working state (#185), kept in the canvas's store (canvas/store.ts)
 // so it outlives the lens's own chunk (Order.tsx) across lens switches: the lifelines' zoom level,
 // the lanes split into their children, the pills opened, and which way time runs. None of it is in
-// the URL (the scenario and its open chapters are: `scenario`, `chapter`); another scenario starts
-// with no lane split and no pill open, at the same zoom level and direction. Which way time runs
+// the URL (the scenario and its open chapters are: `scenario`, `chapter`). Pills are kept by
+// scenario (`<scenario> <pill>`); leaving a scenario joins its lanes back and folds its pills, so
+// another starts with no lane split and none of its pills open bar the one a step it was reached
+// by is in, at the same zoom level and direction. Which way time runs
 // is this browser's: remembered, as the legend's folding is. With it, what the toolbar and the
 // lens's chunk both read: which scenario `scenario` names, and when a step happens. The URL's own
 // values are params.ts's.
@@ -23,8 +25,8 @@ export interface OrderState {
   openPill: (key: string) => void;
   dir: Accessor<Dir>;
   setDir: (dir: Dir) => void;
-  /** Another scenario: no lane split, no pill open. */
-  reset: () => void;
+  /** Leaving `scenario` for another: no lane split, none of its pills open. */
+  reset: (scenario: string) => void;
 }
 
 const DIR_KEY = "beghu.pr-view-order-dir";
@@ -69,9 +71,9 @@ export function createOrderState(): OrderState {
         // Kept for this page only.
       }
     },
-    reset() {
+    reset(scenario) {
       setSplit(new Set<string>());
-      setPills(new Set<string>());
+      setPills((s) => new Set([...s].filter((k) => !k.startsWith(`${scenario} `))));
     },
   };
 }
