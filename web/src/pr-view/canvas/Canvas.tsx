@@ -40,9 +40,15 @@
 // from anywhere, two pinch, zooming round the point between them. At 720 px and wider a tap is a
 // click and two taps within 350 ms a double-click; a long press shows the hover card (kept until
 // the next touch); and a tap among lines, which sit closer together than a finger is wide, asks
-// "which line?" with each one near it (one alone is picked). Below 720 px the drawing is the
-// phone's map (phone/Map.tsx, `map`): no toolbar, cards or legend, its own controls over it, its
-// taps the phone's, and the phone places the view itself; lines are never tapped there.
+// "which line?" with each one near it (one alone is picked). A trunk has no tap of its own: a
+// finger reaches it through the chooser, which lists the lines riding it near the tap. A pinch
+// that lifts one finger carries on as that finger's drag. iOS Safari's own pinch of the page
+// (`gesturestart`) is held off the drawing. Below 720 px the drawing is the phone's map
+// (phone/Map.tsx, `map`): no toolbar, cards or legend, its own controls over it, its taps the
+// phone's, and the phone places the view itself; lines are never tapped there. A finger on the
+// map doesn't focus it (its key hints would be a keyboard's); a mouse in a narrow window does,
+// so the canvas's keys work. The map marks how it took its last tap (`data-tapped`: `touch`,
+// or `click` from a browser's click), for the tests.
 //
 // Under the order of actions lens (#185) the Canvas tab draws the scenarios' sequence view
 // (order/Order.tsx, its own chunk, loaded when the lens is picked) under the same toolbar, in the
@@ -109,8 +115,8 @@ export const DOUBLE_MS = 350;
 const DOUBLE_PX = 30;
 /** A still press this long (ms) is a long press. */
 const HOLD_MS = 450;
-/** How far from a finger a line is near enough to be meant (px on screen). */
-const REACH = 16;
+/** How far from a finger a line is near enough to be meant (px on screen): about half a fingertip. */
+const REACH = 22;
 
 /** What the phone's map (phone/Map.tsx) asks of the drawing. */
 export interface MapHooks {
@@ -118,8 +124,8 @@ export interface MapHooks {
   chrome: () => Element;
   /** A tap, or two quick ones, on the drawing: the item under the finger, and whether it's on its title. */
   tap: (t: { it?: Item; title: boolean; double: boolean }) => void;
-  /** The view, once the drawing has its viewport: the phone places it itself. */
-  bind: (v: MapView) => void;
+  /** The view, once the drawing has its viewport (the phone places it itself); undefined once the drawing goes. */
+  bind: (v: MapView | undefined) => void;
   /** A glide landed, about block `at`. */
   landed: (at: string | undefined) => void;
 }
@@ -933,8 +939,9 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
       }
       spent = false;
     }
-    // The phone's map takes no keys: its hints would be a keyboard's.
-    if (!map) viewport.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+    // A finger on the phone's map doesn't focus it: its key hints would be a keyboard's. A mouse
+    // (a narrow desktop window) does, so the canvas's keys work.
+    if (!map || !touch) viewport.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
     // Mid-flight the drawing moves under the pointer: a press anywhere takes over, so the flight
     // stops where it is and picks nothing, whatever it lands on.
     if (untrack(flying) !== undefined) takeOver();
@@ -977,7 +984,13 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
   const lift = (e: PointerEvent, cancelled: boolean) => {
     if (e.pointerType === "touch") {
       const was = fingers.delete(e.pointerId);
-      if (fingers.size < 2) pinch = undefined;
+      if (fingers.size < 2 && pinch) {
+        pinch = undefined;
+        // The finger left on the drawing carries on as a drag from where it is (never a tap: the
+        // press is spent).
+        const [rest] = [...fingers];
+        if (rest) press = { ...rest[1], pan: true, moved: false, v: untrack(view), id: rest[0] };
+      }
       clearTimeout(holdTimer);
       if (was) liftedAt = performance.now();
       // A still, lone finger: a tap (two quick ones, a double tap).
@@ -997,14 +1010,15 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     const now = performance.now();
     const double = !!lastTap && now - lastTap.t < DOUBLE_MS && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < DOUBLE_PX;
     lastTap = double ? undefined : { t: now, ...p };
-    if (map) return phoneTap(t, double, p);
+    if (map) return phoneTap(t, double, p, "touch");
     // The second tap on lines asked about leaves the question open.
     if (double) return untrack(choice) ? undefined : dblAt(t, p, true);
     clickAt(t, p, 1, true);
   };
   /** The phone's tap: what's under the finger. Lines are never tapped there: a tap on one is what's under it. */
-  const phoneTap = (t: EventTarget | null, double: boolean, p?: { x: number; y: number }) => {
+  const phoneTap = (t: EventTarget | null, double: boolean, p: { x: number; y: number } | undefined, how: "touch" | "click") => {
     if (inChrome(t)) return;
+    viewport.dataset.tapped = how;
     if (lineAt(t) && p) {
       const r = viewport.getBoundingClientRect();
       t = document.elementsFromPoint(r.left + p.x, r.top + p.y).find((el) => !!itemAt(el) && viewport.contains(el)) ?? null;
@@ -1029,7 +1043,7 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
       dragged = false;
       return;
     }
-    if (map) return e.detail > 1 ? undefined : phoneTap(e.target, false, local(e));
+    if (map) return e.detail > 1 ? undefined : phoneTap(e.target, false, local(e), "click");
     clickAt(e.target, local(e), e.detail);
   };
   /** A click (or a finger's tap, `touch`) at `p` on `t`. */
@@ -1087,7 +1101,7 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
   const onDblClick = (e: MouseEvent) => {
     // A finger's double tap was handled as it lifted.
     if (fromTouch()) return;
-    if (map) return phoneTap(e.target, true, local(e));
+    if (map) return phoneTap(e.target, true, local(e), "click");
     dblAt(e.target, local(e));
   };
   /** A double-click (or a finger's double tap, `touch`) at `p` on `t`. */
@@ -1357,10 +1371,16 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     ro.observe(viewport);
     setSize({ w: viewport.clientWidth, h: viewport.clientHeight });
     viewport.addEventListener("wheel", onWheel, { passive: false });
+    // iOS Safari's own pinch (its `gesture*` events, nowhere else): the drawing's pinch is its own.
+    const noGesture = (e: Event) => e.preventDefault();
+    viewport.addEventListener("gesturestart", noGesture);
     map?.bind({ view, size, panTo: (to, ms) => panTo(to, ms) });
     return () => {
       ro.disconnect();
       viewport.removeEventListener("wheel", onWheel);
+      viewport.removeEventListener("gesturestart", noGesture);
+      // The map's picks under the order lens don't act on a drawing that's gone.
+      map?.bind(undefined);
     };
   });
   onCleanup(() => {

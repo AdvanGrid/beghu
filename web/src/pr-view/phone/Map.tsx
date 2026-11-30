@@ -9,9 +9,11 @@
 // - Placement: a pick moves to the middle of the map above the drawer at the reader's zoom
 //   (zooming in to at least 0.45 if further out); opening a block zooms so its width fills the
 //   map (never below 0.4, never past 1); a place's fold (the PR, a purpose) fits the whole drawing.
-//   Each waits for the glide that opens down to it, and a tap's for the double tap it may begin,
-//   so the part stays under the finger for the second tap. A line picked comes into view at the reader's
-//   zoom if it's off it. Back puts the view back as the entry left it.
+//   Each waits for the glide that opens down to it, and a tap on a part that opens inside waits
+//   out the double tap it may begin, so the part stays under the finger for the second tap. A
+//   line picked comes into view at the reader's zoom if it's off it. Back puts the view back as
+//   the entry left it. Each drawing the map binds (the first, and again on leaving the order of
+//   actions lens) starts with the whole of it fitted; under that lens there's no map to place.
 // - Over the map: the key strip along its top (the change colours, or under another Colour by its
 //   values, most-used first, as many as fit on the line; the purposes' dots under a purpose's
 //   fold), then "more ▾", which opens the whole key over the map; Fit; and inside a part, "↑ Up
@@ -125,7 +127,8 @@ export function createMap(o: { ctl: () => PhoneCtl; drawer: Accessor<number> }) 
     if (performance.now() < holdUntil) return;
     wantIt(want ?? { kind: "centre" });
   });
-  // The first drawing, once the map has its size: all of it, in the room above the drawer.
+  // A drawing, once the map has its size: all of it, in the room above the drawer. Each drawing
+  // bound is placed afresh (`bind`).
   let placed = false;
   createEffect(
     () => [mv(), c.scene(), mv()?.size()] as const,
@@ -140,12 +143,13 @@ export function createMap(o: { ctl: () => PhoneCtl; drawer: Accessor<number> }) 
     chrome: () => <Chrome ctl={o.ctl()} fit={fitAll} />,
     tap({ it, title, double }) {
       const ctl = o.ctl();
-      tappedAt = double ? -Infinity : performance.now();
+      // Only a part that opens inside can be a double tap's first: the placement waits for it.
+      tappedAt = !double && it?.node && !isOpen(it) && opensIn(m(), it) ? performance.now() : -Infinity;
       if (!it || untrack(c.glide)) return;
       if (isOpen(it)) return title ? ctl.foldBlock(it.id) : ctl.showBlock(it.id);
       if (it.folded) return ctl.openBlock(it.id);
       if (it.node) {
-        if (double && opensIn(m(), it)) return ctl.openInside(it.node.id);
+        if (double && opensIn(m(), it)) return ctl.openInside(it.node.id, true);
         return ctl.pick(part(it.node.id));
       }
       if (it.rest) return ctl.pick(part(it.rest.of));
@@ -153,7 +157,14 @@ export function createMap(o: { ctl: () => PhoneCtl; drawer: Accessor<number> }) 
       const frame = it.parent === undefined ? undefined : c.scene().items.get(it.parent);
       if (frame?.node) ctl.pick(part(frame.node.id));
     },
-    bind: setMv,
+    bind(v) {
+      placed = false;
+      if (!v) {
+        want = undefined;
+        clearTimeout(timer);
+      }
+      setMv(v);
+    },
     // After the glide's end has flushed: till then the canvas still says it's gliding.
     landed: () => {
       clearTimeout(timer);
@@ -224,8 +235,8 @@ function Chrome(props: { ctl: PhoneCtl; fit: () => void }) {
   const own = { "data-chrome": "", onPointerDown: stop, onClick: stop, onDblClick: stop };
   return (
     <>
-      <div {...stylex.attrs(s.strip)} {...own} data-perf="key-strip">
-        <div {...stylex.attrs(s.chips)} aria-label="Key">
+      <div {...stylex.attrs(s.strip)} {...own} role="group" aria-label="Key" data-perf="key-strip">
+        <div {...stylex.attrs(s.chips)}>
           <For each={chips()}>
             {(x) =>
               x.kind === "dot" ? (
@@ -247,7 +258,7 @@ function Chrome(props: { ctl: PhoneCtl; fit: () => void }) {
         </button>
       </div>
       <Show when={open()}>
-        <section {...stylex.attrs(s.key)} {...own} aria-label="Key" data-perf="phone-key">
+        <section {...stylex.attrs(s.key)} {...own} aria-label="The whole key" data-perf="phone-key">
           <For each={sections()}>
             {(sec) => (
               <div data-perf="legend-section" data-section={sec.name}>

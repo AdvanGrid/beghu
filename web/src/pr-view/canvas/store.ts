@@ -23,8 +23,10 @@
 //
 // On a phone (#186, below 720 px) the fold plan's budget is 8 blocks, and the PR starts folded to
 // groups in layout A, never on the PR's fold plan (nor when `unbacked`): standing on the PR again
-// returns there. Crossing 720 px starts the canvas afresh for the selection. The phone's history
-// keeps the canvas's state per browser history entry (`snapshot`, `restore`).
+// returns there. Crossing 720 px (a phone turned, a window resized) starts the canvas afresh for
+// the selection only while it's still at its start for the width it was at; otherwise the
+// reader's opens and folds are kept, a fold on the plan it was drawn with (the mode's `budget`).
+// The phone's history keeps the canvas's state per browser history entry (`snapshot`, `restore`).
 //
 // Show it (a newer analysis) rebases the canvas onto it, with a fresh Back history: under the
 // fold, the new analysis's plan for the place (the PR's if the place went), with the reader's own
@@ -63,7 +65,8 @@ export interface Glide {
 }
 
 /** What the canvas draws: a place's fold, or layout A (`from`: the fold it left by "Code view at", if it did). */
-export type Mode = { kind: "fold"; place: Place } | { kind: "code"; from?: Place };
+/** The canvas's mode. A fold's `budget` is its plan's when it isn't the width's: a fold kept across 720 px. */
+export type Mode = { kind: "fold"; place: Place; budget?: number } | { kind: "code"; from?: Place };
 
 export interface CanvasStore {
   settings: Accessor<Settings>;
@@ -162,17 +165,17 @@ export function useLight(): { on: (what: readonly string[] | Lit) => void; off: 
 export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => false): CanvasStore {
   const model = () => nav.model();
   /** The fold plan's budget of blocks: the phone's, or the desktop's. */
-  const budget = () => (phone() ? PHONE_FOLD_BUDGET : FOLD_BUDGET);
+  const budgetAt = (ph: boolean) => (ph ? PHONE_FOLD_BUDGET : FOLD_BUDGET);
   // Equal settings are the same: a selection's change of the URL keeps the drawing as it is.
   const settings = createMemo(() => settingsOf(nav.state(), nav.model()), { equals: sameSettings });
   const purposes = createMemo(() => purposesOf(nav.model()));
   /** Whether the analysis can fold at `pl`: it has purposes (unclaimed parts, for that place), and the lens isn't the order of actions. */
   const folds = (pl: Place) => nav.state().lens !== "order" && (pl.kind === "unclaimed" ? model().a.unclaimed.length > 0 : purposes().tops.length > 0);
   /** The mode the view starts in: the fold of the place the selection names, else the PR's, else layout A. */
-  const startMode = (): Mode => {
+  const startMode = (ph = phone()): Mode => {
     const pl = placeOf(nav.sel(), purposes()) ?? { kind: "pr" as const };
     // The phone folds only at a purpose or the unclaimed parts: at the PR it starts folded to groups.
-    if (phone()) return pl.kind !== "pr" && folds(pl) ? { kind: "fold", place: pl } : { kind: "code" };
+    if (ph) return pl.kind !== "pr" && folds(pl) ? { kind: "fold", place: pl } : { kind: "code" };
     return folds(pl) ? { kind: "fold", place: pl } : folds({ kind: "pr" }) ? { kind: "fold", place: { kind: "pr" } } : { kind: "code" };
   };
   /** Every group folded (the four columns, and the boxes they come out with): Fold to groups, and the phone's start. */
@@ -186,10 +189,10 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
   const mode = createMemo(() => modeSet() ?? startMode());
   // Each place's plan, made once per analysis, place and lens: only the shown analysis's are kept.
   const plans = new Map<string, { input: FoldInput; plan: FoldPlan }>();
-  const planKey = (graph: string, lens: string, pl: Place) => `${graph}\u0000${lens}\u0000${pl.kind === "purpose" ? pl.id : pl.kind}\u0000${budget()}`;
-  const planFor = (pl: Place): { input: FoldInput; plan: FoldPlan } => {
+  const planKey = (graph: string, lens: string, pl: Place, budget = budgetAt(phone())) => `${graph}\u0000${lens}\u0000${pl.kind === "purpose" ? pl.id : pl.kind}\u0000${budget}`;
+  const planFor = (pl: Place, budget = budgetAt(phone())): { input: FoldInput; plan: FoldPlan } => {
     const m = model(), st = settings();
-    const key = planKey(m.g.id, st.lens, pl);
+    const key = planKey(m.g.id, st.lens, pl, budget);
     let x = plans.get(key);
     if (!x) {
       const p = purposes();
@@ -198,14 +201,19 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
         members: p.members(pl),
         tops: topParts(m, { ...st, show: "all" }, shownEdges(m, st)),
         outside: p.outside(pl).map((o) => ({ node: o.node, question: o.conflict.question })),
-        budget: budget(),
+        budget,
       };
       plans.set(key, (x = { input, plan: planOf(input) }));
     }
     return x;
   };
-  const startState = (md: Mode): CanvasState =>
-    md.kind === "fold" ? planState(untrack(() => planFor(md.place)).plan) : phone() && md.from === undefined ? groupsFolded(groupsOf(model(), settings()).groups.values()) : START;
+  /** The state mode `md` starts in, at a phone's width (`ph`) or not. */
+  const startState = (md: Mode, ph = phone()): CanvasState =>
+    md.kind === "fold"
+      ? planState(untrack(() => planFor(md.place, md.budget ?? budgetAt(ph))).plan)
+      : ph && md.from === undefined
+        ? groupsFolded(groupsOf(model(), settings()).groups.values())
+        : START;
   const [stateSet, setState] = createSignal<CanvasState>();
   const state = createMemo(() => stateSet() ?? startState(mode()));
   const [history, setHistory] = createSignal<Step[]>([]);
@@ -241,7 +249,7 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
   const folders = (n: Node) => drawnFolders(nav.model(), n).length;
   const scene = createMemo(() => {
     const md = mode();
-    const fold: FoldArgs | undefined = md.kind === "fold" ? { place: md.place, purposes: purposes(), ...planFor(md.place) } : undefined;
+    const fold: FoldArgs | undefined = md.kind === "fold" ? { place: md.place, purposes: purposes(), ...planFor(md.place, md.budget) } : undefined;
     const sc = sceneOf(nav.model(), settings(), state(), showLonely(), last, folders, fold);
     last = sc.layout;
     return sc;
@@ -302,18 +310,27 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
       if (was === undefined || lens === was) return;
       untrack(() => {
         const md = mode();
-        if (md.kind === "fold") switchTo(md, planState(planFor(md.place).plan), []);
+        if (md.kind === "fold") switchTo({ kind: "fold", place: md.place }, planState(planFor(md.place).plan), []);
       });
     },
   );
 
-  // Across 720 px: the canvas starts afresh for the selection, as a link would open it.
+  // Across 720 px: a canvas still at its start for the width it was at starts afresh for the
+  // selection, as a link would open it at this one. Otherwise the reader's place is kept: its opens
+  // and folds, and a fold the plan it was drawn with.
   createEffect(phone, (on, was) => {
     if (was === undefined || on === was) return;
     untrack(() => {
-      left = undefined;
-      const md = startMode();
-      switchTo(md, startState(md), []);
+      const md = mode();
+      const wasStart = startMode(was);
+      const atStartThen = history().length === 0 && sameMode(md, wasStart) && same(state(), startState(md, was));
+      if (atStartThen) {
+        left = undefined;
+        const next = startMode(on);
+        switchTo(next, startState(next, on), []);
+        return;
+      }
+      if (md.kind === "fold" && md.budget === undefined) setMode({ ...md, budget: budgetAt(was) });
     });
   });
 
@@ -517,6 +534,12 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
 }
 
 const selKey = (s: Sel | undefined) => (s ? selString(s) : "");
+
+/** Whether two modes draw the same way: the same kind, at the same place, a fold on the same plan. */
+function sameMode(a: Mode, b: Mode): boolean {
+  if (a.kind === "fold") return b.kind === "fold" && samePlace(a.place, b.place) && a.budget === b.budget;
+  return b.kind === "code" && (a.from === undefined ? b.from === undefined : b.from !== undefined && samePlace(a.from, b.from));
+}
 
 function same(a: CanvasState, b: CanvasState): boolean {
   const eq = (x: ReadonlySet<string>, y: ReadonlySet<string>) => x.size === y.size && [...x].every((v) => y.has(v));
