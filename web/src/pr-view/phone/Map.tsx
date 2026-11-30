@@ -13,7 +13,8 @@
 //   out the double tap it may begin, so the part stays under the finger for the second tap. A
 //   line picked comes into view at the reader's zoom if it's off it. Back puts the view back as
 //   the entry left it. Each drawing the map binds (the first, and again on leaving the order of
-//   actions lens) starts with the whole of it fitted; under that lens there's no map to place.
+//   actions lens) starts with the whole of it fitted, drawn there from its first frame with no
+//   glide; under that lens there's no map to place.
 // - Over the map: the key strip along its top (the change colours, or under another Colour by its
 //   values, most-used first, as many as fit on the line; the purposes' dots under a purpose's
 //   fold), then "more ▾", which opens the whole key over the map; Fit; and inside a part, "↑ Up
@@ -64,10 +65,11 @@ export function createMap(o: { ctl: () => PhoneCtl; drawer: Accessor<number> }) 
     return { w: sz.w, top: STRIP, h: Math.max(80, sz.h - o.drawer() - STRIP) };
   };
   const go = (to: View, ms = 300) => mv()?.panTo(to, ms);
-  const fitAll = () => {
+  /** The whole drawing fitted to the room, gliding there over `ms` (the first placement's is 0: it's drawn there). */
+  const fitAll = (ms = 300) => {
     const sc = c.scene(), a = room();
     const z = Math.max(0.1, Math.min(1, (a.w - 2 * PAD) / Math.max(1, sc.width), (a.h - 2 * PAD) / Math.max(1, sc.height)));
-    go({ x: (a.w - sc.width * z) / 2, y: a.top + Math.max(PAD, (a.h - sc.height * z) / 2), z });
+    go({ x: (a.w - sc.width * z) / 2, y: a.top + Math.max(PAD, (a.h - sc.height * z) / 2), z }, ms);
   };
   const fitWidth = (r: Rect) => {
     const a = room();
@@ -127,15 +129,16 @@ export function createMap(o: { ctl: () => PhoneCtl; drawer: Accessor<number> }) 
     if (performance.now() < holdUntil) return;
     wantIt(want ?? { kind: "centre" });
   });
-  // A drawing, once the map has its size: all of it, in the room above the drawer. Each drawing
-  // bound is placed afresh (`bind`).
+  // A drawing, once the map has its size: all of it, in the room above the drawer, at once (no
+  // glide from the canvas's zoom 1: its first frame is the fit). Each drawing bound is placed
+  // afresh (`bind`); later fits (Fit, a place's fold, Start over) glide.
   let placed = false;
   createEffect(
     () => [mv(), c.scene(), mv()?.size()] as const,
     ([v, sc, sz]) => {
       if (placed || !v || !sz || sz.w < 50 || sz.h < 50 || !sc.items.size) return;
       placed = true;
-      untrack(fitAll);
+      untrack(() => fitAll(0));
     },
   );
 

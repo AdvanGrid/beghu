@@ -5,7 +5,9 @@
 // to the far end; the drawer's heights and tabs; Back through each kind of step, the map's zoom
 // and place restored; a purpose's fold within 8 blocks; the key strip following Colour by, and
 // the whole key; Drawn as at the end of Details; the order of actions with time running across,
-// its bar inside the screen, and the map fitted again on leaving it; no app header or key-hint
+// its bar inside the screen, its key folded behind Key and saying "double-tap", and the map
+// fitted again on leaving it; the map at its fit from its first frame on a load, with no glide;
+// Start over under View wherever there's something to start over from; no app header or key-hint
 // bar, and a way out to the PR while the view loads, fails or has no analysis; and at 720 px the
 // desktop view, unchanged, a block opened on either side of it staying open.
 //
@@ -213,6 +215,59 @@ test("the drawer is at half from its first frames on a load, with no glide up to
   await page.locator('[data-perf="phone-grip"]').tap();
   await expect.poll(() => height(page)).toBe(150);
   expect(await glidesSoFar()).toBe(1);
+});
+
+test("the map is at its fit from its first drawn frame on a load, with no glide to it", async ({ page }) => {
+  // From the page's start: the drawing's transform at each frame the map has drawn it.
+  await page.addInitScript(() => {
+    const w = window as unknown as { views: { x: number; y: number; z: number }[]; ticks: number };
+    w.views = [];
+    w.ticks = 0;
+    const tick = () => {
+      w.ticks++;
+      const vp = document.querySelector<HTMLElement>('[data-perf="canvas-viewport"]');
+      const world = document.querySelector<HTMLElement>('[data-perf="canvas-world"]');
+      if (vp?.dataset.drawn && world) {
+        const st = world.style;
+        w.views.push({ x: parseFloat(st.getPropertyValue("--tx")), y: parseFloat(st.getPropertyValue("--ty")), z: Number(st.getPropertyValue("--z")) });
+      }
+      if (w.views.length < 40 && w.ticks < 2000) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.goto(VIEW);
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  // 40 frames is past the glide's 300 ms.
+  await page.waitForFunction(() => (window as unknown as { views: unknown[] }).views.length >= 40);
+  const fitted = await steadyView(page);
+  expect(fitted.z).toBeLessThan(1);
+  const views = await page.evaluate(() => (window as unknown as { views: { x: number; y: number; z: number }[] }).views);
+  // Every drawn frame, the first included, at the fit: no frame at zoom 1, none on the way.
+  for (const v of views) expect({ x: Math.round(v.x), y: Math.round(v.y), z: Number(v.z.toFixed(3)) }).toEqual(fitted);
+  await expectFitted(page);
+  // A later fit still glides: Fit, after an open moved the view.
+  await tapItem(page, CHANGED);
+  const moved = await steadyView(page);
+  expect(moved).not.toEqual(fitted);
+  await page.evaluate(() => {
+    const w = window as unknown as { zs: number[] };
+    w.zs = [];
+    const world = document.querySelector<HTMLElement>('[data-perf="canvas-world"]')!;
+    const tick = () => {
+      w.zs.push(Number(world.style.getPropertyValue("--z")));
+      if (w.zs.length < 30) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.locator('[data-perf="phone-fit"]').tap();
+  await page.waitForFunction(() => (window as unknown as { zs: number[] }).zs.length >= 30);
+  const zs = await page.evaluate(() => (window as unknown as { zs: number[] }).zs);
+  // A frame between the block's zoom and the whole (opened) drawing's: it glided (one is enough,
+  // as a busy host may draw few frames in its 300 ms).
+  const to = (await steadyView(page)).z;
+  expect(to).not.toBeCloseTo(moved.z, 2);
+  const between = zs.filter((z) => z > Math.min(moved.z, to) + 0.001 && z < Math.max(moved.z, to) - 0.001);
+  expect(between.length).toBeGreaterThan(0);
 });
 
 test("a way out to the PR while the view loads, when it fails, and with no analysis yet", async ({ page }) => {
@@ -644,6 +699,91 @@ test("the order of actions: time runs across, with no switch, its bar inside the
   await steadyView(page);
   await expectFitted(page);
   await expect(elements(page).locator(`[data-perf="phone-block-heading"][data-id="${CHANGED}"]`)).toBeVisible();
+});
+
+test("the order of actions' key starts folded behind Key, unremembered, and says double-tap; a double tap on a head splits it", async ({ page }) => {
+  await open(page);
+  await elements(page).locator('[data-perf="picker-lens"]').selectOption("order");
+  const frame = page.locator('[data-perf="order-drawing"]');
+  await expect(frame).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
+  // Folded: only its Key button, over the drawing's corner.
+  const key = page.locator('[data-perf="legend"]');
+  const keyButton = page.locator('[data-perf="legend-open"]');
+  await expect(key).toHaveCount(0);
+  await expect(keyButton).toHaveText("Key");
+  // At the bottom right, over none of the lifelines' heads down the left.
+  const kb = (await keyButton.boundingBox())!;
+  for (const h of await page.locator('[data-perf="order-lane"]').all()) {
+    const r = (await h.boundingBox())!;
+    const overlaps = r.x < kb.x + kb.width && kb.x < r.x + r.width && r.y < kb.y + kb.height && kb.y < r.y + r.height;
+    expect(overlaps, `Key over ${await h.getAttribute("data-id")}`).toBe(false);
+  }
+  // Open, it says a finger's gesture.
+  await keyButton.tap();
+  await expect(key).toBeVisible();
+  await expect(key.locator('[data-perf="legend-row"][data-row="split"]')).toContainText("Splits into its parts: double-tap its head");
+  await expect(key).not.toContainText("double-click");
+  // Folded again; neither is remembered, so the desktop's key keeps its own.
+  await page.locator('[data-perf="legend-close"]').tap();
+  await expect(keyButton).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("beghu.pr-view-key"))).toBeNull();
+  // And a reload starts it folded again.
+  await keyButton.tap();
+  await expect(key).toBeVisible();
+  await page.reload();
+  await expect(frame).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await expect(keyButton).toBeVisible();
+  await expect(key).toHaveCount(0);
+  // What it says works: a double tap on a head that splits (one above the drawer), splits it.
+  const top = (await drawer(page).boundingBox())!.y;
+  const heads = page.locator('[data-perf="order-lane"][aria-label$="splits it into its parts"]');
+  let at: { id: string; x: number; y: number } | undefined;
+  for (const h of await heads.all()) {
+    const r = (await h.boundingBox())!;
+    if (r.y + r.height / 2 < top - 10) {
+      at = { id: (await h.getAttribute("data-id"))!, x: r.x + 30, y: r.y + r.height / 2 };
+      break;
+    }
+  }
+  expect(at).toBeDefined();
+  await page.touchscreen.tap(at!.x, at!.y);
+  await page.touchscreen.tap(at!.x, at!.y);
+  await expect(page.locator(`[data-perf="split-chip"][data-id="${attr(at!.id)}"]`)).toBeVisible();
+});
+
+test("Start over is under View wherever there's something to start over from, and says why it's disabled at the start", async ({ page }) => {
+  await open(page);
+  const startOver = elements(page).locator('[data-perf="phone-start-over"]');
+  const why = elements(page).locator('[data-perf="phone-start-over-why"]');
+  // At the start: disabled, saying why.
+  await expect(startOver).toBeDisabled();
+  await expect(why).toBeVisible();
+  await expect(startOver).toHaveAttribute("aria-describedby", (await why.getAttribute("id"))!);
+  // A block opened: the drawer is about it, and View is under its list, Start over enabled.
+  await tapItem(page, CHANGED);
+  await settled(page);
+  await expect(elements(page)).toHaveAttribute("data-level", "group");
+  await expect(elements(page).locator('[data-perf="phone-view"]')).toHaveCount(1);
+  await expect(startOver).toBeEnabled();
+  await expect(why).toHaveCount(0);
+  // A part picked inside it: still there.
+  const box = (await page.locator(`[data-perf="group-block"][data-item^="box:changed:"]:not([hidden] *)`).first().getAttribute("data-item"))!;
+  await tapItem(page, box);
+  await settled(page);
+  await expect(item(page, box)).toHaveAttribute("aria-expanded", "true");
+  await expect(elements(page).locator('[data-perf="phone-view"]')).toHaveCount(1);
+  await expect(startOver).toBeEnabled();
+  // Start over from there: everything folded to groups again, and the whole drawing fitted.
+  await startOver.scrollIntoViewIfNeeded();
+  await startOver.tap();
+  await settled(page);
+  await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator('[data-perf="block"]:not([hidden] *):not([data-grid])')).toHaveCount(0);
+  await steadyView(page);
+  await expectFitted(page);
+  // Nothing to start over from now: View goes from a list that isn't the PR's or a purpose's.
+  if ((await elements(page).getAttribute("data-level")) === "pr") await expect(startOver).toBeDisabled();
+  else await expect(elements(page).locator('[data-perf="phone-view"]')).toHaveCount(0);
 });
 
 test("at 720 px and wider the desktop view is unchanged; below it, the phone's, the selection kept", async ({ page }) => {

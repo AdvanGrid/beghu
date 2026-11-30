@@ -11,16 +11,20 @@
 // - **The drawing** (sequence.ts lays it out): a flow opens folded to its chapters, each a band
 //   with its title and step count; opening one shows its steps, numbered as the scenario numbers
 //   them. Lifelines roll up to the zoom level; steps that stay inside one lifeline fold into a
-//   "N steps inside" pill that opens in place, and a double-click on a lifeline's head splits it
-//   into its children. Time runs down (lifelines across the top, held there while the page
-//   scrolls) or across (lifelines down a first column, held while the rest scrolls sideways).
+//   "N steps inside" pill that opens in place, and a double-click (a finger's double tap) on a
+//   lifeline's head splits it into its children. Time runs down (lifelines across the top, held
+//   there while the page scrolls) or across (lifelines down a first column, held while the rest
+//   scrolls sideways).
 //   Every row (column) stays mounted in a fixed order: an opening chapter or pill grows its steps
 //   out of itself and what follows slides along, closing runs backwards, over 320 ms, snapping
 //   under `prefers-reduced-motion`.
 // - **Steps are coloured by their change** (the change tokens), the word in the hover card.
 //   Hover cards are styled cards, as the canvas's: a step's from → to, action, what it carries,
 //   change, when and its line; a lifeline's part; a pill's steps; a chapter's moment. The legend
-//   lists only what's drawn, and hovering a row fades the rest, as on the canvas.
+//   lists only what's drawn, and hovering a row fades the rest, as on the canvas. On a phone it
+//   starts folded behind its Key button (#186). It says "double-tap" for a finger: on a phone
+//   from the start, and wherever the last press on the lens was a finger's (a touch screen at
+//   desktop width); else "double-click".
 // - **A step is a selection** (`sel=step:…`): the panel's step panel. Picking one anywhere (the
 //   panel's flow, a cold URL) shows its scenario, opens its chapter (`chapter`, in place of the
 //   entry) and its pill.
@@ -187,6 +191,8 @@ export function Order(props: { kit: Kit }) {
   const [hover, setHover] = createSignal<Hover>();
   /** Where the pointer is over the drawing (client px), so a scroll can say what's under it now. */
   let pointer: { clientX: number; clientY: number } | undefined;
+  /** Whether the reader's pointer is a finger: a phone's from the start, then the last press's on the lens. */
+  const [finger, setFinger] = createSignal(untrack(c.phone));
   const [keyHover, setKeyHover] = createSignal<string>();
   const [keyPin, setKeyPin] = createSignal<string>();
   let motion: ReturnType<typeof setTimeout> | undefined;
@@ -221,7 +227,7 @@ export function Order(props: { kit: Kit }) {
     for (const ch of ["added", "modified", "removed", "unchanged"] as const) add(`change:${ch}`, colour, CHANGE_ROW[ch], { kind: "arrow", change: ch }, new Set(steps.filter((r) => scn.steps[r.steps[0]!]!.change === ch).map((r) => r.key)));
     const section = "Order of actions";
     add("lifeline", section, "Lifeline: a part (or a group of parts at this zoom)", { kind: "lifeline" }, new Set(s.lanes.map((l) => laneKey(l.id))));
-    add("split", section, "Splits into its parts: double-click its head", { kind: "text", text: "⊞" }, new Set(s.lanes.filter((l) => l.splits).map((l) => laneKey(l.id))));
+    add("split", section, `Splits into its parts: ${finger() ? "double-tap" : "double-click"} its head`, { kind: "text", text: "⊞" }, new Set(s.lanes.filter((l) => l.splits).map((l) => laneKey(l.id))));
     add("arrow", section, "Arrow: a step, coloured by its change", { kind: "arrow" }, new Set(shown.filter((r) => r.kind === "step").map((r) => r.key)));
     add("loop", section, "Loop: a step within one part", { kind: "arrow", loop: true }, new Set(shown.filter((r) => r.kind === "inner").map((r) => r.key)));
     add("pill", section, "N steps inside: steps within one part, folded", { kind: "pill" }, new Set(shown.filter((r) => r.kind === "pill").map((r) => r.key)));
@@ -384,7 +390,7 @@ export function Order(props: { kit: Kit }) {
   const ctx: Ctx = { kit, nav, seq: () => seq()!, sc: () => sc()!, els, selStep, selPart, faded, stop };
 
   return (
-    <div ref={root} {...stylex.attrs(s.root)} data-perf="order">
+    <div ref={root} {...stylex.attrs(s.root)} data-perf="order" onPointerDown={(e) => setFinger(e.pointerType === "touch")}>
       <Bar kit={kit} sc={sc()} chapters={chapters().length} open={open()} setOpen={setOpen} pick={pick} seq={seq()} />
       <Show
         when={sc() && seq()}
@@ -424,7 +430,7 @@ export function Order(props: { kit: Kit }) {
           </Show>
         </div>
         {/* Across, clear of the lifelines' heads pinned down the left. */}
-        <Legend hover={setKeyHover} pin={keyPin} setPin={setKeyPin} rows={rows} left={o.dir() === "across" && !o.fixed() ? ACROSS.head + 12 : undefined} />
+        <Legend hover={setKeyHover} pin={keyPin} setPin={setKeyPin} rows={rows} left={o.dir() === "across" && !o.fixed() ? ACROSS.head + 12 : undefined} folded={untrack(c.phone)} />
         <Show when={hovered()} keyed>
           {(what) => <Card what={what} x={hover()?.x ?? 0} y={hover()?.y ?? 0} ctx={ctx} rows={rows()} />}
         </Show>

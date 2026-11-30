@@ -12,6 +12,10 @@
 //   it opens the line's details in the Details tab and lights its whole route on the map; Go ›
 //   (and the row) moves to the far end.
 // - Anything else (a conflict, a step, a boundary): Path's first column for it, its parts.
+// - "View" ends the PR's and a purpose's lists always, and every other list whenever there's
+//   something to start over from (an open, a fold, anything the map isn't at its start for this
+//   place), so Start over is never a trip back to the PR away. At the start its button is
+//   disabled, saying why.
 // - Under the order of actions lens the map draws the scenarios, not the blocks: what acts on the
 //   blocks' drawing goes (the PR's blocks, "Open it on the map" and "Fold it on the map", Open
 //   inside), leaving the picks (which the Details tab follows) and View, where the lens changes
@@ -95,8 +99,11 @@ export function selOfItem(sc: Scene, id: string): Sel | undefined {
 export function Elements(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail: Accessor<IssueDetail>; Analysed: typeof Analysed }) {
   const nav = useNav();
   const sub = () => props.ctl.subject();
+  const c = useCanvas();
   const view = () => <ViewSection ctl={props.ctl} graph={props.graph} detail={props.detail} Analysed={props.Analysed} />;
   const order = () => nav.state().lens === "order";
+  /** View under any other list, while there's something to start over from. */
+  const viewIfMoved = () => <Show when={!c.atStart()}>{view()}</Show>;
   return (
     <div {...stylex.attrs(s.list)} data-perf="phone-elements" data-level={sub().kind}>
       <Switch>
@@ -111,12 +118,29 @@ export function Elements(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail:
           {view()}
         </Match>
         <Match when={(sub().kind === "group" || sub().kind === "inside") && (sub() as { id: string }).id} keyed>
-          {(id) => <BlockList ctl={props.ctl} id={id} inside={sub().kind === "inside"} />}
+          {(id) => (
+            <>
+              <BlockList ctl={props.ctl} id={id} inside={sub().kind === "inside"} />
+              {viewIfMoved()}
+            </>
+          )}
         </Match>
         <Match when={sub().kind === "part" && (sub() as { id: string }).id} keyed>
-          {(id) => <PartList ctl={props.ctl} id={id} />}
+          {(id) => (
+            <>
+              <PartList ctl={props.ctl} id={id} />
+              {viewIfMoved()}
+            </>
+          )}
         </Match>
-        <Match when={sub().kind === "other" && (sub() as { sel: Sel }).sel}>{(sel) => <FirstColumn ctl={props.ctl} sel={sel()} />}</Match>
+        <Match when={sub().kind === "other" && (sub() as { sel: Sel }).sel}>
+          {(sel) => (
+            <>
+              <FirstColumn ctl={props.ctl} sel={sel()} />
+              {viewIfMoved()}
+            </>
+          )}
+        </Match>
       </Switch>
     </div>
   );
@@ -411,7 +435,7 @@ function Chip(props: { ctl: PhoneCtl; line: PLine }) {
   );
 }
 
-/** "View": the canvas's toolbar (lens, Show, Colour by, Boxes, Outlines, the Lines menu), Start over, and when the analysis was made. */
+/** "View": the canvas's toolbar (lens, Show, Colour by, Boxes, Outlines, the Lines menu), Start over (disabled at the start, saying why), and when the analysis was made. */
 function ViewSection(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail: Accessor<IssueDetail>; Analysed: typeof Analysed }) {
   const c = useCanvas();
   return (
@@ -422,9 +446,21 @@ function ViewSection(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail: Acc
       <div {...stylex.attrs(s.view)}>
         <Toolbar />
         <div {...stylex.attrs(s.actions, s.viewActions)}>
-          <button type="button" {...stylex.attrs(s.button)} disabled={c.atStart()} data-perf="phone-start-over" onClick={() => props.ctl.startOver()}>
+          <button
+            type="button"
+            {...stylex.attrs(s.button)}
+            disabled={c.atStart()}
+            aria-describedby={c.atStart() ? "phone-start-over-why" : undefined}
+            data-perf="phone-start-over"
+            onClick={() => props.ctl.startOver()}
+          >
             Start over
           </button>
+          <Show when={c.atStart()}>
+            <span {...stylex.attrs(s.why)} id="phone-start-over-why" data-perf="phone-start-over-why">
+              The map is as it starts here: nothing to start over from
+            </span>
+          </Show>
         </div>
         <div {...stylex.attrs(s.analysed)}>
           <Errored fallback={null}>
@@ -523,7 +559,8 @@ const s = stylex.create({
   head: { paddingBlock: 10, paddingInline: 14, borderBottomColor: colors.line, borderBottomStyle: "solid", borderBottomWidth: 1 },
   headName: { fontSize: 17, fontWeight: 650, overflowWrap: "anywhere" },
   actions: { gap: 8, display: "flex", flexWrap: "wrap", marginTop: 8 },
-  viewActions: { paddingInline: 12 },
+  viewActions: { paddingInline: 12, alignItems: "center" },
+  why: { color: colors.muted, fontSize: 12.5 },
   button: {
     borderColor: colors.line,
     borderRadius: 8,
