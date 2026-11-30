@@ -5,7 +5,8 @@
 // - **The bar:** the scenario picker (each by its title, with its trigger; `scenario` in the
 //   URL), how the flow starts and its size, the lifelines' zoom level (top-level parts, one or
 //   two levels in, as written), "Time runs ↓ / Time runs →" (not on a phone, where time runs
-//   across, #186), Open all / Fold all for the
+//   across, #186; there the bar wraps, the scenario picker on a line of its own), Open all /
+//   Fold all for the
 //   chapters (`chapter` in the URL), and a chip per split lifeline that joins it back.
 // - **The drawing** (sequence.ts lays it out): a flow opens folded to its chapters, each a band
 //   with its title and step count; opening one shows its steps, numbered as the scenario numbers
@@ -37,7 +38,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, 
 import type { Scenario } from "../../bindings/analysis";
 import { keysIn, touch, type Action } from "../../keys";
 import { showBinding } from "../../keyNames";
-import { colors, fonts, graph } from "../../tokens.stylex";
+import { colors, fonts, graph, media } from "../../tokens.stylex";
 import type { DrawnAs, Placed } from "../canvas/Cards";
 import type { KeyRow } from "../canvas/key";
 import type { Legend } from "../canvas/Legend";
@@ -423,7 +424,7 @@ export function Order(props: { kit: Kit }) {
           </Show>
         </div>
         {/* Across, clear of the lifelines' heads pinned down the left. */}
-        <Legend hover={setKeyHover} pin={keyPin} setPin={setKeyPin} rows={rows} left={o.dir() === "across" ? ACROSS.head + 12 : undefined} />
+        <Legend hover={setKeyHover} pin={keyPin} setPin={setKeyPin} rows={rows} left={o.dir() === "across" && !o.fixed() ? ACROSS.head + 12 : undefined} />
         <Show when={hovered()} keyed>
           {(what) => <Card what={what} x={hover()?.x ?? 0} y={hover()?.y ?? 0} ctx={ctx} rows={rows()} />}
         </Show>
@@ -457,7 +458,7 @@ function Bar(props: { kit: Kit; sc: Scenario | undefined; chapters: number; open
   const splits = () => [...o.split()].filter((id) => props.seq?.lanes.some((l) => l.from.includes(id)) || props.seq?.lanes.some((l) => l.id === id));
   return (
     <div {...stylex.attrs(s.bar)} data-perf="order-bar">
-      <label {...stylex.attrs(s.picker)}>
+      <label {...stylex.attrs(s.picker, s.pickerWide)}>
         <span {...stylex.attrs(s.label)}>Scenario</span>
         <select
           {...stylex.attrs(s.select, s.wide)}
@@ -1058,7 +1059,9 @@ const s = stylex.create({
     height: 24,
     maxWidth: 210,
   },
-  wide: { maxWidth: 360 },
+  // On a phone the scenario picker has a line of its own, the select taking what the label leaves.
+  pickerWide: { flexBasis: { default: "auto", [media.phone]: "100%" }, minWidth: 0 },
+  wide: { flexGrow: { default: 0, [media.phone]: 1 }, maxWidth: { default: 360, [media.phone]: "100%" }, minWidth: 0 },
   switch: { borderColor: colors.line, borderRadius: 6, borderStyle: "solid", borderWidth: 1, overflow: "hidden", display: "inline-flex" },
   seg: {
     borderWidth: 0,

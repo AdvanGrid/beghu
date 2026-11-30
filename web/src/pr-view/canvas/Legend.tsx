@@ -215,7 +215,8 @@ export function SampleView(props: { sample: Sample }) {
 }
 
 const s = stylex.create({
-  slot: { display: "flex", flexDirection: "column", justifyContent: "flex-end", position: "absolute", zIndex: 20, bottom: 12, left: "var(--key-left, 12px)", maxHeight: "50%", },
+  // Above a phone's drawer (#186, `--drawer-h`, the order lens's legend), else 12 px up.
+  slot: { display: "flex", flexDirection: "column", justifyContent: "flex-end", position: "absolute", zIndex: 20, bottom: "calc(var(--drawer-h, 0px) + 12px)", left: "var(--key-left, 12px)", maxHeight: "50%", },
   keyButton: {
     borderColor: colors.line,
     borderRadius: 8,

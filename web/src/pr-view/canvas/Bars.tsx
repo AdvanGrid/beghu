@@ -16,7 +16,7 @@
 import * as stylex from "@stylexjs/stylex";
 import { createMemo, createSignal, For, onSettled, Show, type Accessor, type Element } from "solid-js";
 import type { Edge } from "../../bindings/analysis";
-import { colors, fonts } from "../../tokens.stylex";
+import { colors, fonts, media } from "../../tokens.stylex";
 import { useNav } from "../nav";
 import { purposesOf, type Place } from "../purposes";
 import { PurposeDot } from "../PurposeDot";
@@ -407,7 +407,8 @@ const s = stylex.create({
   picker: { gap: 5, alignItems: "center", display: "inline-flex", },
   label: { color: colors.muted, fontSize: 11.5, fontWeight: 600 },
   subLabel: { color: colors.muted, fontSize: 11 },
-  group: { gap: 8, alignItems: "center", display: "inline-flex", },
+  // A phone's drawer (#186) is narrower than a group of pickers: it wraps there.
+  group: { gap: 8, alignItems: "center", display: "inline-flex", flexWrap: { default: "nowrap", [media.phone]: "wrap" }, maxWidth: "100%" },
   select: {
     borderColor: colors.line,
     borderRadius: 6,
