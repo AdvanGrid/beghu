@@ -22,20 +22,30 @@
 //   marks. The canvas's entries carry `path=` only while Path has a trail worth restoring (a
 //   pick, or a root other than the selection's: path/trail.ts `trailParam`). The tabs follow
 //   the ARIA tabs pattern: one tab stop, the arrow keys (and Home, End) switching between them.
+// - Below 720 px, the phone's view (#186, phone/Phone.tsx, its own chunk): one screen, the canvas
+//   as a map under a drawer holding Path's column (Elements) and the panel (Details), with its
+//   own top bar in place of this one. Width picks the layout: crossing 720 px swaps them, the
+//   selection and the settings kept. On the phone every step is a history entry (a pick, an open
+//   or fold, Open inside, Up, a jump to Details, a purpose fold), each keeping the canvas and the
+//   map as they were, so the phone's back gesture and its Back restore them; the settings still
+//   replace the current entry, as on desktop. Desktop's pushes are numbered steps too, so Back's
+//   count holds across widths. While the graph or the phone's chunk loads, or either fails (no
+//   analysis among them), a phone gets a bar with the way out, "← #‹n›" to the PR's panel
+//   (`PhoneStub`): the app's header isn't shown on a phone's view (Root.tsx).
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, Errored, For, lazy, Loading, onSettled, refresh, Show, untrack, type Accessor } from "solid-js";
 import { revalidate, useLocation, useNavigate, type RouteSectionProps } from "@solidjs/router";
 import { AnalysisMigrationFailed, getIssue, getIssueAt, NoAnalysis, type IssueDetail } from "../api";
-import { AnalyseButton, AnalyseStart } from "../Analyse";
+import { AnalyseStart } from "../Analyse";
 import { getGraph, takePreloaded, type Graph } from "../analysis";
 import { at, atString, idAt, parseAt } from "../at";
 import { onAnalysis, onPush } from "../live";
 import { Failure, reloadOnce } from "../Root";
 import { ChunkFailed } from "../router";
-import { ago, fullDate } from "../time";
 import { colors, fonts, media } from "../tokens.stylex";
+import { Analysed } from "./Analysed";
 import { Canvas } from "./canvas/Canvas";
-import { CanvasContext, createCanvasStore } from "./canvas/store";
+import { CanvasContext, createCanvasStore, type Snapshot } from "./canvas/store";
 import { ClaimsProvider, createClaims } from "./claims";
 import { forward } from "./forward";
 import { outsideBoxFacet } from "./layout/graph";
@@ -44,6 +54,47 @@ import { NavContext, type Nav } from "./nav";
 import { Panel } from "./Panel";
 import { parseState, sameSel, selString, writeState, type Replacing, type Sel, type Tab } from "./state";
 import { ui } from "./ui";
+
+/** The phone's view (#186): its own chunk, loaded below 720 px. */
+const Phone = lazy(
+  () =>
+    import("./phone/Phone").catch((e: unknown) => {
+      throw new ChunkFailed(`can't load the phone's view: ${String(e)}`);
+    }),
+  { export: "Phone" },
+);
+
+/** Whether the window is a phone's width (below 720 px, the tokens' `media.phone`), as it changes. */
+function createPhone(): Accessor<boolean> {
+  const q = typeof matchMedia === "function" ? matchMedia(media.phone.replace(/^@media\s*/, "")) : undefined;
+  const [on, setOn] = createSignal(q?.matches ?? false);
+  onSettled(() => {
+    if (!q) return;
+    const change = () => setOn(q.matches);
+    q.addEventListener("change", change);
+    return () => q.removeEventListener("change", change);
+  });
+  return on;
+}
+
+/**
+ * The phone's steps (#186): each a browser history entry, keeping what the canvas and the map
+ * showed before it for Back. The phone's map and drawer say what they keep (`keep`).
+ */
+export interface PhoneSteps {
+  /** Makes what follows (this tick) a step of its own, even if the URL doesn't change. */
+  step: () => void;
+  /** Whether there's a step to go back to. */
+  canBack: Accessor<boolean>;
+  /** What the map and drawer keep per entry, and how they get it back; undone with the returned function. */
+  keep: (k: { snap: () => unknown; restore: (s: unknown) => void }) => () => void;
+}
+
+/** What one of the phone's entries kept: the canvas, and the map's own. */
+interface Kept {
+  canvas: Snapshot;
+  map?: unknown;
+}
 
 /** Path (#184): its own chunk, loaded the first time its tab is on. */
 const Path = lazy(
@@ -67,12 +118,16 @@ function names(where: string, repo: string, number: number): boolean {
   return p !== undefined && `${repo}#${number}`.toLowerCase() === `${p.owner}/${p.repo}#${p.number}`.toLowerCase();
 }
 
-/** The view's history state: where its ← goes back to (the PR panel, with the list's view). */
-type Back = { back?: string };
+/**
+ * The view's history state: where its ← goes back to (the PR panel, with the list's view); on the
+ * phone, the entry's step (its number, and how many steps it is from where the view opened).
+ */
+type Back = { back?: string; step?: number; depth?: number };
 
 export function PrView(props: RouteSectionProps) {
   /** The body's moves, once it's there: the tabs switch through them. */
   const [nav, setNav] = createSignal<Nav>();
+  const phone = createPhone();
   const where = createMemo(() => atString(at(props.params.owner ?? "", props.params.repo ?? "", props.params.number ?? "")));
   // The first reads are the route preload's, as it started them; any after (a Retry, Show it,
   // another PR) go through the query cache.
@@ -106,12 +161,32 @@ export function PrView(props: RouteSectionProps) {
   });
   return (
     <div {...stylex.attrs(s.view)} data-perf="pr-view">
-      <TopBar where={where()} graph={graph} detail={detail} nav={nav()} />
-      <Errored fallback={(err, reset) => <GraphFailure error={err()} where={where()} detail={detail} reload={reload} reloadDetail={reloadDetail} reset={reset} />}>
-        <Loading fallback={<div {...stylex.attrs(s.loading)} aria-busy="true" data-perf="view-loading" />}>
+      <Show when={!phone()}>
+        <TopBar where={where()} graph={graph} detail={detail} nav={nav()} />
+      </Show>
+      <Errored
+        fallback={(err, reset) => (
+          <>
+            <Show when={phone()}>
+              <PhoneStub where={where()} />
+            </Show>
+            <GraphFailure error={err()} where={where()} detail={detail} reload={reload} reloadDetail={reloadDetail} reset={reset} />
+          </>
+        )}
+      >
+        <Loading
+          fallback={
+            <>
+              <Show when={phone()}>
+                <PhoneStub where={where()} />
+              </Show>
+              <div {...stylex.attrs(s.loading)} aria-busy="true" data-perf="view-loading" />
+            </>
+          }
+        >
           {/* One `Body` per PR: another PR's starts with no pill, no note and nothing being left. */}
           <Show when={where()} keyed>
-            {(w) => <Body graph={graph} detail={detail} where={w} reload={reload} onNav={setNav} />}
+            {(w) => <Body graph={graph} detail={detail} where={w} reload={reload} onNav={setNav} phone={phone} />}
           </Show>
         </Loading>
       </Errored>
@@ -119,12 +194,32 @@ export function PrView(props: RouteSectionProps) {
   );
 }
 
-const short = (sha: string) => sha.slice(0, 7);
+/** Where the view's ← goes: back to the PR's panel, with the list's view the reader came from. */
+function prHref(where: string, back: string | undefined): string {
+  const pr = parseAt(where);
+  return back ?? `/${pr?.owner}/${pr?.repo}/pull/${pr?.number}`;
+}
+
+/**
+ * A phone's top bar while the view has nothing else to show (the graph or the phone's chunk
+ * loading, or failing, or no analysis yet): the way out, "← #‹n›", as the phone's own bar has it.
+ */
+function PhoneStub(props: { where: string }) {
+  const location = useLocation<Back>();
+  const n = () => parseAt(props.where)?.number;
+  return (
+    <header {...stylex.attrs(s.stub)} data-perf="phone-bar">
+      <a href={prHref(props.where, location.state?.back)} {...stylex.attrs(s.back, s.stubBack)} aria-label={`Back to ${parseAt(props.where)?.repo}#${n()}`} data-perf="phone-pr">
+        ← #{n()}
+      </a>
+    </header>
+  );
+}
 
 function TopBar(props: { where: string; graph: Accessor<Graph>; detail: Accessor<IssueDetail>; nav?: Nav }) {
   const location = useLocation<Back>();
   const pr = () => parseAt(props.where);
-  const back = () => location.state?.back ?? `/${pr()?.owner}/${pr()?.repo}/pull/${pr()?.number}`;
+  const back = () => prHref(props.where, location.state?.back);
   return (
     <header {...stylex.attrs(s.bar)} data-perf="view-bar">
       <a href={back()} {...stylex.attrs(s.back)} data-perf="view-back">
@@ -190,40 +285,6 @@ function Tabs(props: { nav?: Nav }) {
     </nav>
   );
 }
-
-/** "analysed at ‹short SHA›, ‹age›", how far behind, and Analyse again or the live run. */
-function Analysed(props: { graph: Graph; detail: IssueDetail }) {
-  const [tick, setTick] = createSignal(0);
-  onSettled(() => {
-    const t = setInterval(() => setTick((n) => n + 1), 30_000);
-    return () => clearInterval(t);
-  });
-  // The detail's own summary says how far behind only for the analysis shown.
-  const behind = () => {
-    const a = props.detail.pr?.analysis;
-    return a && a.id === props.graph.id ? a.behind : undefined;
-  };
-  return (
-    <>
-      <span {...stylex.attrs(ui.muted, ui.small, s.nowrap)} title={fullDate(props.graph.createdAt)} data-perf="view-analysed">
-        analysed at <code {...stylex.attrs(ui.mono)}>{short(props.graph.headSha)}</code>, {(tick(), since(props.graph.createdAt))}
-      </span>
-      <Show when={behind() !== undefined && behind() !== "counting" && behind()}>
-        {(b) => (
-          <span {...stylex.attrs(ui.warnChip)} data-perf="view-behind" title={b() === "outdated" ? "The analysed head is no longer among the PR's commits" : "The PR has moved past the analysed head"}>
-            {b() === "outdated" ? "outdated" : `${b()} ${b() === 1 ? "commit" : "commits"} behind`}
-          </span>
-        )}
-      </Show>
-      <AnalyseButton d={props.detail} inView />
-    </>
-  );
-}
-
-const since = (t: number) => {
-  const a = ago(t);
-  return a === "now" ? "just now" : `${a} ago`;
-};
 
 /**
  * The graph didn't load: no analysis yet (the empty state, with the start), a migration that
@@ -327,7 +388,7 @@ function writeWidth(w: number | undefined): void {
 }
 
 /** The analysis on screen: the canvas and the panel, the newer-analysis pill, and the URL's state. */
-function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; where: string; reload: () => void; onNav: (nav: Nav | undefined) => void }) {
+function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; where: string; reload: () => void; onNav: (nav: Nav | undefined) => void; phone: Accessor<boolean> }) {
   const location = useLocation<Back>();
   const navigate = useNavigate();
   const model = createMemo(() => buildModel(props.graph()));
@@ -373,10 +434,74 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     });
   });
 
+  // The phone's steps: the entry on screen (its step, as its history state has it), what each
+  // entry kept, and the step begun this tick: the URL's change that follows pushes its entry, or
+  // at the tick's end, if none does, it pushes the same URL (two writes in one tick, a push and a
+  // replace, would be one to the router).
+  let entry: Back = untrack(() => location.state) ?? {};
+  let seq = Date.now();
+  const kept = new Map<number, Kept>();
+  let keeper: { snap: () => unknown; restore: (s: unknown) => void } | undefined;
+  /** The step begun this tick, its entry not pushed yet. */
+  let pending: Back | undefined;
+  const [depth, setDepth] = createSignal(entry.depth ?? 0);
+  /** What the entry being left showed, for Back (or Forward) to it. */
+  const keep = () => kept.set(entry.step ?? 0, { canvas: untrack(() => canvas.snapshot()), map: keeper?.snap() });
+  /** A new entry for a step: kept what the one being left showed; its state, carrying the view's ←. */
+  const stepState = (): Back => {
+    keep();
+    entry = { back: untrack(() => location.state)?.back, step: ++seq, depth: (entry.depth ?? 0) + 1 };
+    setDepth(entry.depth!);
+    return entry;
+  };
+  // Back or Forward to another entry: what it kept, if this page made it. Before the canvas's
+  // store, so its own effects see the canvas as restored.
+  createEffect(
+    () => location.state?.step ?? 0,
+    (step) => {
+      if (step === (entry.step ?? 0)) return;
+      untrack(() => {
+        keep();
+        entry = location.state ?? {};
+        setDepth(entry.depth ?? 0);
+        const k = kept.get(step);
+        if (!k || !props.phone()) return;
+        canvas.restore(k.canvas);
+        keeper?.restore(k.map);
+      });
+    },
+  );
+
   const go = (next: ReturnType<typeof parseState>, replace: boolean) => {
     const url = location.pathname + writeState(next, untrack(outside));
+    // On the phone, a step begun this tick pushes its entry with the URL's change.
+    if (untrack(props.phone) && pending) {
+      const st = pending;
+      pending = undefined;
+      return navigate(url, { scroll: false, state: st });
+    }
     if (url === location.pathname + location.search) return;
+    // A push is a step at any width, numbered, so Back's count holds when the width changes.
+    if (!replace) return navigate(url, { scroll: false, state: stepState() });
     navigate(url, { replace, scroll: false, state: location.state });
+  };
+  const steps: PhoneSteps = {
+    step: () => {
+      if (pending) return;
+      const st = (pending = stepState());
+      queueMicrotask(() => {
+        if (pending !== st) return;
+        pending = undefined;
+        navigate(location.pathname + location.search, { scroll: false, state: st });
+      });
+    },
+    canBack: () => depth() > 0,
+    keep: (k) => {
+      keeper = k;
+      return () => {
+        if (keeper === k) keeper = undefined;
+      };
+    },
   };
 
   const nav: Nav = {
@@ -416,7 +541,7 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     if (on) setPathShown(true);
   });
 
-  const canvas = createCanvasStore(nav);
+  const canvas = createCanvasStore(nav, props.phone);
 
   // An `analysis` push naming this PR with another analysis than the one shown: a newer upload.
   onSettled(() =>
@@ -500,13 +625,35 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
               </button>
             </div>
           </Show>
+          <Show when={props.phone()}>
+            <Errored
+              fallback={(err, reset) => (
+                <div {...stylex.attrs(s.phoneSlot)}>
+                  <PhoneStub where={props.where} />
+                  <ChunkFailure what="the phone's view" perf="phone-failed" error={err()} reset={reset} />
+                </div>
+              )}
+            >
+              <Loading
+                fallback={
+                  <>
+                    <PhoneStub where={props.where} />
+                    <div {...stylex.attrs(s.loading)} aria-busy="true" data-perf="phone-loading" />
+                  </>
+                }
+              >
+                <Phone steps={steps} where={props.where} graph={props.graph} detail={props.detail} note={note()?.text} dismiss={() => setNote(undefined)} Analysed={Analysed} />
+              </Loading>
+            </Errored>
+          </Show>
+          <Show when={!props.phone()}>
           <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-canvas" aria-labelledby="pr-view-tab-canvas" hidden={onPath()}>
             <Canvas shown={() => !onPath()} />
           </div>
           {/* Always there for its tab's `aria-controls`; Path itself only once its tab has been on. */}
           <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-path" aria-labelledby="pr-view-tab-path" hidden={!onPath()} data-perf="path-slot">
             <Show when={pathShown() || onPath()}>
-              <Errored fallback={(err, reset) => <PathFailure error={err()} reset={reset} />}>
+              <Errored fallback={(err, reset) => <ChunkFailure what="Path" perf="path-failed" error={err()} reset={reset} />}>
                 <Loading fallback={<div {...stylex.attrs(s.loading)} aria-busy="true" data-perf="path-loading" />}>
                   <Path shown={onPath} />
                 </Loading>
@@ -533,6 +680,7 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
           <aside aria-label="Details" {...stylex.attrs(s.panel, narrow() ? s.panelNarrow : s.panelWidth(width()))}>
             <Panel note={note()?.text} dismiss={() => setNote(undefined)} />
           </aside>
+          </Show>
         </div>
       </ClaimsProvider>
       </CanvasContext>
@@ -541,19 +689,20 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
 }
 
 /**
- * Path's code didn't load: the URL reloads once (a deploy that replaced the build is the usual
- * cause), then it says so, with Retry.
+ * A chunk of the view's (Path's, the phone's) didn't load: the URL reloads once (a deploy that
+ * replaced the build is the usual cause), then it says so, with Retry.
  */
-function PathFailure(props: { error: unknown; reset: () => void }) {
+function ChunkFailure(props: { what: string; perf: string; error: unknown; reset: () => void }) {
   const location = useLocation();
   const chunk = untrack(() => props.error instanceof ChunkFailed);
   const reloading = chunk && reloadOnce(location.pathname + location.search + location.hash);
   return (
     <Failure error={props.error}>
       <Show when={!reloading}>
-        <div {...stylex.attrs(s.failed)} role="alert" data-perf="path-failed">
+        <div {...stylex.attrs(s.failed)} role="alert" data-perf={props.perf}>
           <p {...stylex.attrs(ui.p)}>
-            Couldn't load Path{chunk ? "; beghu may have been updated" : ""} ·{" "}
+            Couldn't load {props.what}
+            {chunk ? "; beghu may have been updated" : ""} ·{" "}
             <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={() => props.reset()}>
               Retry
             </button>
@@ -611,7 +760,6 @@ const s = stylex.create({
     whiteSpace: "nowrap",
   },
   title: { overflow: "hidden", flexShrink: 1, fontSize: 14, fontWeight: 600, textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0, },
-  nowrap: { whiteSpace: "nowrap" },
   spacer: { flexGrow: 1 },
   tabs: { gap: 2, display: "flex" },
   tab: {
@@ -628,6 +776,19 @@ const s = stylex.create({
   },
   tabOn: { backgroundColor: { default: colors.selected, ":hover": colors.selected }, color: { default: colors.fg, ":hover": colors.fg } },
   loading: { flexGrow: 1 },
+  stub: {
+    paddingInline: 12,
+    alignItems: "center",
+    display: "flex",
+    flexShrink: 0,
+    fontFamily: fonts.ui,
+    borderBottomColor: colors.line,
+    borderBottomStyle: "solid",
+    borderBottomWidth: 1,
+    height: 44,
+  },
+  stubBack: { fontSize: 14 },
+  phoneSlot: { display: "flex", flexDirection: "column", flexGrow: 1, minHeight: 0 },
   failed: { padding: 24, color: colors.muted },
   empty: {
     gap: 14,

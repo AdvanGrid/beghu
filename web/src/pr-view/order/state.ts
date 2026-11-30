@@ -5,7 +5,8 @@
 // scenario (`<scenario> <pill>`); leaving a scenario joins its lanes back and folds its pills, so
 // another starts with no lane split and none of its pills open bar the one a step it was reached
 // by is in, at the same zoom level and direction. Which way time runs
-// is this browser's: remembered, as the legend's folding is. With it, what the toolbar and the
+// is this browser's: remembered, as the legend's folding is; on a phone (#186) time always runs
+// across, and the switch isn't offered. With it, what the toolbar and the
 // lens's chunk both read: which scenario `scenario` names, and when a step happens. The URL's own
 // values are params.ts's.
 import { createSignal, type Accessor } from "solid-js";
@@ -25,6 +26,8 @@ export interface OrderState {
   openPill: (key: string) => void;
   dir: Accessor<Dir>;
   setDir: (dir: Dir) => void;
+  /** Whether the direction is fixed (a phone's: across), the switch not offered. */
+  fixed: Accessor<boolean>;
   /** Leaving `scenario` for another: no lane split, none of its pills open. */
   reset: (scenario: string) => void;
 }
@@ -39,7 +42,7 @@ function readDir(): Dir {
   }
 }
 
-export function createOrderState(): OrderState {
+export function createOrderState(across: Accessor<boolean> = () => false): OrderState {
   const [level, setLevelRaw] = createSignal(1);
   const [split, setSplit] = createSignal<ReadonlySet<string>>(new Set());
   const [pills, setPills] = createSignal<ReadonlySet<string>>(new Set());
@@ -61,7 +64,8 @@ export function createOrderState(): OrderState {
     pills,
     togglePill: (key) => setPills((s) => (s.has(key) ? new Set([...s].filter((x) => x !== key)) : new Set([...s, key]))),
     openPill: (key) => setPills((s) => (s.has(key) ? s : new Set([...s, key]))),
-    dir,
+    dir: () => (across() ? "across" : dir()),
+    fixed: across,
     setDir(d) {
       setDirRaw(d);
       try {

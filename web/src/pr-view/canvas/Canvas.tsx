@@ -36,11 +36,25 @@
 // (`aria-expanded` false; true on an open frame, box or column), `aria-current` while selected; a
 // line is named by its ends.
 //
+// Touch (#186), at any width: width picks the layout, input picks the gestures. One finger drags
+// from anywhere, two pinch, zooming round the point between them. At 720 px and wider a tap is a
+// click and two taps within 350 ms a double-click; a long press shows the hover card (kept until
+// the next touch); and a tap among lines, which sit closer together than a finger is wide, asks
+// "which line?" with each one near it (one alone is picked). A trunk has no tap of its own: a
+// finger reaches it through the chooser, which lists the lines riding it near the tap. A pinch
+// that lifts one finger carries on as that finger's drag. iOS Safari's own pinch of the page
+// (`gesturestart`) is held off the drawing. Below 720 px the drawing is the phone's map
+// (phone/Map.tsx, `map`): no toolbar, cards or legend, its own controls over it, its taps the
+// phone's, and the phone places the view itself; lines are never tapped there. A finger on the
+// map doesn't focus it (its key hints would be a keyboard's); a mouse in a narrow window does,
+// so the canvas's keys work. The map marks how it took its last tap (`data-tapped`: `touch`,
+// or `click` from a browser's click), for the tests.
+//
 // Under the order of actions lens (#185) the Canvas tab draws the scenarios' sequence view
 // (order/Order.tsx, its own chunk, loaded when the lens is picked) under the same toolbar, in the
 // drawing's place; the canvas's state waits in its store, as it was.
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createProjection, createSignal, Errored, For, lazy, Loading, onCleanup, onSettled, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createProjection, createSignal, Errored, For, lazy, Loading, onCleanup, onSettled, Show, untrack, type Accessor, type Element } from "solid-js";
 import { ChunkFailed } from "../../router";
 import { ui } from "../ui";
 import { keysIn, touch, type Action } from "../../keys";
@@ -90,10 +104,38 @@ interface Vis {
 }
 
 /** Where the drawing sits in the viewport: its origin's offset (px) and its scale. */
-interface View {
+export interface View {
   x: number;
   y: number;
   z: number;
+}
+
+/** Two taps this close in time (ms) and place (px) are a double tap. */
+export const DOUBLE_MS = 350;
+const DOUBLE_PX = 30;
+/** A still press this long (ms) is a long press. */
+const HOLD_MS = 450;
+/** How far from a finger a line is near enough to be meant (px on screen): about half a fingertip. */
+const REACH = 22;
+
+/** What the phone's map (phone/Map.tsx) asks of the drawing. */
+export interface MapHooks {
+  /** Its own controls over the drawing: the key strip, Fit, Up. */
+  chrome: () => Element;
+  /** A tap, or two quick ones, on the drawing: the item under the finger, and whether it's on its title. */
+  tap: (t: { it?: Item; title: boolean; double: boolean }) => void;
+  /** The view, once the drawing has its viewport (the phone places it itself); undefined once the drawing goes. */
+  bind: (v: MapView | undefined) => void;
+  /** A glide landed, about block `at`. */
+  landed: (at: string | undefined) => void;
+}
+
+/** The drawing's view, as the phone moves it. */
+export interface MapView {
+  view: Accessor<View>;
+  size: Accessor<{ w: number; h: number }>;
+  /** Pans (and zooms) to `to` over `ms`, eased. */
+  panTo: (to: View, ms: number) => void;
 }
 
 /** What the canvas fades everything else for: items, lines and trunks. */
@@ -147,13 +189,15 @@ const Order = lazy(
  * The Canvas tab: the canvas's drawing, or under the order of actions lens, the sequence view.
  * `shown`: whether its tab is on (Path's hides it, keeping its pan, zoom and drawing).
  */
-export function Canvas(props: { shown?: () => boolean }) {
+export function Canvas(props: { shown?: () => boolean; map?: MapHooks }) {
   const nav = useNav();
   const kit: Kit = { nav, canvas: useCanvas(), Legend, Placed, DrawnAs, changeKey, kindWord, sizeLine, scenarioOf, stepWhen };
   return (
-    <Show when={nav.state().lens === "order"} fallback={<Drawing shown={props.shown} />}>
+    <Show when={nav.state().lens === "order"} fallback={<Drawing shown={props.shown} map={props.map} />}>
       <div {...stylex.attrs(s.canvas)} data-perf="canvas">
-        <Toolbar />
+        <Show when={!props.map}>
+          <Toolbar />
+        </Show>
         <Errored
           fallback={(_err, reset) => (
             <p {...stylex.attrs(ui.p, ui.muted, s.orderFailed)} role="alert" data-perf="order-failed">
@@ -173,8 +217,10 @@ export function Canvas(props: { shown?: () => boolean }) {
   );
 }
 
-function Drawing(props: { shown?: () => boolean }) {
+function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
   const shown = () => props.shown?.() ?? true;
+  /** The phone's map: its hooks, fixed for the drawing's life. */
+  const map = untrack(() => props.map);
   const nav = useNav();
   const c = useCanvas();
   const m = () => nav.model();
@@ -196,6 +242,8 @@ function Drawing(props: { shown?: () => boolean }) {
   const [flying, setFlying] = createSignal<string>();
   const [space, setSpace] = createSignal(false);
   const [panning, setPanning] = createSignal(false);
+  /** Touch at desktop width: the lines near a tap, to choose from, and where. */
+  const [choice, setChoice] = createSignal<{ lines: string[]; x: number; y: number; at: { x: number; y: number } }>();
 
   // Items, in the order first drawn: only ever appended to, so no element is ever moved. A newer
   // analysis (Show it) drops the old one's items that it doesn't draw: they'd never show again.
@@ -507,7 +555,7 @@ function Drawing(props: { shown?: () => boolean }) {
   createEffect(
     () => [scene(), size()] as const,
     ([sc, s]) => {
-      if (placed || s.w < 50 || s.h < 50 || !sc.items.size) return;
+      if (map || placed || s.w < 50 || s.h < 50 || !sc.items.size) return;
       placed = true;
       const z = clampZ(Math.max(START_Z, Math.min(1, (s.w - 2 * MARGIN) / Math.max(1, sc.width))));
       // Across, the changed column's left only when the drawing is wider than the viewport: when it
@@ -744,6 +792,7 @@ function Drawing(props: { shown?: () => boolean }) {
   };
   /** Once a glide lands: the frame (or block) it was about brought into view. */
   const afterGlide = (sc: Scene, at: string | undefined) => {
+    if (map) return map.landed(at);
     const it = at === undefined ? undefined : sc.items.get(at);
     if (it) reveal(it.rect);
   };
@@ -779,6 +828,8 @@ function Drawing(props: { shown?: () => boolean }) {
     },
   );
   const revealSel = (s: Sel | undefined) => {
+    // The phone brings a pick to the middle of its map itself.
+    if (map) return;
     if (!s) wholly = false;
     if (!s || untrack(c.glide)) return;
     const sc = untrack(scene);
@@ -831,29 +882,97 @@ function Drawing(props: { shown?: () => boolean }) {
     return { x: (p.x - v.x) / v.z, y: (p.y - v.y) / v.z };
   };
 
-  const onTitle = (e: Event) => e.target instanceof window.Element && !!e.target.closest("[data-title]");
+  const onTitle = (t: EventTarget | null) => t instanceof window.Element && !!t.closest("[data-title]");
+  const inChrome = (t: EventTarget | null) => t instanceof window.Element && !!t.closest("[data-chrome]");
   let press: { x: number; y: number; pan: boolean; moved: boolean; v: View; id: number } | undefined;
   /** A press that moved past the slop, panning or not: its click selects nothing. */
   let dragged = false;
+
+  // Touch: the fingers down, a pinch under way, a long press's timer, the last tap.
+  const fingers = new Map<number, { x: number; y: number }>();
+  let pinch: { d: number; mx: number; my: number; v: View } | undefined;
+  /** The press pinched or was held: it ends in no tap. */
+  let spent = false;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastTap: { t: number; x: number; y: number } | undefined;
+  /** When a finger last lifted: the browser's own click and double-click after it are the tap's, handled already. */
+  let liftedAt = -Infinity;
+  const fromTouch = () => performance.now() - liftedAt < 800;
+  const spread = () => {
+    const [a, b] = [...fingers.values()];
+    return { d: Math.hypot(a!.x - b!.x, a!.y - b!.y), mx: (a!.x + b!.x) / 2, my: (a!.y + b!.y) / 2 };
+  };
+  /** The drawn lines within a finger's reach of `p` (viewport px), nearest first. */
+  const linesNear = (p: { x: number; y: number }): string[] => {
+    const q = toDrawing(p), r = REACH / untrack(view).z;
+    const near: { id: string; d: number }[] = [];
+    for (const l of untrack(scene).lines.values()) {
+      const d = distance(l.route, q);
+      if (d <= r) near.push({ id: l.id, d });
+    }
+    return near.sort((a, b) => a.d - b.d).map((x) => x.id);
+  };
+  /** Whether `t` is on a closed block: a finger there means the block, as no line runs through one. */
+  const onBlock = (t: EventTarget | null) => {
+    const el = itemAt(t);
+    return !!el && !isOpen(untrack(scene).items.get(el.dataset.item!));
+  };
+
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
-    viewport.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+    const touch = e.pointerType === "touch";
+    if (touch) {
+      fingers.set(e.pointerId, local(e));
+      // A long press's card goes with the next touch.
+      setHover(undefined);
+      if (fingers.size >= 2) {
+        // A second finger: a pinch, whatever the first was doing.
+        clearTimeout(holdTimer);
+        spent = true;
+        press = undefined;
+        setPanning(false);
+        if (fingers.size === 2) {
+          takeOver();
+          pinch = { ...spread(), v: untrack(view) };
+        }
+        return;
+      }
+      spent = false;
+    }
+    // A finger on the phone's map doesn't focus it: its key hints would be a keyboard's. A mouse
+    // (a narrow desktop window) does, so the canvas's keys work.
+    if (!map || !touch) viewport.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
     // Mid-flight the drawing moves under the pointer: a press anywhere takes over, so the flight
     // stops where it is and picks nothing, whatever it lands on.
     if (untrack(flying) !== undefined) takeOver();
-    // A drag pans from the background or an open frame's body; Space + drag from anywhere.
+    // A drag pans from the background or an open frame's body; Space + drag from anywhere; a finger from anywhere.
     const el = itemAt(e.target);
-    const onThing = (el && !isOpen(scene().items.get(el.dataset.item!))) || lineAt(e.target) || (e.target instanceof window.Element && e.target.closest("[data-chrome]"));
+    const onThing = (el && !isOpen(scene().items.get(el.dataset.item!))) || lineAt(e.target) || inChrome(e.target);
     const p = local(e);
-    press = { ...p, pan: untrack(space) || !onThing, moved: false, v: untrack(view), id: e.pointerId };
+    press = { ...p, pan: (touch && !inChrome(e.target)) || untrack(space) || !onThing, moved: false, v: untrack(view), id: e.pointerId };
     dragged = false;
     if (untrack(space)) e.preventDefault();
+    if (touch && !map && !inChrome(e.target)) {
+      const t = e.target;
+      holdTimer = setTimeout(() => hold(t, p), HOLD_MS);
+    }
   };
   const onPointerMove = (e: PointerEvent) => {
+    if (e.pointerType === "touch" && fingers.has(e.pointerId)) {
+      fingers.set(e.pointerId, local(e));
+      if (pinch && fingers.size === 2) {
+        const now = spread();
+        const z = clampZ((pinch.v.z * now.d) / Math.max(1, pinch.d));
+        // The drawing under the point between the fingers stays under it as they move.
+        setView({ x: now.mx - ((pinch.mx - pinch.v.x) * z) / pinch.v.z, y: now.my - ((pinch.my - pinch.v.y) * z) / pinch.v.z, z });
+        return;
+      }
+    }
     if (!press || press.id !== e.pointerId) return;
     const p = local(e);
     if (!press.moved && Math.hypot(p.x - press.x, p.y - press.y) > CLICK_SLOP) {
       press.moved = true;
+      clearTimeout(holdTimer);
       if (press.pan) viewport.setPointerCapture(e.pointerId);
     }
     if (press.pan && press.moved) {
@@ -862,66 +981,144 @@ function Drawing(props: { shown?: () => boolean }) {
       setView({ ...press.v, x: press.v.x + p.x - press.x, y: press.v.y + p.y - press.y });
     }
   };
-  const onPointerUp = (e: PointerEvent) => {
+  const lift = (e: PointerEvent, cancelled: boolean) => {
+    if (e.pointerType === "touch") {
+      const was = fingers.delete(e.pointerId);
+      if (fingers.size < 2 && pinch) {
+        pinch = undefined;
+        // The finger left on the drawing carries on as a drag from where it is (never a tap: the
+        // press is spent).
+        const [rest] = [...fingers];
+        if (rest) press = { ...rest[1], pan: true, moved: false, v: untrack(view), id: rest[0] };
+      }
+      clearTimeout(holdTimer);
+      if (was) liftedAt = performance.now();
+      // A still, lone finger: a tap (two quick ones, a double tap).
+      if (!cancelled && was && press?.id === e.pointerId && !press.moved && !spent && fingers.size === 0) tap(e.target, local(e));
+    }
     if (!press || press.id !== e.pointerId) return;
     dragged = press.moved;
     press = undefined;
     setPanning(false);
     if (viewport.hasPointerCapture(e.pointerId)) viewport.releasePointerCapture(e.pointerId);
   };
+  const onPointerUp = (e: PointerEvent) => lift(e, false);
+  const onPointerCancel = (e: PointerEvent) => lift(e, true);
+  /** A finger's tap: the phone's, or a click; two quick ones, a double-click. */
+  const tap = (t: EventTarget | null, p: { x: number; y: number }) => {
+    if (inChrome(t)) return;
+    const now = performance.now();
+    const double = !!lastTap && now - lastTap.t < DOUBLE_MS && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < DOUBLE_PX;
+    lastTap = double ? undefined : { t: now, ...p };
+    if (map) return phoneTap(t, double, p, "touch");
+    // The second tap on lines asked about leaves the question open.
+    if (double) return untrack(choice) ? undefined : dblAt(t, p, true);
+    clickAt(t, p, 1, true);
+  };
+  /** The phone's tap: what's under the finger. Lines are never tapped there: a tap on one is what's under it. */
+  const phoneTap = (t: EventTarget | null, double: boolean, p: { x: number; y: number } | undefined, how: "touch" | "click") => {
+    if (inChrome(t)) return;
+    viewport.dataset.tapped = how;
+    if (lineAt(t) && p) {
+      const r = viewport.getBoundingClientRect();
+      t = document.elementsFromPoint(r.left + p.x, r.top + p.y).find((el) => !!itemAt(el) && viewport.contains(el)) ?? null;
+    }
+    const el = itemAt(t);
+    map!.tap({ it: el ? untrack(scene).items.get(el.dataset.item!) : undefined, title: onTitle(t), double });
+  };
+  /** A long press, at desktop width: the hover card of what's under the finger, kept till the next touch. */
+  const hold = (t: EventTarget | null, p: { x: number; y: number }) => {
+    if (!press || press.moved || untrack(c.glide)) return;
+    spent = true;
+    const el = itemAt(t);
+    const it = el ? untrack(scene).items.get(el.dataset.item!) : undefined;
+    if (it && (!isOpen(it) || onTitle(t))) return setHover({ kind: "item", id: it.id, ...p });
+    const [near] = linesNear(p);
+    if (near !== undefined) setHover({ kind: "line", id: near, ...p });
+  };
   const onClick = (e: MouseEvent) => {
+    // A finger's tap was handled as it lifted.
+    if (fromTouch()) return;
     if (dragged || untrack(space)) {
       dragged = false;
       return;
     }
+    if (map) return e.detail > 1 ? undefined : phoneTap(e.target, false, local(e), "click");
+    clickAt(e.target, local(e), e.detail);
+  };
+  /** A click (or a finger's tap, `touch`) at `p` on `t`. */
+  const clickAt = (t: EventTarget | null, p: { x: number; y: number }, detail: number, touch = false) => {
     // A double-click's second click is the double-click's. Mid-glide the items take no pointer
     // (they aren't drawn where they are): a click there lands on nothing, not the background.
-    const chrome = e.target instanceof window.Element && !!e.target.closest("[data-chrome]");
-    if (e.detail > 1 || (untrack(c.glide) && !chrome)) return;
-    const l = lineAt(e.target);
+    const chrome = inChrome(t);
+    if (detail > 1 || (untrack(c.glide) && !chrome)) return;
+    if (!chrome) setChoice(undefined);
+    // A finger among lines: the one near it, or "which line?" when there are several.
+    if (touch && !onBlock(t)) {
+      const near = linesNear(p);
+      if (near.length > 1) {
+        const sz = untrack(size);
+        setChoice({ lines: near, x: Math.max(8, Math.min(p.x, sz.w - 300)), y: Math.max(8, Math.min(p.y, sz.h - 200)), at: toDrawing(p) });
+        return;
+      }
+      const line = near.length === 1 ? scene().lines.get(near[0]!) : undefined;
+      if (line) return nav.select({ kind: "line", ids: line.members });
+    }
+    const l = touch ? null : lineAt(t);
     if (l) {
       const id = l.dataset.line;
       if (id !== undefined) {
         const line = scene().lines.get(id);
         if (line) nav.select({ kind: "line", ids: line.members });
       } else if (l.dataset.trunk !== undefined) {
-        const p = local(e);
         const sz = untrack(size);
         setPinned({ trunk: l.dataset.trunk, x: Math.max(8, Math.min(p.x + 14, sz.w - 440)), y: Math.max(8, Math.min(p.y + 14, sz.h - 240)) });
       }
       return;
     }
-    const el = itemAt(e.target);
+    const el = itemAt(t);
     const it = el ? scene().items.get(el.dataset.item!) : undefined;
     // The background, or a column's own room, clears the selection.
-    if (!it || (it.kind === "column" && !it.folded && !onTitle(e))) {
+    if (!it || (it.kind === "column" && !it.folded && !onTitle(t))) {
       if (chrome) return;
       clearSel();
       return;
     }
     // A click on an open frame's title folds it.
-    if (isOpen(it) && onTitle(e)) {
+    if (isOpen(it) && onTitle(t)) {
       c.fold(it.id);
       return;
     }
     // A click with no pointer behind it (detail 0: a screen reader's browse mode sends Enter as
     // one) on the selected block opens it, as Enter does. A mouse click only ever selects; a
     // double-click opens.
-    if (e.detail === 0 && untrack(selItems).has(it.id) && opensIn(m(), it)) {
+    if (detail === 0 && untrack(selItems).has(it.id) && opensIn(m(), it)) {
       openOrFold(it);
       return;
     }
     selectItem(it.id);
   };
   const onDblClick = (e: MouseEvent) => {
-    const l = lineAt(e.target);
+    // A finger's double tap was handled as it lifted.
+    if (fromTouch()) return;
+    if (map) return phoneTap(e.target, true, local(e), "click");
+    dblAt(e.target, local(e));
+  };
+  /** A double-click (or a finger's double tap, `touch`) at `p` on `t`. */
+  const dblAt = (t: EventTarget | null, p: { x: number; y: number }, touch = false) => {
+    if (touch && !onBlock(t)) {
+      const near = linesNear(p);
+      if (near.length === 1) return fly(near[0]!, toDrawing(p));
+      if (near.length > 1) return;
+    }
+    const l = touch ? null : lineAt(t);
     if (l?.dataset.line !== undefined) {
-      fly(l.dataset.line, toDrawing(local(e)));
+      fly(l.dataset.line, toDrawing(p));
       return;
     }
-    const el = itemAt(e.target);
+    const el = itemAt(t);
     if (!el) return;
-    if (e.target instanceof window.Element && e.target.closest("[data-title]")) return;
+    if (onTitle(t)) return;
     const it = scene().items.get(el.dataset.item!);
     if (it && opensIn(m(), it)) c.open(it.id);
     // Under the fold, a part with nothing inside to open: the code view at it.
@@ -959,7 +1156,8 @@ function Drawing(props: { shown?: () => boolean }) {
     if (e.key === " ") setSpace(false);
   };
   const onOver = (e: PointerEvent) => {
-    if (press?.moved) return;
+    // A finger hovers nothing: a long press shows the card instead.
+    if (press?.moved || e.pointerType === "touch" || map) return;
     const p = local(e);
     const l = lineAt(e.target);
     if (l?.dataset.line !== undefined) return setHover({ kind: "line", id: l.dataset.line, ...p });
@@ -1162,6 +1360,7 @@ function Drawing(props: { shown?: () => boolean }) {
   touch("nextLine", () => stepLine(1));
   touch("previousLine", () => stepLine(-1));
   touch("canvasEscape", () => {
+    if (untrack(choice)) return setChoice(undefined);
     if (untrack(keyPin) !== undefined) return setKeyPin(undefined);
     if (untrack(pinned)) return setPinned(undefined);
     clearSel();
@@ -1172,14 +1371,22 @@ function Drawing(props: { shown?: () => boolean }) {
     ro.observe(viewport);
     setSize({ w: viewport.clientWidth, h: viewport.clientHeight });
     viewport.addEventListener("wheel", onWheel, { passive: false });
+    // iOS Safari's own pinch (its `gesture*` events, nowhere else): the drawing's pinch is its own.
+    const noGesture = (e: Event) => e.preventDefault();
+    viewport.addEventListener("gesturestart", noGesture);
+    map?.bind({ view, size, panTo: (to, ms) => panTo(to, ms) });
     return () => {
       ro.disconnect();
       viewport.removeEventListener("wheel", onWheel);
+      viewport.removeEventListener("gesturestart", noGesture);
+      // The map's picks under the order lens don't act on a drawing that's gone.
+      map?.bind(undefined);
     };
   });
   onCleanup(() => {
     cancelAnimationFrame(tween);
     clearTimeout(pendingFlight);
+    clearTimeout(holdTimer);
   });
 
   // The drawing on screen, for the perf suite and the tests: the analysis it drew, set once the
@@ -1200,9 +1407,11 @@ function Drawing(props: { shown?: () => boolean }) {
   });
   return (
     <div {...stylex.attrs(s.canvas)} data-perf="canvas" style={{ "--fade": focus() ? 0.2 : 1 }}>
-      <Toolbar />
-      <FoldBar />
-      <StepBar />
+      <Show when={!map}>
+        <Toolbar />
+        <FoldBar />
+        <StepBar />
+      </Show>
       <div
         ref={viewport}
         {...stylex.attrs(s.viewport, (space() || panning()) && s.grab)}
@@ -1216,16 +1425,17 @@ function Drawing(props: { shown?: () => boolean }) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onPointerOver={onOver}
-        onPointerLeave={() => setHover(undefined)}
+        onPointerLeave={(e) => e.pointerType !== "touch" && setHover(undefined)}
+        onContextMenu={(e) => (fingers.size > 0 || fromTouch()) && e.preventDefault()}
         onClick={onClick}
         onDblClick={onDblClick}
         onKeyDown={onKeyDown}
         onKeyUp={onKeyUp}
         onBlur={() => setSpace(false)}
       >
-        <div class={gliding() ? WORLD_GLIDING : WORLD} style={{ "--tx": `${view().x}px`, "--ty": `${view().y}px`, "--z": view().z }}>
+        <div class={gliding() ? WORLD_GLIDING : WORLD} data-perf="canvas-world" style={{ "--tx": `${view().x}px`, "--ty": `${view().y}px`, "--z": view().z }}>
           <Show when={scene().grid}>
             {(g) => (
               <div class={GRID} style={{ "--x": `${g().x}px`, "--y": `${g().y}px`, "--w": `${g().w}px`, "--h": `${g().h}px` }} data-perf="no-lines-grid">
@@ -1238,23 +1448,121 @@ function Drawing(props: { shown?: () => boolean }) {
           <For each={order()}>{(id) => <ItemView id={id} els={els} looks={looks} />}</For>
           <LineLayer gliding={gliding()} lineEls={lineEls} lineGone={lineGone} stop={isStopLine} focusing={focusing} inFocus={isFocusLine} trunkInFocus={isFocusTrunk} lit={isLitLine} trunkLit={isLitTrunk} />
         </div>
-        <ZoomBar zoom={() => view().z} zoomBy={zoomBy} fit={fit} />
-        <Legend hover={setKeyHover} pin={keyPin} setPin={setKeyPin} />
-        <Cards hover={hover} pinned={pinned} unpin={() => setPinned(undefined)} move={(x, y) => setPinned((p) => p && { ...p, x, y })} rowLine={setRowLine} keep={() => untrack(hover)} />
+        <Show when={map} fallback={
+          <>
+            <ZoomBar zoom={() => view().z} zoomBy={zoomBy} fit={fit} />
+            <Legend hover={setKeyHover} pin={keyPin} setPin={setKeyPin} />
+            <Cards hover={hover} pinned={pinned} unpin={() => setPinned(undefined)} move={(x, y) => setPinned((p) => p && { ...p, x, y })} rowLine={setRowLine} keep={() => untrack(hover)} />
+            <Show when={choice()}>
+              {(ch) => (
+                <Chooser
+                  {...ch()}
+                  pick={(id) => {
+                    setChoice(undefined);
+                    const line = untrack(scene).lines.get(id);
+                    if (line) nav.select({ kind: "line", ids: line.members });
+                  }}
+                  go={(id) => {
+                    const at = ch().at;
+                    setChoice(undefined);
+                    fly(id, at);
+                  }}
+                  close={() => setChoice(undefined)}
+                />
+              )}
+            </Show>
+          </>
+        }>
+          {(h) => h().chrome()}
+        </Show>
       </div>
     </div>
   );
 }
 
+/** How far `q` is from the polyline `route` (drawing coordinates). */
+function distance(route: readonly P[], q: P): number {
+  let best = Infinity;
+  for (let i = 1; i < route.length; i++) {
+    const a = route[i - 1]!, b = route[i]!;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len = dx * dx + dy * dy;
+    const t = len === 0 ? 0 : Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / len));
+    best = Math.min(best, Math.hypot(a.x + t * dx - q.x, a.y + t * dy - q.y));
+  }
+  return best;
+}
+
+/**
+ * "Which line?": touch at desktop width, a tap among lines (closer together than a finger is
+ * wide) lists each one near it, by its ends, to pick, or to go to its far end (a double-click's).
+ */
+function Chooser(props: { lines: string[]; x: number; y: number; pick: (id: string) => void; go: (id: string) => void; close: () => void }) {
+  const nav = useNav();
+  const c = useCanvas();
+  const nameOf = (id: string | undefined) => {
+    const it = id === undefined ? undefined : c.scene().items.get(id);
+    return it?.node ? nav.model().name(it.node.id) : (it?.group?.title ?? "a frame's edge");
+  };
+  return (
+    <Placed x={props.x} y={props.y} perf="line-chooser" interactive onEnter={() => {}} onLeave={() => {}}>
+      <div {...stylex.attrs(ch.head)}>
+        <span {...stylex.attrs(ch.title)}>Which line?</span>
+        <button type="button" {...stylex.attrs(ui.button)} aria-label="Close" data-perf="line-chooser-close" onClick={() => props.close()}>
+          ×
+        </button>
+      </div>
+      <For each={props.lines}>
+        {(id) => (
+          <Show when={c.scene().lines.get(id)}>
+            {(l) => (
+              <div {...stylex.attrs(ch.row)} data-perf="line-choice" data-line={id}>
+                <button type="button" {...stylex.attrs(ch.pick)} data-perf="line-choice-pick" onClick={() => props.pick(id)}>
+                  {nameOf(l().from)} {l().heads.from && l().heads.to ? "↔" : "→"} {nameOf(l().to)}
+                  <Show when={l().count > 1}>
+                    <span {...stylex.attrs(ui.muted)}> · {l().count}</span>
+                  </Show>
+                </button>
+                <button type="button" {...stylex.attrs(ui.button)} data-perf="line-choice-go" aria-label="Go to its far end" onClick={() => props.go(id)}>
+                  Go ›
+                </button>
+              </div>
+            )}
+          </Show>
+        )}
+      </For>
+    </Placed>
+  );
+}
+
+const ch = stylex.create({
+  head: { gap: 8, alignItems: "center", display: "flex", justifyContent: "space-between", marginBottom: 4 },
+  title: { fontSize: 12.5, fontWeight: 650 },
+  row: { gap: 6, alignItems: "center", display: "flex", minHeight: 36 },
+  pick: {
+    borderRadius: 6,
+    borderWidth: 0,
+    paddingBlock: 6,
+    paddingInline: 6,
+    backgroundColor: { default: "transparent", ":hover": colors.hover },
+    color: colors.fg,
+    cursor: "pointer",
+    flexGrow: 1,
+    fontFamily: fonts.ui,
+    fontSize: 12.5,
+    textAlign: "start",
+  },
+});
+
 // ---- Items -------------------------------------------------------------------------------------
 
 /** Whether an item is drawn open: a frame, or a box or column not folded. */
-const isOpen = (it: Item | undefined) => !!it && (it.kind === "frame" || ((it.kind === "box" || it.kind === "column") && !it.folded));
+export const isOpen = (it: Item | undefined) => !!it && (it.kind === "frame" || ((it.kind === "box" || it.kind === "column") && !it.folded));
 /**
  * Whether a closed block opens: a folded group, box or column, or a part with parts inside (none
  * in the no-lines grid); under the fold, a part with blocks inside it in the fold's tree.
  */
-const opensIn = (m: Model, it: Item) => !it.grid && !isOpen(it) && (it.folded || (it.kind === "part" && !!it.node && (it.opens ?? (m.children.get(it.node.id) ?? []).length > 0)));
+export const opensIn = (m: Model, it: Item) => !it.grid && !isOpen(it) && (it.folded || (it.kind === "part" && !!it.node && (it.opens ?? (m.children.get(it.node.id) ?? []).length > 0)));
 /** The keys that run `action` on the canvas now, as people read them: for the words a screen reader says. */
 const keysFor = (action: Action): string => keysIn(action, "canvas").map(showBinding).join(" or ");
 
@@ -1433,7 +1741,7 @@ export function Block(props: { it: Item; face: Face; big?: string }) {
           <div class={FACE_MARKS} data-perf="face-marks">
             {face().partial ? "partly drawn" : ""}
             {face().partial && face().opens ? " · " : ""}
-            {face().opens ? "double-click ▸" : ""}
+            {face().opens ? (c.phone() ? (props.it.node ? "double-tap ▸" : "tap ▸") : "double-click ▸") : ""}
           </div>
         </Show>
       </div>

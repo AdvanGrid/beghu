@@ -195,7 +195,7 @@ export function DrawnAs(props: { rows: KeyRow[]; lead?: string[] }) {
   );
 }
 
-function ItemCard(props: { it: Item }) {
+export function ItemCard(props: { it: Item }) {
   const nav = useNav();
   const c = useCanvas();
   const m = () => untrack(() => nav.model());
@@ -379,7 +379,7 @@ function edgesCrossed(sc: Scene, m: Model, l: DLine): string[] {
   return [...out];
 }
 
-function LineCard(props: { l: DLine }) {
+export function LineCard(props: { l: DLine }) {
   const nav = useNav();
   const c = useCanvas();
   const m = () => nav.model();

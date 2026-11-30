@@ -36,8 +36,10 @@ import type { Model } from "../model";
 import { touched } from "./look";
 import type { CanvasState, Group } from "./scene";
 
-/** The desktop's budget of blocks (the phone's, slice 12, is 8). */
+/** The desktop's budget of blocks. */
 export const FOLD_BUDGET = 16;
+/** The phone's (#186): its map is a third of the desktop's canvas. */
+export const PHONE_FOLD_BUDGET = 8;
 
 /** The column parts outside the diff stand in, at the top level. */
 export const OUTSIDE_COLUMN: Column = "conflict";
