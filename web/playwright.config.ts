@@ -74,7 +74,7 @@ export default defineConfig({
     // touch.spec.ts, in Chromium (its touch events are DevTools'). Each only reads tomsj's analysis
     // of #191, beside path and order.
     { name: "phone", testMatch: /\/phone\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { viewport: devices["iPhone 13"].viewport, isMobile: true, hasTouch: true } },
-    { name: "phone-webkit", testMatch: /\/phone\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { ...devices["iPhone 13"], channel: undefined } },
+    { name: "phone-webkit", testMatch: /\/phone\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { ...devices["iPhone 13"], browserName: "webkit", channel: undefined } },
     { name: "touch", testMatch: /\/touch\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { hasTouch: true } },
     // Deletes and transfers fixture issues for good (until `./dev-ctl reset`), and renames a
     // label every tab shows: alone, after the rest but create and prefs.
