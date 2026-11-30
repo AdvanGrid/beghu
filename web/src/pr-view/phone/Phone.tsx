@@ -383,7 +383,7 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
       <div ref={area} {...stylex.attrs(s.area)} style={{ "--drawer-h": `${drawer()}px` }}>
         <Canvas map={map.hooks} />
         <section
-          {...stylex.attrs(s.drawer, dragging() && s.dragging)}
+          {...stylex.attrs(s.drawer, height() === 0 && s.atHalf, dragging() && s.dragging)}
           aria-label="Drawer"
           data-perf="phone-drawer"
           data-height={String(drawer())}
@@ -481,6 +481,9 @@ const s = stylex.create({
     left: 0,
     right: 0,
   },
+  // At half by CSS until a height is set: the room is measured after the first layout, and a first
+  // height from 0 would glide up on every load.
+  atHalf: { height: "50%" },
   dragging: { transition: "none" },
   grip: { padding: 0, borderWidth: 0, alignItems: "center", backgroundColor: "transparent", cursor: "grab", display: "flex", flexShrink: 0, justifyContent: "center", touchAction: "none", height: 22, width: "100%", },
   gripBar: { borderRadius: 3, backgroundColor: colors.line, height: 5, width: 40 },

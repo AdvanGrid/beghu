@@ -14,7 +14,10 @@
 //   `group:column:changed`, or a box, `group:box:<column>:<slot>:<value>`), `boundary:<id>` or
 //   `unclaimed`.
 //   `selString` and `parseSel` are the one place that adds and strips those prefixes; a `Sel`
-//   holds the analysis's IDs as they are (nav.ts `selOf` makes one from them);
+//   holds the analysis's IDs as they are (nav.ts `selOf` makes one from them). Each ID has its
+//   `%` percent-encoded, and in a list (parts, lines, purposes) its `,` too (`part:a%2Cb` is the
+//   one part `a,b`), so any ID reads back as itself, and a path-like one, or a group's with
+//   commas, is written as it is;
 // - `lens`, `show`, `colour`, `boxes`, `outlines`, `lines`, and `scenario` and `chapter` under
 //   the order lens; `path=a,b,c`, Path's trail (its root, then a pick per column: path/trail.ts),
 //   which a pick writes with the selection it makes, as one entry. `boxes` is its two slots, `<own>,<outside>`
@@ -84,29 +87,44 @@ export function candidates(kind: keyof typeof PREFIX, id: string): string[] {
   return raw === id ? [id] : [id, raw];
 }
 
-/** A selection as `sel` writes it. */
-export function selString(s: Sel): string {
+/** An ID in a list as `sel` writes it: its `,` and `%` percent-encoded. */
+const encId = (id: string) => id.replace(/[%,]/g, (c) => (c === "," ? "%2C" : "%25"));
+/** Back again; any other `%` stays as it is, so a hand-edited link never throws. */
+const decId = (x: string) => x.replace(/%(25|2C)/gi, (_, h: string) => (h === "25" ? "%" : ","));
+/** A lone ID (a conflict's, group's, boundary's or scenario's), which nothing splits: its `%` only. */
+const encOne = (id: string) => id.replace(/%/g, "%25");
+const decOne = (x: string) => x.replace(/%25/g, "%");
+
+/**
+ * A selection as `sel` writes it. `enc` writes each ID in place of `sel`'s own encoding (Path's
+ * trail passes its own, which escapes more: path/trail.ts).
+ */
+export function selString(s: Sel, enc?: (id: string) => string): string {
+  const many = enc ?? encId, one = enc ?? encOne;
   switch (s.kind) {
     case "part":
     case "line":
-      return `${s.kind}:${s.ids.join(",")}`;
+      return `${s.kind}:${s.ids.map(many).join(",")}`;
     case "purpose":
-      return `purpose:${s.ids.map((id) => bare(PREFIX.purpose, id)).join(",")}`;
+      return `purpose:${s.ids.map((id) => many(bare(PREFIX.purpose, id))).join(",")}`;
     case "conflict":
-      return `conflict:${bare(PREFIX.conflict, s.id)}`;
+      return `conflict:${one(bare(PREFIX.conflict, s.id))}`;
     case "group":
-      return `group:${s.id}`;
+      return `group:${one(s.id)}`;
     case "boundary":
-      return `boundary:${s.id}`;
+      return `boundary:${one(s.id)}`;
     case "step":
-      return `step:${bare(PREFIX.step, s.scenario)}/${s.n}`;
+      return `step:${one(bare(PREFIX.step, s.scenario))}/${s.n}`;
     case "unclaimed":
       return "unclaimed";
   }
 }
 
-/** The selection `sel` names, if it names one: its IDs with their analysis prefixes back on. */
-export function parseSel(v: string | null): Sel | undefined {
+/**
+ * The selection `sel` names, if it names one: its IDs decoded with `dec` (`selString`'s `enc`'s
+ * inverse), their analysis prefixes back on.
+ */
+export function parseSel(v: string | null | undefined, dec?: (x: string) => string): Sel | undefined {
   if (!v) return undefined;
   if (v === "unclaimed") return { kind: "unclaimed" };
   const colon = v.indexOf(":");
@@ -114,7 +132,12 @@ export function parseSel(v: string | null): Sel | undefined {
   const kind = v.slice(0, colon);
   const rest = v.slice(colon + 1);
   if (!rest) return undefined;
-  const list = () => rest.split(",").filter((x) => x !== "");
+  const list = () =>
+    rest
+      .split(",")
+      .filter((x) => x !== "")
+      .map(dec ?? decId);
+  const one = dec ?? decOne;
   switch (kind) {
     case "part":
     case "line": {
@@ -126,13 +149,13 @@ export function parseSel(v: string | null): Sel | undefined {
       return ids.length ? { kind, ids } : undefined;
     }
     case "conflict":
-      return { kind, id: PREFIX.conflict + rest };
+      return { kind, id: PREFIX.conflict + one(rest) };
     case "group":
     case "boundary":
-      return { kind, id: rest };
+      return { kind, id: one(rest) };
     case "step": {
       const m = /^(.+)\/(\d+)$/.exec(rest);
-      return m && Number(m[2]) >= 1 ? { kind: "step", scenario: PREFIX.step + m[1]!, n: Number(m[2]) } : undefined;
+      return m && Number(m[2]) >= 1 ? { kind: "step", scenario: PREFIX.step + one(m[1]!), n: Number(m[2]) } : undefined;
     }
     default:
       return undefined;

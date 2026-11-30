@@ -62,8 +62,8 @@ async function steadyView(page: Page) {
   return last;
 }
 const height = async (page: Page) => Number(await drawer(page).getAttribute("data-height"));
-/** Waits for the drawer to finish gliding: its box as tall as its height (plus its top border). It
- * glides up from nothing as the view first draws, so its tabs aren't where they'll be until then. */
+/** Waits for the drawer to finish gliding: its box as tall as its height (plus its top border), so
+ * its tabs are where they'll stay. */
 const drawerAtRest = (page: Page) =>
   expect
     .poll(async () => Math.abs((await drawer(page).boundingBox())!.height - (await height(page))) <= 1.5, { intervals: [50, 100, 100, 250] })
@@ -179,6 +179,40 @@ test("starts folded to groups, under the drawer at half, with nowhere to go back
   const map = (await viewport(page).boundingBox())!;
   await page.mouse.click(map.x + 6, map.y + 50);
   await expect(viewport(page)).toBeFocused();
+});
+
+test("the drawer is at half from its first frames on a load, with no glide up to it", async ({ page }) => {
+  // From the page's start: each frame's drawer height against its room's, and every height
+  // transition the drawer runs.
+  await page.addInitScript(() => {
+    const w = window as unknown as { frames: number[]; glides: number };
+    w.frames = [];
+    w.glides = 0;
+    document.addEventListener("transitionrun", (e) => {
+      if ((e as TransitionEvent).propertyName === "height" && (e.target as Element).matches('[data-perf="phone-drawer"]')) w.glides++;
+    });
+    const tick = () => {
+      const d = document.querySelector<HTMLElement>('[data-perf="phone-drawer"]');
+      if (d) w.frames.push(d.getBoundingClientRect().height / d.parentElement!.getBoundingClientRect().height);
+      if (w.frames.length < 30) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.goto(VIEW);
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await page.waitForFunction(() => (window as unknown as { frames: number[] }).frames.length >= 30);
+  // Past its glide's 220 ms: none ran.
+  await page.waitForTimeout(300);
+  const glidesSoFar = () => page.evaluate(() => (window as unknown as { glides: number }).glides);
+  const frames = await page.evaluate(() => (window as unknown as { frames: number[] }).frames);
+  // Within a frame or two of its first, and at every frame after: half its room.
+  for (const f of frames.slice(1)) expect(f).toBeCloseTo(0.5, 2);
+  expect(await glidesSoFar()).toBe(0);
+  expect(await drawer(page).evaluate((el) => el.getAnimations().length)).toBe(0);
+  // A change after that still glides: the handle's tap down to 150 px.
+  await page.locator('[data-perf="phone-grip"]').tap();
+  await expect.poll(() => height(page)).toBe(150);
+  expect(await glidesSoFar()).toBe(1);
 });
 
 test("a way out to the PR while the view loads, when it fails, and with no analysis yet", async ({ page }) => {

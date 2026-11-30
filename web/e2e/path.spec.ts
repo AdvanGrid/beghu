@@ -732,7 +732,8 @@ test("path= is typed and encoded: parts named system, unclaimed, purpose:… and
     const lonely = stage(page).locator('[data-perf="path-lonely"][data-col="1"]');
     if ((await card(page, 1, id).count()) === 0) await lonely.click();
     await face(card(page, 1, id)).click();
-    await expect.poll(() => param(page, "sel")).toBe(`part:${id}`);
+    // `sel` percent-encodes a part's `%` and `,`.
+    await expect.poll(() => param(page, "sel")).toBe(`part:${id.replace(/%/g, "%25")}`);
     const path = param(page, "path")!;
     // A cold link of it: the same columns, the part picked.
     await page.reload();
