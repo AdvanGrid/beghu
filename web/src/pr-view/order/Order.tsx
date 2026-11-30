@@ -183,6 +183,8 @@ export function Order(props: { kit: Kit }) {
     if (i === undefined || !frame?.contains(document.activeElement)) return;
     queueMicrotask(() => els.get(`s:${i}`)?.focus({ preventScroll: true }));
   });
+  /** Where the pointer is over the drawing (client px), so a scroll can say what's under it now. */
+  let pointer: { clientX: number; clientY: number } | undefined;
 
   // ---- The legend -------------------------------------------------------------------------------
 
@@ -267,10 +269,21 @@ export function Order(props: { kit: Kit }) {
     const h = hover();
     return h ? `${h.kind}\u0000${h.id}` : undefined;
   });
-  const onOver = (e: PointerEvent) => {
-    const el = hit(e.target);
+  const hoverOn = (el: SVGGElement | null, at: { clientX: number; clientY: number }) => {
     if (!el) return setHover(undefined);
-    setHover({ kind: el.dataset.order as Hover["kind"], id: el.dataset.id!, ...local(e) });
+    setHover({ kind: el.dataset.order as Hover["kind"], id: el.dataset.id!, ...local(at) });
+  };
+  const onOver = (e: PointerEvent) => {
+    pointer = { clientX: e.clientX, clientY: e.clientY };
+    hoverOn(hit(e.target), e);
+  };
+  const onMove = (e: PointerEvent) => void (pointer = { clientX: e.clientX, clientY: e.clientY });
+  // A scroll moves the drawing under a pointer that stays put, with no pointer event to say so:
+  // the card is for what's under it now.
+  const onScroll = () => {
+    const at = pointer;
+    const el = at && hit(document.elementFromPoint(at.clientX, at.clientY));
+    hoverOn(el && frame.contains(el) ? el : null, at ?? { clientX: 0, clientY: 0 });
   };
 
   // ---- Keys -------------------------------------------------------------------------------------
@@ -361,8 +374,12 @@ export function Order(props: { kit: Kit }) {
           onClick={onClick}
           onDblClick={onDblClick}
           onPointerOver={onOver}
-          onPointerLeave={() => setHover(undefined)}
-          onScroll={() => setHover(undefined)}
+          onPointerMove={onMove}
+          onPointerLeave={() => {
+            pointer = undefined;
+            setHover(undefined);
+          }}
+          onScroll={onScroll}
         >
           <Show when={o.dir() === "down"} fallback={<Across ctx={ctx} />}>
             <Down ctx={ctx} />
