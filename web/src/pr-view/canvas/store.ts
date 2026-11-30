@@ -86,10 +86,22 @@ export interface CanvasStore {
   openTo: (sel: Sel | undefined) => boolean;
   /** The legend's rows for the drawing on screen. */
   rows: Accessor<KeyRow[]>;
-  /** What the panel lights on the canvas (a responsibility's users, a row, a conflict), or nothing. */
+  /** What the panel lights on the canvas (a responsibility's users, a row, a conflict), or nothing; while stepping, the users stepped through. */
   lit: Accessor<Lit | undefined>;
   light: (what: readonly string[] | Lit | undefined) => void;
+  /** The panel's "used by N parts" being stepped through (#170 §6), or nothing. */
+  stepping: Accessor<Stepping | undefined>;
+  /** Selects user `at` of a responsibility (wrapping), stepping through them; undefined ends it. */
+  step: (s: Stepping | undefined) => void;
   model: Accessor<Model>;
+}
+
+/** A responsibility's users being stepped through: its part, its ID, its users, and the one selected. */
+export interface Stepping {
+  owner: string;
+  resp: string;
+  users: readonly string[];
+  at: number;
 }
 
 /** Parts and lines the panel lights. */
@@ -172,10 +184,27 @@ export function createCanvasStore(nav: Nav): CanvasStore {
   let left: { place: Place; state: CanvasState; history: Step[] } | undefined;
   const [showLonely, setShowLonely] = createSignal(false);
   const [glide, setGlide] = createSignal<Glide>();
-  const [lit, setLit] = createSignal<Lit | undefined>(undefined);
+  const [hovered, setLit] = createSignal<Lit | undefined>(undefined);
   const light = (what: readonly string[] | Lit | undefined) => setLit(what === undefined ? undefined : Array.isArray(what) ? { nodes: what, edges: [] } : (what as Lit));
-  // A light never outlives the selection it was set under (a row clicked, a card gone).
-  createEffect(nav.sel, () => setLit(undefined));
+  const [stepping, setStepping] = createSignal<Stepping>();
+  /** A row hovered lights its own; else, while stepping, the users stay lit. */
+  const lit = createMemo((): Lit | undefined => {
+    const st = stepping();
+    return hovered() ?? (st ? { nodes: st.users, edges: [] } : undefined);
+  });
+  // A light never outlives the selection it was set under (a row clicked, a card gone); stepping
+  // ends with a selection that isn't its user.
+  createEffect(nav.sel, (sel) => {
+    setLit(undefined);
+    const st = untrack(stepping);
+    if (st && !(sel?.kind === "part" && sel.ids.length === 1 && sel.ids[0] === st.users[st.at])) setStepping(undefined);
+  });
+  const stepTo = (st: Stepping | undefined) => {
+    if (!st || !st.users.length) return setStepping(undefined);
+    const at = ((st.at % st.users.length) + st.users.length) % st.users.length;
+    setStepping({ ...st, at });
+    nav.select(part(st.users[at]!));
+  };
   let glides = 0;
   let last: Layout | undefined;
   const folders = (n: Node) => drawnFolders(nav.model(), n).length;
@@ -346,6 +375,8 @@ export function createCanvasStore(nav: Nav): CanvasStore {
     model,
     lit,
     light,
+    stepping,
+    step: stepTo,
     open(id, at) {
       const s = untrack(state);
       if (s.folded.has(id)) {

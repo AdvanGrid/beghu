@@ -28,13 +28,15 @@ import { hiddenBy, parseLines, type Sel } from "./state";
 import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, ui } from "./ui";
 import { colors } from "../tokens.stylex";
 import { touched } from "./canvas/look";
-import { useCanvas, useLight } from "./canvas/store";
+import { useCanvas, useLight, type Stepping } from "./canvas/store";
 import { ConflictWalk, LineWalk, PartWalk, PrWalk, PurposeWalk, UnclaimedWalk } from "./Walk";
 
 export function Panel(props: { note?: string; dismiss: () => void }) {
   const nav = useNav();
+  const c = useCanvas();
   return (
     <div {...stylex.attrs(s.panel)} data-perf="view-panel">
+      <Show when={c.stepping()}>{(st) => <Stepper st={st()} />}</Show>
       <Show when={props.note}>
         {(n) => (
           <p role="status" {...stylex.attrs(ui.note, s.forward)} data-perf="forward-note">
@@ -54,6 +56,41 @@ export function Panel(props: { note?: string; dismiss: () => void }) {
           </Show>
         )}
       </Show>
+    </div>
+  );
+}
+
+/**
+ * Stepping through a responsibility's users (#170 §6): its "used by" row, kept lit above the
+ * user selected (and the users lit on the canvas and in Path), "2 of 5", and ‹ › to the previous
+ * and next. A click on the row itself steps to the next, as the row's first click picked the
+ * first; both wrap. × ends it, as does any other selection.
+ */
+function Stepper(props: { st: Stepping }) {
+  const nav = useNav();
+  const c = useCanvas();
+  const m = () => nav.model();
+  const st = () => props.st;
+  const n = () => st().users.length;
+  const text = () => m().nodes.get(st().owner)?.responsibilities.find((r) => r.id === st().resp)?.text ?? st().resp;
+  const go = (d: number) => c.step({ ...st(), at: st().at + d });
+  return (
+    <div role="group" aria-label="Stepping through a responsibility's users" {...stylex.attrs(ui.row, s.stepper)} data-perf="used-by-step">
+      <button type="button" {...stylex.attrs(ui.pick, s.stepRow)} aria-label={`${m().name(st().owner)}: ${text()}, used by ${n()} parts: the next`} data-perf="used-by-row" onClick={() => go(1)}>
+        {m().name(st().owner)}: {text()} · used by {n()} {n() === 1 ? "part" : "parts"}
+      </button>
+      <span {...stylex.attrs(ui.muted, ui.small, s.grow)} aria-live="polite" data-perf="used-by-at">
+        {st().at + 1} of {n()}
+      </span>
+      <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} aria-label="The previous user" data-perf="used-by-prev" onClick={() => go(-1)}>
+        ‹
+      </button>
+      <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} aria-label="The next user" data-perf="used-by-next" onClick={() => go(1)}>
+        ›
+      </button>
+      <button type="button" {...stylex.attrs(ui.pick, ui.muted)} aria-label="Stop stepping through them" data-perf="used-by-stop" onClick={() => c.step(undefined)}>
+        ×
+      </button>
     </div>
   );
 }
@@ -426,6 +463,7 @@ function PartsPanel(props: { nodes: Node[] }) {
 
 function PartPanel(props: { n: Node }) {
   const nav = useNav();
+  const c = useCanvas();
   const m = () => nav.model();
   const n = props.n;
   const parent = () => (n.parent !== undefined && m().nodes.get(n.parent)?.kind !== "system" ? n.parent : undefined);
@@ -491,7 +529,8 @@ function PartPanel(props: { n: Node }) {
           <For each={n.responsibilities}>
             {(r) => {
               const users = () => m().usersOf(n.id, r.id);
-              // "Used by N parts": hovering the row lights its users on the canvas and in Path's current column.
+              // "Used by N parts": hovering the row lights its users on the canvas and in Path's
+              // current column; a click selects the first and steps through them (`Stepper`).
               const lit = useLight();
               const light = () => {
                 if (users().length) lit.on(users());
@@ -504,9 +543,19 @@ function PartPanel(props: { n: Node }) {
                       <>
                         <Mark change={r.change} /> {r.text}{" "}
                         <Show when={users().length > 0}>
-                          <span {...stylex.attrs(ui.muted, ui.small)} data-perf="used-by">
+                          <button
+                            type="button"
+                            {...stylex.attrs(ui.pick, ui.muted, ui.small)}
+                            aria-label={`Used by ${users().length} ${users().length === 1 ? "part" : "parts"}: select the first, then step through them`}
+                            data-perf="used-by"
+                            onClick={(e) => {
+                              // Not the fold's toggle as well.
+                              e.preventDefault();
+                              c.step({ owner: n.id, resp: r.id, users: users(), at: 0 });
+                            }}
+                          >
                             · used by {users().length} {users().length === 1 ? "part" : "parts"}
-                          </span>
+                          </button>
                         </Show>
                       </>
                     }
@@ -1095,6 +1144,10 @@ function BoundaryPanel(props: { id: string }) {
 
 const s = stylex.create({
   panel: { padding: 16, fontSize: 13 },
+  stepper: { borderRadius: 6, paddingBlock: 4, paddingInline: 6, alignItems: "center", backgroundColor: colors.bgRaised, marginBottom: 12 },
+  // The "used by" row, kept lit while its users are stepped through.
+  stepRow: { borderRadius: 4, paddingInline: 4, backgroundColor: colors.selected, textAlign: "start" },
+  grow: { flexGrow: 1 },
   forward: { gap: 8, alignItems: "flex-start", display: "flex", justifyContent: "space-between", marginBottom: 12 },
   gap: { marginTop: 6 },
   rule: { marginBottom: 4 },
