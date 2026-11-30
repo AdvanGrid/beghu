@@ -74,7 +74,7 @@ export function pathKeyRows(m: Model, s: Settings, cards: readonly PathCard[], l
     add({ id: "line:dotted", section, words: "Dotted: not confirmed", sample: { kind: "line", dotted: true }, lines: lw((l) => l.line.dotted) });
     add({ id: "line:thick", section, words: "Thicker, with a number: several connections", sample: { kind: "line", thick: true }, lines: lw((l) => l.line.members.length > 1) });
     add({ id: "line:both", section, words: "Arrowheads at both ends: both ways", sample: { kind: "line", both: true }, lines: lw((l) => l.line.heads.to && l.line.heads.from) });
-    add({ id: "line:labels", section, words: "No labels: hover or select a line", sample: { kind: "line" }, lines: lw(() => true) });
+    add({ id: "line:labels", section, words: "No labels: select a line", sample: { kind: "line" }, lines: lw(() => true) });
   }
 
   if (s.outlines !== undefined) {

@@ -19,25 +19,27 @@
 //   parts in the current column, fading the rest.
 // - Switching to Path with a selection it doesn't show restarts it there (the URL drops its
 //   `path`, and the trail starts at the selection), as does picking one in the panel while Path
-//   is on. Back and Forward restore the trail with the selection, both in the URL.
+//   is on. A setting's change (the lens, Show, Lines) never does: the URL keeps the trail, and
+//   the columns show it as far as the setting lets them, so changing it back brings it back.
+//   Back and Forward restore the trail with the selection, both in the URL.
+// - Each column is a group named by its headings and what it hangs off; after a pick, focus
+//   moves to the new column's first card.
 // - The legend is the canvas's key, listing only the styles Path draws (key.ts).
 //
 // The DOM: an HTML layer of cards and headings, absolutely placed by their custom properties,
 // under one SVG layer of lines, in a scrolled stage. Cards a pick adds slide in (not under
 // `prefers-reduced-motion`); a pick brings its new column into view.
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
-import type { Edge } from "../../bindings/analysis";
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 import { cx, cxTable } from "../../cx";
 import { colors, fonts, graph } from "../../tokens.stylex";
 import { Block, countStyles, foldHeadStyles, foldLineStyles, headStyles, itemBits, itemStyles, ITEMS, lineStyles, lineWidth, TONE_COUNT } from "../canvas/Canvas";
 import { Toolbar } from "../canvas/Bars";
 import { Legend } from "../canvas/Legend";
 import { changeKey, faceOf, CHANGE_WORD, type Face } from "../canvas/look";
-import { lensHas } from "../canvas/settings";
 import { arrow, rounded, tipOf } from "../canvas/paths";
-import type { Item } from "../canvas/scene";
-import { useCanvas } from "../canvas/store";
+import { sceneOf, type Item } from "../canvas/scene";
+import { START, useCanvas } from "../canvas/store";
 import { PART_H, PART_W } from "../layout/graph";
 import type { P } from "../layout/types";
 import { useNav } from "../nav";
@@ -45,9 +47,9 @@ import { drawnFolders } from "../Panel";
 import { purposesOf } from "../purposes";
 import { PurposeDot } from "../PurposeDot";
 import type { Sel } from "../state";
-import { pathOf, shows, usersOf, type Column, type PLine, type Row } from "./columns";
+import { pathOf, shows, type Column, type PLine, type Row } from "./columns";
 import { pathKeyRows, type PathCard, type PathLineKey } from "./key";
-import { selOfPick, selOfRoot, trailOf, trailString, type Pick, type Root } from "./trail";
+import { selOfPick, selOfRoot, trailOf, trailParam, type Pick, type Root } from "./trail";
 
 /** A card's width and height: the canvas's part's. */
 const CW = PART_W;
@@ -73,6 +75,14 @@ interface Placed {
   h: number;
 }
 
+/** A column's rows where Path draws them, and its name for a screen reader. */
+interface PlacedColumn {
+  key: string;
+  k: number;
+  label: string;
+  placed: Placed[];
+}
+
 /** A line from a picked card (or its responsibility's row) to a card of the next column. */
 interface PlacedLine {
   key: string;
@@ -94,16 +104,30 @@ const seenId = (pk: Pick) => (pk.kind === "part" ? pk.id : pk.kind === "uses" ? 
 export function Path(props: { shown: () => boolean }) {
   const nav = useNav();
   const c = useCanvas();
+  /** Whether its tab is on: a change of it, not of the URL it's read from. */
+  const shown = createMemo(() => props.shown());
   const m = () => nav.model();
   const p = createMemo(() => purposesOf(m()));
   const trail = createMemo(() => trailOf(nav.state().path, nav.sel()));
   /** The "N more parts serve it" rows opened. */
   const [opened, setOpened] = createSignal<ReadonlySet<string>>(new Set());
-  /** Layout A's order of the top-level parts, from the canvas's drawing when it's layout A. */
+  /**
+   * Layout A's order of the top-level parts: its own drawing of them at its start (everything
+   * closed, the no-lines grid after), top to bottom then left to right, whatever the canvas draws
+   * now (the fold, or layout A opened down). Laid out only when a column lists them, once per
+   * analysis and settings.
+   */
+  let ranked: { m: unknown; s: unknown; at: Map<string, number> } | undefined;
   const order = (id: string) => {
-    if (c.mode().kind !== "code") return undefined;
-    const it = c.scene().items.get(id);
-    return it?.rect.y;
+    const mm = m(), st = c.settings();
+    if (ranked?.m !== mm || ranked.s !== st) {
+      const sc = sceneOf(mm, st, START, true, undefined, (n) => drawnFolders(mm, n).length);
+      const sys = mm.system?.id;
+      const tops = [...sc.items.values()].filter((it) => it.node && (it.node.parent === sys || it.node.parent === undefined));
+      tops.sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
+      ranked = { m: mm, s: st, at: new Map(tops.map((it, i) => [it.id, i])) };
+    }
+    return ranked.at.get(id);
   };
   const out = createMemo(() =>
     pathOf({
@@ -121,12 +145,13 @@ export function Path(props: { shown: () => boolean }) {
   const picks = () => out().trail.picks;
 
   // Switching to Path with a selection it doesn't show (or picking one in the panel while it's
-  // on): Path restarts there, in place of the entry the switch or the pick made.
+  // on): Path restarts there, in place of the entry the switch or the pick made. Only then: a
+  // setting's change re-reads the columns but keeps the URL's trail.
   createEffect(
-    () => [props.shown(), nav.sel(), out()] as const,
-    ([on, sel, o]) => {
+    () => [shown(), nav.sel()] as const,
+    ([on, sel]) => {
       if (!on || untrack(() => nav.state().path) === undefined) return;
-      if (!shows(o, sel)) nav.walk(undefined, sel, true);
+      if (!shows(untrack(out), sel)) nav.walk(undefined, sel, true);
     },
   );
 
@@ -163,9 +188,11 @@ export function Path(props: { shown: () => boolean }) {
         return CH;
     }
   };
+  const label = useLabel();
   const geo = createMemo(() => {
     const o = out();
     const placed: Placed[] = [];
+    const cols: PlacedColumn[] = [];
     const lines: PlacedLine[] = [];
     let anchor: P | undefined;
     let width = 0, height = 0;
@@ -191,6 +218,9 @@ export function Path(props: { shown: () => boolean }) {
       });
       height = Math.max(height, y);
       width = x + CW;
+      const heads = col.rows.flatMap((r) => (r.kind === "head" ? [r.text] : []));
+      const from = k === 0 ? `at ${label(o.trail.root)}` : `from ${label(o.trail.picks[k - 1]!)}`;
+      cols.push({ key: col.key, k, label: `Column ${k + 1}: ${[...heads, from].join(", ")}`, placed: mine });
       // This column's lines, from the anchor the column before set.
       if (k > 0 && anchor) {
         const a = anchor;
@@ -223,7 +253,7 @@ export function Path(props: { shown: () => boolean }) {
         }
       }
     });
-    return { placed, lines, width: width + PAD, height: height + PAD };
+    return { placed, cols, lines, width: width + PAD, height: height + PAD };
   });
 
   // ---- What's lit, selected and faded ------------------------------------------------------------
@@ -237,6 +267,12 @@ export function Path(props: { shown: () => boolean }) {
     return at === undefined ? undefined : 2 + p().colour(at);
   };
   const [hover, setHover] = createSignal<string>();
+  // A hovered card a cut took away never gets its pointerleave: the hover goes with it, so it
+  // doesn't light the card again when a pick brings it back under a still pointer.
+  createEffect(geo, (g) => {
+    const h = untrack(hover);
+    if (h !== undefined && !g.placed.some((pl) => pl.row.key === h)) setHover(undefined);
+  });
   const [keyHover, setKeyHover] = createSignal<string>();
   const [keyPin, setKeyPin] = createSignal<string>();
   const cards = createMemo((): PathCard[] =>
@@ -258,7 +294,7 @@ export function Path(props: { shown: () => boolean }) {
       if (r) return { items: r.items, lines: r.lines };
     }
     const h = hover();
-    if (h !== undefined) return { items: new Set([h]), lines: new Set(geo().lines.some((l) => l.key === h) ? [h] : []) };
+    if (h !== undefined && geo().placed.some((pl) => pl.row.key === h)) return { items: new Set([h]), lines: new Set(geo().lines.some((l) => l.key === h) ? [h] : []) };
     const lit = c.lit();
     if (lit && lit.nodes.length) {
       const last = geo().placed.filter((pl) => pl.col === out().columns.length - 1);
@@ -283,54 +319,43 @@ export function Path(props: { shown: () => boolean }) {
 
   // ---- Picks ------------------------------------------------------------------------------------
 
-  let scroller!: HTMLDivElement;
+  /** Each row's focusable element (a card's face, a note), by row key, while it's mounted. */
   const els = new Map<string, HTMLElement>();
   /** Picks `pk` in column `k`: the trail cut there, the pick added, and what it names selected. */
   const pick = (k: number, pk: Pick) => {
     const t = untrack(out).trail;
     const next = { root: t.root, picks: [...t.picks.slice(0, k), pk] };
+    const sel = selOfPick(pk);
     setSeen((s) => (s.has(seenId(pk)) ? s : new Set([...s, seenId(pk)])));
-    nav.walk(trailString(next), selOfPick(pk));
-    // The new column comes into view, its first card with it.
-    queueMicrotask(() => requestAnimationFrame(() => revealColumn(k + 1)));
+    nav.walk(trailParam(next, sel), sel);
+    // The new column comes into view, and focus moves to its first card.
+    queueMicrotask(() => requestAnimationFrame(() => revealColumn(k + 1, true)));
   };
   /** Back to crumb `i` (0: the root): the trail cut there, and what it names selected. */
   const cut = (i: number) => {
     const t = untrack(out).trail;
     const kept = t.picks.slice(0, i);
-    nav.walk(trailString({ root: t.root, picks: kept }), i === 0 ? selOfRoot(t.root) : selOfPick(kept[i - 1]!));
+    const sel = i === 0 ? selOfRoot(t.root) : selOfPick(kept[i - 1]!);
+    nav.walk(trailParam({ root: t.root, picks: kept }, sel), sel);
     queueMicrotask(() => requestAnimationFrame(() => revealColumn(i)));
   };
-  const revealColumn = (k: number) => {
+  /** Column `k`'s first card into view; `focus`, focus on it too. */
+  const revealColumn = (k: number, focus = false) => {
     const first = untrack(geo).placed.find((pl) => pl.col === k && pl.row.kind !== "head");
     const el = first && els.get(first.row.key);
+    if (focus) el?.focus({ preventScroll: true });
     el?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduced() ? "auto" : "smooth" });
   };
   // Shown again, or first shown with a trail: its last column in view.
-  createEffect(props.shown, (on) => {
+  createEffect(shown, (on) => {
     if (on) queueMicrotask(() => requestAnimationFrame(() => revealColumn(untrack(out).columns.length - 1)));
   });
 
   // ---- The Lines menu, which Path's notes open ---------------------------------------------------
 
   const [linesOpen, setLinesOpen] = createSignal(false);
-  /** The lines the Lines menu counts here: the lens's lines the current column hangs on, whatever the menu hides. */
-  const counted = createMemo((): readonly Edge[] => {
-    const mm = m(), s = c.settings();
-    const lens = mm.a.edges.filter((e) => lensHas(e, s.lens, mm));
-    const last = picks().at(-1);
-    if (last?.kind === "part") {
-      const w = mm.subtree(last.id);
-      return lens.filter((e) => w.has(e.from) !== w.has(e.to));
-    }
-    if (last?.kind === "uses") {
-      const w = mm.subtree(last.node);
-      return lens.filter((e) => e.uses === last.resp && w.has(e.to) && !w.has(e.from));
-    }
-    const sys = mm.system?.id;
-    const top = (id: string) => [id, ...mm.ancestors(id)].filter((a) => a !== sys).at(-1);
-    return lens.filter((e) => top(e.from) !== top(e.to));
-  });
+  /** The lines the Lines menu counts here: the lens's lines the current column hangs on, whatever the menu hides (columns.ts `hangs`). */
+  const counted = () => out().columns.at(-1)?.hangs ?? [];
 
   onSettled(() => {
     // Shown with a trail from a link: its last column in view.
@@ -340,13 +365,16 @@ export function Path(props: { shown: () => boolean }) {
   return (
     <div {...stylex.attrs(s.path)} data-perf="path" style={{ "--fade": focus() ? 0.2 : 1 }}>
       <Toolbar path lines={{ open: linesOpen, setOpen: setLinesOpen }} counted={counted} />
-      <Trail root={out().trail.root} picks={picks()} cut={cut} />
+      <Trail root={out().trail.root} picks={picks()} cut={cut} label={label} />
       <div {...stylex.attrs(s.room)}>
-        <div ref={scroller} {...stylex.attrs(s.scroller)} data-perf="path-scroller">
+        <div {...stylex.attrs(s.scroller)} data-perf="path-scroller">
           <div {...stylex.attrs(s.stage)} style={{ "--w": `${geo().width}px`, "--h": `${geo().height}px` }} data-perf="path-stage" data-columns={out().columns.length}>
-            {/* Keyed by row: a row stays mounted while its column does (a pick's new rows slide in). */}
-            <For each={geo().placed} keyed={(pl) => pl.row.key}>
-              {(pl) => (
+            {/* Keyed by column, then by row: a row stays mounted while its column does (a pick's new rows slide in). */}
+            <For each={geo().cols} keyed={(col) => col.key}>
+              {(col) => (
+                <div role="group" aria-label={col().label} class={COLUMN} data-perf="path-column" data-col={col().k}>
+                  <For each={col().placed} keyed={(pl) => pl.row.key}>
+                    {(pl) => (
                 <Placed
                   at={pl()}
                   picked={isPicked(pl().row, pl().col)}
@@ -360,8 +388,12 @@ export function Path(props: { shown: () => boolean }) {
                   onPick={(pk) => pick(pl().col, pk)}
                   toggleMore={(key) => setOpened((o) => (o.has(key) ? new Set([...o].filter((x) => x !== key)) : new Set([...o, key])))}
                   openLines={() => setLinesOpen(true)}
+                  users={(node, resp) => out().users(node, resp)}
                   els={els}
                 />
+                    )}
+                  </For>
+                </div>
               )}
             </For>
             <svg {...stylex.attrs(s.lines)} width={geo().width} height={geo().height} data-perf="path-lines">
@@ -385,8 +417,8 @@ export function Path(props: { shown: () => boolean }) {
   );
 }
 
-/** The trail above the columns: its root, then each pick, each cutting back to there. */
-function Trail(props: { root: Root; picks: Pick[]; cut: (i: number) => void }) {
+/** A crumb's words: a root's or a pick's (a responsibility's, its part's name and its text). */
+function useLabel(): (x: Root | Pick) => string {
   const nav = useNav();
   const c = useCanvas();
   const m = () => nav.model();
@@ -404,7 +436,7 @@ function Trail(props: { root: Root; picks: Pick[]; cut: (i: number) => void }) {
       case "part":
         return m().name(x.id);
       case "uses":
-        return `${m().nodes.get(x.node)?.responsibilities.find((r) => r.id === x.resp)?.text ?? x.resp}`;
+        return `${m().name(x.node)}: ${m().nodes.get(x.node)?.responsibilities.find((r) => r.id === x.resp)?.text ?? x.resp}`;
       case "sel":
         return selLabel(x.sel);
     }
@@ -432,6 +464,12 @@ function Trail(props: { root: Root; picks: Pick[]; cut: (i: number) => void }) {
         return "Serve no purpose";
     }
   };
+  return label;
+}
+
+/** The trail above the columns: its root, then each pick, each cutting back to there. */
+function Trail(props: { root: Root; picks: Pick[]; cut: (i: number) => void; label: (x: Root | Pick) => string }) {
+  const label = (x: Root | Pick) => props.label(x);
   const crumbs = () => [props.root, ...props.picks] as (Root | Pick)[];
   const purposeOf = (x: Root | Pick) => (x.kind === "purpose" ? x.id : undefined);
   return (
@@ -454,7 +492,7 @@ function Trail(props: { root: Root; picks: Pick[]; cut: (i: number) => void }) {
               onClick={() => props.cut(i())}
             >
               <Show when={purposeOf(x)}>{(id) => <PurposeDot id={id()} />}</Show>
-              {x.kind === "uses" ? `${m().name(x.node)}: ${label(x)}` : label(x)}
+              {label(x)}
             </button>
           </>
         )}
@@ -478,6 +516,8 @@ function Placed(props: {
   onPick: (pk: Pick) => void;
   toggleMore: (key: string) => void;
   openLines: () => void;
+  /** A responsibility's users as its column would list them, and its lines Lines hides. */
+  users: (node: string, resp: string) => { listed: number; hidden: number };
   els: Map<string, HTMLElement>;
 }) {
   const nav = useNav();
@@ -487,11 +527,18 @@ function Placed(props: {
   // A row's key names its kind: only what it shows changes while it stays mounted.
   const kind = untrack(() => props.at.row.kind);
   const key = untrack(() => props.at.row.key);
-  const ref = (el: HTMLElement) => props.els.set(key, el);
+  let mine: HTMLElement | undefined;
+  const ref = (el: HTMLElement) => {
+    mine = el;
+    props.els.set(key, el);
+  };
+  onCleanup(() => {
+    if (props.els.get(key) === mine) props.els.delete(key);
+  });
   if (kind === "head") {
     const r = () => props.at.row as Extract<Row, { kind: "head" }>;
     return (
-      <div {...stylex.attrs(s.head)} style={{ "--x": `${props.at.x}px`, "--y": `${props.at.y}px`, "--w": `${CW}px`, "--h": `${props.at.h}px` }} data-perf="path-head" data-col={props.at.col}>
+      <div role="heading" aria-level={3} {...stylex.attrs(s.head)} style={{ "--x": `${props.at.x}px`, "--y": `${props.at.y}px`, "--w": `${CW}px`, "--h": `${props.at.h}px` }} data-perf="path-head" data-col={props.at.col}>
         {r().text}
       </div>
     );
@@ -538,7 +585,11 @@ function Placed(props: {
   const face = createMemo((): Face => {
     const x = r();
     switch (x.kind) {
-      case "part":
+      case "part": {
+        const f = faceOf(m(), item(), c.settings());
+        // An unclaimed part's bottom line: why it serves no purpose.
+        return x.reason ? { ...f, bottom: x.reason } : f;
+      }
       case "rest":
         return faceOf(m(), item(), c.settings());
       case "purpose": {
@@ -568,7 +619,9 @@ function Placed(props: {
   const label = () => {
     const f = face();
     const what = `${f.kind ? `${f.kind}${f.change !== "none" ? ` · ${CHANGE_WORD[f.change]}` : ""}, ` : ""}${f.name}`;
-    return `${what}${props.seen ? ", explored" : ""}`;
+    const x = r();
+    const why = x.kind === "part" && x.reason ? `, serves no purpose: ${x.reason}` : "";
+    return `${what}${why}${props.seen ? ", explored" : ""}`;
   };
   const press = () => {
     const x = r();
@@ -648,14 +701,16 @@ function Placed(props: {
           <ul {...stylex.attrs(s.resps)} aria-label="What it does" data-perf="path-resps">
             <For each={resps()}>
               {(x) => {
-                const users = () => (node() === undefined ? 0 : usersOf(m(), node()!, x.id).length);
+                // As its column lists them under the lens, Show and Lines; the lines Lines hides, beside.
+                const count = () => (node() === undefined ? { listed: 0, hidden: 0 } : props.users(node()!, x.id));
+                const users = () => count().listed;
                 const on = () => props.pick?.kind === "uses" && props.pick.resp === x.id;
                 return (
                   <li>
                     <button
                       type="button"
                       {...stylex.attrs(s.resp, on() && s.respOn)}
-                      disabled={users() === 0}
+                      disabled={users() + count().hidden === 0}
                       aria-pressed={on() ? "true" : "false"}
                       data-perf="path-resp"
                       data-resp={x.id}
@@ -667,7 +722,9 @@ function Placed(props: {
                       }}
                     >
                       <span {...stylex.attrs(s.respText)}>{x.text}</span>
-                      <span {...stylex.attrs(s.respUsers)}>{users() ? `${users()} ${users() === 1 ? "user" : "users"} ›` : "no users"}</span>
+                      <span {...stylex.attrs(s.respUsers)}>
+                        {users() + count().hidden === 0 ? "no users" : `${users()} ${users() === 1 ? "user" : "users"}${count().hidden ? ` · ${count().hidden} hidden` : ""} ›`}
+                      </span>
                     </button>
                   </li>
                 );
@@ -822,6 +879,8 @@ const s = stylex.create({
 });
 
 const parts = stylex.create({
+  // A column's group, at the stage's corner: its rows are placed from there, as the stage's.
+  column: { position: "absolute", left: 0, top: 0 },
   // A row's own layer, at the stage's corner; what it holds is placed by its custom properties.
   // A row a pick adds slides in.
   enter: {
@@ -854,6 +913,7 @@ const parts = stylex.create({
 });
 
 const ENTER = cx(parts.enter);
+const COLUMN = cx(parts.column);
 const FACE_ALL = cx(parts.face, parts.all);
 const FACE_TOP = cx(parts.face, parts.top);
 const HIT_LINE = cx(parts.hit);
