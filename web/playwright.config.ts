@@ -65,7 +65,7 @@ export default defineConfig({
     // order.spec.ts reads tomsj's analysis of #191 (v1 served on the way in); it changes nothing
     // of the stack's.
     { name: "order", testMatch: /order\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1 },
-    { name: "lost-access", testMatch: /lost-access\.spec\.ts$/, dependencies: ["order"], timeout: 60_000 },
+    { name: "lost-access", testMatch: /lost-access\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000 },
     // Deletes and transfers fixture issues for good (until `./dev-ctl reset`), and renames a
     // label every tab shows: alone, after the rest but create and prefs.
     { name: "moves", testMatch: /moves\.spec\.ts$/, dependencies: ["lost-access"], timeout: 60_000, workers: 1 },
