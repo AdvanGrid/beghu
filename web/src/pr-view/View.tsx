@@ -19,7 +19,9 @@
 // - The tabs, Canvas and Path (#184): a switch is a history entry, and the panel never changes on
 //   one. Path is its own chunk, loaded the first time its tab is on; each tab stays mounted once
 //   shown, hidden while the other is on, so the canvas keeps its pan and zoom and Path its ✓
-//   marks. Leaving Path for the canvas writes its trail out (path/trail.ts).
+//   marks. The canvas's entries carry `path=` only while Path has a trail worth restoring (a
+//   pick, or a root other than the selection's: path/trail.ts `trailParam`). The tabs follow
+//   the ARIA tabs pattern: one tab stop, the arrow keys (and Home, End) switching between them.
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, Errored, For, lazy, Loading, onSettled, refresh, Show, untrack, type Accessor } from "solid-js";
 import { revalidate, useLocation, useNavigate, type RouteSectionProps } from "@solidjs/router";
@@ -42,7 +44,6 @@ import { NavContext, type Nav } from "./nav";
 import { Panel } from "./Panel";
 import { parseState, sameSel, selString, writeState, type Replacing, type Sel, type Tab } from "./state";
 import { ui } from "./ui";
-import { rootOf, rootString } from "./path/trail";
 
 /** Path (#184): its own chunk, loaded the first time its tab is on. */
 const Path = lazy(
@@ -153,8 +154,9 @@ function TabButton(props: { id: Tab; name: string; on: boolean; disabled: boolea
       type="button"
       role="tab"
       id={`pr-view-tab-${props.id}`}
-      aria-controls={`pr-view-panel-${props.id}`}
+      aria-controls={props.disabled ? undefined : `pr-view-panel-${props.id}`}
       aria-selected={props.on ? "true" : "false"}
+      tabindex={props.on ? 0 : -1}
       disabled={props.disabled}
       {...stylex.attrs(s.tab, props.on && s.tabOn)}
       data-perf={`tab-${props.id}`}
@@ -170,11 +172,20 @@ const TABS: readonly { id: Tab; name: string }[] = [
   { id: "path", name: "Path" },
 ];
 
-/** Canvas and Path: a switch is a history entry (none until the analysis is in). */
+/** Canvas and Path: a switch is a history entry (none until the analysis is in, nor its panels: no `aria-controls` till then). */
 function Tabs(props: { nav?: Nav }) {
   const on = (): Tab => (props.nav ? props.nav.state().tab : "canvas");
+  /** The arrow keys, Home and End: the next, previous, first or last tab, on and focused. */
+  const roam = (e: KeyboardEvent) => {
+    const n = TABS.length, at = TABS.findIndex((t) => t.id === on());
+    const to = e.key === "ArrowRight" ? (at + 1) % n : e.key === "ArrowLeft" ? (at - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+    if (to < 0 || !props.nav || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    props.nav.tab(TABS[to]!.id);
+    document.getElementById(`pr-view-tab-${TABS[to]!.id}`)?.focus();
+  };
   return (
-    <nav role="tablist" aria-label="Explorers" {...stylex.attrs(s.tabs)}>
+    <nav role="tablist" aria-label="Explorers" {...stylex.attrs(s.tabs)} onKeyDown={roam}>
       <For each={TABS}>{(t) => <TabButton id={t.id} name={t.name} on={on() === t.id} disabled={!props.nav} pick={() => props.nav?.tab(t.id)} />}</For>
     </nav>
   );
@@ -380,9 +391,9 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     tab: (tab: Tab) => {
       const now = st();
       if (tab === now.tab) return;
-      // Leaving Path for the canvas: its trail written out (Path started at the selection has
-      // none), so a switch back can tell whether Path still shows the selection, or restarts at it.
-      go({ ...now, tab, path: tab === "canvas" && !now.path ? rootString(rootOf(sel())) : now.path }, false);
+      // Path's trail, if it has one, rides along; back on Path, it restarts at a selection the
+      // trail doesn't show (path/Path.tsx).
+      go({ ...now, tab }, false);
     },
     walk: (path, to, replace = false) => {
       setNote(undefined);
@@ -488,15 +499,16 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
           <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-canvas" aria-labelledby="pr-view-tab-canvas" hidden={onPath()}>
             <Canvas shown={() => !onPath()} />
           </div>
-          <Show when={pathShown() || onPath()}>
-            <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-path" aria-labelledby="pr-view-tab-path" hidden={!onPath()} data-perf="path-slot">
+          {/* Always there for its tab's `aria-controls`; Path itself only once its tab has been on. */}
+          <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-path" aria-labelledby="pr-view-tab-path" hidden={!onPath()} data-perf="path-slot">
+            <Show when={pathShown() || onPath()}>
               <Errored fallback={(err, reset) => <PathFailure error={err()} reset={reset} />}>
                 <Loading fallback={<div {...stylex.attrs(s.loading)} aria-busy="true" data-perf="path-loading" />}>
                   <Path shown={onPath} />
                 </Loading>
               </Errored>
-            </div>
-          </Show>
+            </Show>
+          </div>
           <Show when={!narrow()}>
             <div
               role="separator"
