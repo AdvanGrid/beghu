@@ -353,9 +353,10 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
           data-perf="phone-drawer"
           data-height={String(drawer())}
         >
-          <div {...stylex.attrs(s.grip)} {...grip} onClick={() => (swallow ? (swallow = false) : toggle())} data-perf="phone-grip" role="button" aria-label="Drawer height">
+          {/* A button, so iOS Safari sends its tap a click. */}
+          <button type="button" {...stylex.attrs(s.grip)} {...grip} onClick={() => (swallow ? (swallow = false) : toggle())} data-perf="phone-grip" aria-label="Drawer height: half or low">
             <span {...stylex.attrs(s.gripBar)} />
-          </div>
+          </button>
           <div {...stylex.attrs(s.tabs)} {...grip} role="tablist" aria-label="Drawer">
             <button type="button" role="tab" aria-selected={tab() === "elements" ? "true" : "false"} {...stylex.attrs(s.tab, tab() === "elements" && s.tabOn)} data-perf="phone-tab-elements" onClick={() => switchTab("elements")}>
               Elements
@@ -424,7 +425,7 @@ const s = stylex.create({
     right: 0,
   },
   dragging: { transition: "none" },
-  grip: { alignItems: "center", cursor: "grab", display: "flex", flexShrink: 0, justifyContent: "center", touchAction: "none", height: 22 },
+  grip: { padding: 0, borderWidth: 0, alignItems: "center", backgroundColor: "transparent", cursor: "grab", display: "flex", flexShrink: 0, justifyContent: "center", touchAction: "none", height: 22, width: "100%", },
   gripBar: { borderRadius: 3, backgroundColor: colors.line, height: 5, width: 40 },
   tabs: {
     gap: 4,
