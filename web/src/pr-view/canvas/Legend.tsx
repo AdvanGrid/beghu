@@ -37,8 +37,8 @@ export function useKeyRows() {
   return useCanvas().rows;
 }
 
-/** The legend; `rows`, another drawing's rows (the order of actions'), else the canvas's. */
-export function Legend(props: { hover: (id: string | undefined) => void; pin: () => string | undefined; setPin: (id: string | undefined) => void; rows?: () => KeyRow[] }) {
+/** The legend; `rows`, another drawing's rows (the order of actions'), else the canvas's; `left`, its inset (px) past what it's kept clear of. */
+export function Legend(props: { hover: (id: string | undefined) => void; pin: () => string | undefined; setPin: (id: string | undefined) => void; rows?: () => KeyRow[]; left?: number }) {
   const c = useCanvas();
   const [open, setOpen] = createSignal(readOpen());
   const sections = createMemo(() => {
@@ -61,7 +61,7 @@ export function Legend(props: { hover: (id: string | undefined) => void; pin: ()
   // Keep the legend's own pointer from panning or picking on the canvas under it.
   const stop = (e: Event) => e.stopPropagation();
   return (
-    <div {...stylex.attrs(s.slot)} data-chrome="" onPointerDown={stop} onClick={stop} onDblClick={stop}>
+    <div {...stylex.attrs(s.slot)} style={{ "--key-left": props.left === undefined ? undefined : `${props.left}px` }} data-chrome="" onPointerDown={stop} onClick={stop} onDblClick={stop}>
       <Show
         when={open()}
         fallback={
@@ -215,7 +215,7 @@ export function SampleView(props: { sample: Sample }) {
 }
 
 const s = stylex.create({
-  slot: { display: "flex", flexDirection: "column", justifyContent: "flex-end", position: "absolute", zIndex: 20, bottom: 12, left: 12, maxHeight: "50%", },
+  slot: { display: "flex", flexDirection: "column", justifyContent: "flex-end", position: "absolute", zIndex: 20, bottom: 12, left: "var(--key-left, 12px)", maxHeight: "50%", },
   keyButton: {
     borderColor: colors.line,
     borderRadius: 8,

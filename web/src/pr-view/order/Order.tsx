@@ -183,6 +183,8 @@ export function Order(props: { kit: Kit }) {
   let root!: HTMLDivElement;
   const els = new Map<string, SVGGElement>();
   const [hover, setHover] = createSignal<Hover>();
+  /** Where the pointer is over the drawing (client px), so a scroll can say what's under it now. */
+  let pointer: { clientX: number; clientY: number } | undefined;
   const [keyHover, setKeyHover] = createSignal<string>();
   const [keyPin, setKeyPin] = createSignal<string>();
   let motion: ReturnType<typeof setTimeout> | undefined;
@@ -200,8 +202,6 @@ export function Order(props: { kit: Kit }) {
     if (i === undefined || !frame?.contains(document.activeElement)) return;
     queueMicrotask(() => els.get(`s:${i}`)?.focus({ preventScroll: true }));
   });
-  /** Where the pointer is over the drawing (client px), so a scroll can say what's under it now. */
-  let pointer: { clientX: number; clientY: number } | undefined;
 
   // ---- The legend -------------------------------------------------------------------------------
 
@@ -421,7 +421,8 @@ export function Order(props: { kit: Kit }) {
             <Down ctx={ctx} />
           </Show>
         </div>
-        <Legend hover={setKeyHover} pin={keyPin} setPin={setKeyPin} rows={rows} />
+        {/* Across, clear of the lifelines' heads pinned down the left. */}
+        <Legend hover={setKeyHover} pin={keyPin} setPin={setKeyPin} rows={rows} left={o.dir() === "across" ? ACROSS.head + 12 : undefined} />
         <Show when={hovered()} keyed>
           {(what) => <Card what={what} x={hover()?.x ?? 0} y={hover()?.y ?? 0} ctx={ctx} rows={rows()} />}
         </Show>
@@ -564,7 +565,7 @@ function RowDown(props: { ctx: Ctx; r: Row }) {
               </text>
               <Lines lines={r().label.lines} x={r().label.x} y={ly(0)} look={[s.text, s.strong]} />
               <text x={q().breadth - DOWN.pad - 10} y={ly(0)} text-anchor="end" {...stylex.attrs(s.small)}>
-                {stepRange(r().steps)}
+                {stepCount(r().steps.length)}
               </text>
               <Show when={!r().open && r().lanes.length > 0}>
                 {/* The lifelines the folded chapter touches: a rail along its foot. */}
@@ -677,7 +678,7 @@ function RowAcross(props: { ctx: Ctx; r: Row }) {
                 <For each={r().lanes}>{(id) => <circle cx={r().size - 16} cy={at(id)} r={3.5} {...stylex.attrs(s.railDot)} />}</For>
               </Show>
               <text x={12} y={q().breadth - 14} {...stylex.attrs(s.small)}>
-                {stepRange(r().steps)}
+                {stepCount(r().steps.length)}
               </text>
             </Target>
           );
@@ -729,9 +730,18 @@ function Target(props: { ctx: Ctx; kind: Hover["kind"]; id: string; k: string; l
   // Only the step with the drawing's one tab stop is in the Tab order; heads, chapters and pills
   // are each one. A hidden row's is in none.
   const tab = () => (props.hidden ? -1 : props.kind !== "step" || props.ctx.stop() === props.k ? 0 : -1);
+  let mine: SVGGElement | undefined;
+  // Its entry goes with it (a lane joined back, another scenario's rows).
+  onCleanup(() => {
+    const k = untrack(() => props.k);
+    if (mine && props.ctx.els.get(k) === mine) props.ctx.els.delete(k);
+  });
   return (
     <g
-      ref={(el: SVGGElement) => void props.ctx.els.set(props.k, el)}
+      ref={(el: SVGGElement) => {
+        mine = el;
+        props.ctx.els.set(untrack(() => props.k), el);
+      }}
       role="button"
       tabindex={tab()}
       aria-label={props.label}
@@ -787,6 +797,7 @@ function Lines(props: { lines: string[]; x: number; y: number; look: stylex.Styl
   return <For each={props.lines}>{(l, k) => <text x={props.x} y={props.y + k() * LINE} {...stylex.attrs(props.look)}>{l}</text>}</For>;
 }
 
+const stepCount = (n: number) => `${n} ${n === 1 ? "step" : "steps"}`;
 const stepRange = (steps: number[]) => (steps.length === 1 ? `step ${steps[0]! + 1}` : `steps ${steps[0]! + 1}–${steps.at(-1)! + 1}`);
 const chapterTitle = (ctx: Ctx, k: number) => chaptersOf(ctx.sc().steps.length, ctx.sc().chapters)[k]?.title ?? "";
 function stepLabel(ctx: Ctx, i: number): string {
