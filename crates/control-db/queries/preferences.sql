@@ -63,13 +63,21 @@ UPDATE preferences SET
   key_previous_line = CASE :action WHEN 'previousLine' THEN :binding ELSE key_previous_line END,
   key_next_step = CASE :action WHEN 'nextStep' THEN :binding ELSE key_next_step END,
   key_previous_step = CASE :action WHEN 'previousStep' THEN :binding ELSE key_previous_step END,
+  key_diff = CASE :action WHEN 'diff' THEN :binding ELSE key_diff END,
+  key_from_older = CASE :action WHEN 'fromOlder' THEN :binding ELSE key_from_older END,
+  key_from_newer = CASE :action WHEN 'fromNewer' THEN :binding ELSE key_from_newer END,
+  key_to_older = CASE :action WHEN 'toOlder' THEN :binding ELSE key_to_older END,
+  key_to_newer = CASE :action WHEN 'toNewer' THEN :binding ELSE key_to_newer END,
+  key_next_change = CASE :action WHEN 'nextChange' THEN :binding ELSE key_next_change END,
+  key_previous_change = CASE :action WHEN 'previousChange' THEN :binding ELSE key_previous_change END,
   key_help = CASE :action WHEN 'help' THEN :binding ELSE key_help END
 WHERE github_user_id = :github_user_id AND :action IN ('next', 'previous', 'first', 'last',
   'openIssue', 'toList', 'focusFilter', 'create', 'toggleMode', 'focusIssue', 'collapse', 'expand', 'labels', 'assignees',
   'milestone', 'blockedBy', 'blocking', 'relatesTo', 'comment', 'editTitle', 'closeReopen', 'send', 'saveEdit', 'cancelEdit',
   'imageOpen', 'imageClose', 'scrollDown', 'scrollUp', 'zoomIn', 'zoomOut', 'zoomReset', 'zoomFit', 'outLevel',
   'canvasEscape', 'openFold', 'partLeft', 'partRight', 'partUp', 'partDown', 'nextLine', 'previousLine',
-  'nextStep', 'previousStep', 'help');
+  'nextStep', 'previousStep', 'help', 'diff', 'fromOlder', 'fromNewer', 'toOlder', 'toNewer', 'nextChange',
+  'previousChange');
 
 -- The account's own bindings, by action (as the web app names it): only those it set, '' for
 -- one it left unbound. An action not listed has the preset's.
@@ -118,7 +126,14 @@ UNION ALL SELECT 'nextLine' AS "action!: String", key_next_line AS "binding!" FR
 UNION ALL SELECT 'previousLine' AS "action!: String", key_previous_line AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_previous_line IS NOT NULL
 UNION ALL SELECT 'nextStep' AS "action!: String", key_next_step AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_next_step IS NOT NULL
 UNION ALL SELECT 'previousStep' AS "action!: String", key_previous_step AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_previous_step IS NOT NULL
-UNION ALL SELECT 'help' AS "action!: String", key_help AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_help IS NOT NULL;
+UNION ALL SELECT 'help' AS "action!: String", key_help AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_help IS NOT NULL
+UNION ALL SELECT 'diff' AS "action!: String", key_diff AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_diff IS NOT NULL
+UNION ALL SELECT 'fromOlder' AS "action!: String", key_from_older AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_from_older IS NOT NULL
+UNION ALL SELECT 'fromNewer' AS "action!: String", key_from_newer AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_from_newer IS NOT NULL
+UNION ALL SELECT 'toOlder' AS "action!: String", key_to_older AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_to_older IS NOT NULL
+UNION ALL SELECT 'toNewer' AS "action!: String", key_to_newer AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_to_newer IS NOT NULL
+UNION ALL SELECT 'nextChange' AS "action!: String", key_next_change AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_next_change IS NOT NULL
+UNION ALL SELECT 'previousChange' AS "action!: String", key_previous_change AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_previous_change IS NOT NULL;
 
 -- Disconnect: the account's preferences go.
 -- name: delete_preferences :exec
