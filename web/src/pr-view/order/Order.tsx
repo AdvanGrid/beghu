@@ -4,7 +4,8 @@
 //
 // - **The bar:** the scenario picker (each by its title, with its trigger; `scenario` in the
 //   URL), how the flow starts and its size, the lifelines' zoom level (top-level parts, one or
-//   two levels in, as written), "Time runs ↓ / Time runs →", Open all / Fold all for the
+//   two levels in, as written), "Time runs ↓ / Time runs →" (not on a phone, where time runs
+//   across, #186), Open all / Fold all for the
 //   chapters (`chapter` in the URL), and a chip per split lifeline that joins it back.
 // - **The drawing** (sequence.ts lays it out): a flow opens folded to its chapters, each a band
 //   with its title and step count; opening one shows its steps, numbered as the scenario numbers
@@ -480,14 +481,16 @@ function Bar(props: { kit: Kit; sc: Scenario | undefined; chapters: number; open
           <For each={LEVELS}>{(l) => <option value={String(l.level)}>{l.name}</option>}</For>
         </select>
       </label>
-      <span {...stylex.attrs(s.switch)} role="group" aria-label="Which way time runs">
-        <button type="button" {...stylex.attrs(s.seg, o.dir() === "down" && s.segOn)} aria-pressed={o.dir() === "down" ? "true" : "false"} data-perf="time-down" onClick={() => o.setDir("down")}>
-          Time runs ↓
-        </button>
-        <button type="button" {...stylex.attrs(s.seg, o.dir() === "across" && s.segOn)} aria-pressed={o.dir() === "across" ? "true" : "false"} data-perf="time-across" onClick={() => o.setDir("across")}>
-          Time runs →
-        </button>
-      </span>
+      <Show when={!o.fixed()}>
+        <span {...stylex.attrs(s.switch)} role="group" aria-label="Which way time runs">
+          <button type="button" {...stylex.attrs(s.seg, o.dir() === "down" && s.segOn)} aria-pressed={o.dir() === "down" ? "true" : "false"} data-perf="time-down" onClick={() => o.setDir("down")}>
+            Time runs ↓
+          </button>
+          <button type="button" {...stylex.attrs(s.seg, o.dir() === "across" && s.segOn)} aria-pressed={o.dir() === "across" ? "true" : "false"} data-perf="time-across" onClick={() => o.setDir("across")}>
+            Time runs →
+          </button>
+        </span>
+      </Show>
       <Show when={props.chapters > 1}>
         <button type="button" {...stylex.attrs(s.button)} data-perf="open-chapters" disabled={props.open.size === props.chapters} onClick={() => props.setOpen(new Set(Array.from({ length: props.chapters }, (_, k) => k)))}>
           Open all chapters

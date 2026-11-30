@@ -21,6 +21,11 @@
 // starts afresh). It starts on the PR's fold when the analysis has purposes, else in layout A
 // (the fallback, `unbacked`); the order lens (slice 11) keeps its own drawing.
 //
+// On a phone (#186, below 720 px) the fold plan's budget is 8 blocks, and the PR starts folded to
+// groups in layout A, never on the PR's fold plan (nor when `unbacked`): standing on the PR again
+// returns there. Crossing 720 px starts the canvas afresh for the selection. The phone's history
+// keeps the canvas's state per browser history entry (`snapshot`, `restore`).
+//
 // Show it (a newer analysis) rebases the canvas onto it, with a fresh Back history: under the
 // fold, the new analysis's plan for the place (the PR's if the place went), with the reader's own
 // opens and closes of the old plan, and the parts a pick pulled out, that still name a part kept;
@@ -33,12 +38,12 @@ import type { Layout } from "../layout/types";
 import type { Model } from "../model";
 import { part, type Nav } from "../nav";
 import { drawnFolders } from "../Panel";
-import type { Sel } from "../state";
+import { selString, type Sel } from "../state";
 import { placeOf, purposesOf, samePlace, selOfPlace, type Place } from "../purposes";
 import { createOrderState, type OrderState } from "../order/state";
-import { FOLD_BUDGET, isFoldOut, planOf, planState, type FoldInput, type FoldPlan } from "./fold";
+import { FOLD_BUDGET, isFoldOut, PHONE_FOLD_BUDGET, planOf, planState, type FoldInput, type FoldPlan } from "./fold";
 import { keyRows, type KeyRow } from "./key";
-import { COLUMNS, sceneOf, topParts, type CanvasState, type FoldArgs, type Scene } from "./scene";
+import { COLUMNS, groupsOf, sceneOf, topParts, type CanvasState, type Group, type FoldArgs, type Scene } from "./scene";
 import { sameSettings, settingsOf, shownEdges, type Settings } from "./settings";
 
 export const START: CanvasState = { open: new Set(), folded: new Set() };
@@ -97,6 +102,19 @@ export interface CanvasStore {
   model: Accessor<Model>;
   /** The order of actions lens's own working state (order/state.ts). */
   order: OrderState;
+  /** Whether the view is the phone's (below 720 px). */
+  phone: Accessor<boolean>;
+  /** What the canvas draws now, for a phone's history entry. */
+  snapshot: () => Snapshot;
+  /** Back to a phone's history entry, gliding there; the selection it was taken with is the URL's. */
+  restore: (s: Snapshot) => void;
+}
+
+/** The canvas as one of the phone's history entries left it. */
+export interface Snapshot {
+  mode: Mode;
+  state: CanvasState;
+  history: Step[];
 }
 
 /** A responsibility's users being stepped through: its part, its ID, its users, and the one selected. */
@@ -113,8 +131,6 @@ export interface Lit {
   edges: readonly string[];
 }
 
-/** The canvas's budget of blocks under the fold: the desktop's (the phone's is slice 12's). */
-export const budget = () => FOLD_BUDGET;
 
 export const CanvasContext = createContext<CanvasStore>();
 
@@ -143,8 +159,10 @@ export function useLight(): { on: (what: readonly string[] | Lit) => void; off: 
   };
 }
 
-export function createCanvasStore(nav: Nav): CanvasStore {
+export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => false): CanvasStore {
   const model = () => nav.model();
+  /** The fold plan's budget of blocks: the phone's, or the desktop's. */
+  const budget = () => (phone() ? PHONE_FOLD_BUDGET : FOLD_BUDGET);
   // Equal settings are the same: a selection's change of the URL keeps the drawing as it is.
   const settings = createMemo(() => settingsOf(nav.state(), nav.model()), { equals: sameSettings });
   const purposes = createMemo(() => purposesOf(nav.model()));
@@ -153,15 +171,22 @@ export function createCanvasStore(nav: Nav): CanvasStore {
   /** The mode the view starts in: the fold of the place the selection names, else the PR's, else layout A. */
   const startMode = (): Mode => {
     const pl = placeOf(nav.sel(), purposes()) ?? { kind: "pr" as const };
+    // The phone folds only at a purpose or the unclaimed parts: at the PR it starts folded to groups.
+    if (phone()) return pl.kind !== "pr" && folds(pl) ? { kind: "fold", place: pl } : { kind: "code" };
     return folds(pl) ? { kind: "fold", place: pl } : folds({ kind: "pr" }) ? { kind: "fold", place: { kind: "pr" } } : { kind: "code" };
   };
+  /** Every group folded (the four columns, and the boxes they come out with): Fold to groups, and the phone's start. */
+  const groupsFolded = (groups: Iterable<{ id: string; kind: string }>): CanvasState => ({
+    open: new Set(),
+    folded: new Set<string>([...COLUMNS.map(columnGroup), ...[...groups].filter((g) => g.kind !== "column").map((g) => g.id)]),
+  });
   // The mode and the state are derived from the graph (which may still be on its way) until the
   // first change sets them.
   const [modeSet, setMode] = createSignal<Mode>();
   const mode = createMemo(() => modeSet() ?? startMode());
   // Each place's plan, made once per analysis, place and lens: only the shown analysis's are kept.
   const plans = new Map<string, { input: FoldInput; plan: FoldPlan }>();
-  const planKey = (graph: string, lens: string, pl: Place) => `${graph}\u0000${lens}\u0000${pl.kind === "purpose" ? pl.id : pl.kind}`;
+  const planKey = (graph: string, lens: string, pl: Place) => `${graph}\u0000${lens}\u0000${pl.kind === "purpose" ? pl.id : pl.kind}\u0000${budget()}`;
   const planFor = (pl: Place): { input: FoldInput; plan: FoldPlan } => {
     const m = model(), st = settings();
     const key = planKey(m.g.id, st.lens, pl);
@@ -179,10 +204,13 @@ export function createCanvasStore(nav: Nav): CanvasStore {
     }
     return x;
   };
-  const startState = (md: Mode): CanvasState => (md.kind === "fold" ? planState(untrack(() => planFor(md.place)).plan) : START);
+  const startState = (md: Mode): CanvasState =>
+    md.kind === "fold" ? planState(untrack(() => planFor(md.place)).plan) : phone() && md.from === undefined ? groupsFolded(groupsOf(model(), settings()).groups.values()) : START;
   const [stateSet, setState] = createSignal<CanvasState>();
   const state = createMemo(() => stateSet() ?? startState(mode()));
   const [history, setHistory] = createSignal<Step[]>([]);
+  /** The selection a phone's history entry was restored with: the place it stands on is drawn as restored. */
+  let restoredAt: string | undefined;
   /** The fold the code view left, kept as it was for ← Back to it. */
   let left: { place: Place; state: CanvasState; history: Step[] } | undefined;
   const [showLonely, setShowLonely] = createSignal(false);
@@ -242,6 +270,17 @@ export function createCanvasStore(nav: Nav): CanvasStore {
           if (md.kind === "fold") switchTo({ kind: "code" }, START, []);
           return;
         }
+        // A phone's history entry restored: its canvas is drawn as it was, whatever place it's at.
+        const at = restoredAt;
+        restoredAt = undefined;
+        if (at !== undefined && at === selKey(nav.sel())) return;
+        // The phone at the PR: folded to groups, afresh unless the canvas is there already.
+        if (phone() && pl?.kind === "pr") {
+          if (md.kind === "code" && md.from === undefined) return;
+          left = undefined;
+          switchTo({ kind: "code" }, startState({ kind: "code" }), []);
+          return;
+        }
         if (!pl || !folds(pl)) return;
         if (md.kind === "fold" && samePlace(md.place, pl)) return;
         if (md.kind === "code" && left && samePlace(left.place, pl)) {
@@ -267,6 +306,16 @@ export function createCanvasStore(nav: Nav): CanvasStore {
       });
     },
   );
+
+  // Across 720 px: the canvas starts afresh for the selection, as a link would open it.
+  createEffect(phone, (on, was) => {
+    if (was === undefined || on === was) return;
+    untrack(() => {
+      left = undefined;
+      const md = startMode();
+      switchTo(md, startState(md), []);
+    });
+  });
 
   // Show it: the canvas rebased onto the newer analysis, with a fresh Back history.
   createEffect(
@@ -320,7 +369,7 @@ export function createCanvasStore(nav: Nav): CanvasStore {
   const rows = createMemo(() => {
     const sc = scene();
     const at = sc.fold?.purpose;
-    return keyRows(nav.model(), settings(), sc, at === undefined ? undefined : purposes().colour(at));
+    return keyRows(nav.model(), settings(), sc, at === undefined ? undefined : purposes().colour(at), phone());
   });
   const name = (id: string) => {
     const g = untrack(scene).groups.get(id);
@@ -380,7 +429,7 @@ export function createCanvasStore(nav: Nav): CanvasStore {
     light,
     stepping,
     step: stepTo,
-    order: createOrderState(),
+    order: createOrderState(phone),
     open(id, at) {
       const s = untrack(state);
       if (s.folded.has(id)) {
@@ -405,12 +454,23 @@ export function createCanvasStore(nav: Nav): CanvasStore {
       step(without(s, id), `folded ${model().name(id)}`, id);
     },
     foldToGroups() {
-      const groups = untrack(scene).groups;
       // The four columns folded; their boxes come out folded when a column opens. Like the
       // reader's opens, the parts a pick pulled out go: each back in its rest block, so a column
       // or frame opened after it draws what the plan does (a pick pulls it out again).
-      const folded = new Set<string>([...COLUMNS.map(columnGroup), ...[...groups.values()].filter((g) => g.kind !== "column").map((g) => g.id)]);
-      step({ open: new Set(), folded }, "folded to groups");
+      step(groupsFolded(untrack(scene).groups.values()), "folded to groups");
+    },
+    phone,
+    snapshot: () => untrack(() => ({ mode: mode(), state: state(), history: history() })),
+    restore(snap) {
+      // The place effect, if the selection moved with it, leaves the restored canvas alone; a
+      // restore that kept the selection mustn't hold a later pick of it back.
+      const at = (restoredAt = selKey(untrack(nav.sel)));
+      queueMicrotask(() => {
+        if (restoredAt === at) restoredAt = undefined;
+      });
+      if (snap.mode.kind === "fold") left = undefined;
+      if (untrack(mode) === snap.mode && same(untrack(state), snap.state)) return void setHistory(snap.history);
+      switchTo(snap.mode, snap.state, snap.history);
     },
     back() {
       const h = untrack(history);
@@ -444,7 +504,7 @@ export function createCanvasStore(nav: Nav): CanvasStore {
         step(next, `opened down to ${need.name}`);
         return true;
       }
-      const need = openings(model(), untrack(scene), sel);
+      const need = openings(model(), untrack(scene), sel, untrack(state).folded, groupsOf(model(), untrack(settings)).groups);
       if (!need) return false;
       const s = untrack(state);
       const next = { open: new Set([...s.open, ...need.open]), folded: new Set([...s.folded].filter((x) => !need.unfold.has(x))) };
@@ -455,6 +515,8 @@ export function createCanvasStore(nav: Nav): CanvasStore {
   };
   return store;
 }
+
+const selKey = (s: Sel | undefined) => (s ? selString(s) : "");
 
 function same(a: CanvasState, b: CanvasState): boolean {
   const eq = (x: ReadonlySet<string>, y: ReadonlySet<string>) => x.size === y.size && [...x].every((v) => y.has(v));
@@ -514,13 +576,14 @@ function pulls(m: Model, sc: Scene, sel: Sel | undefined): { open: Set<string>; 
  * top-level part is in; a line's, down to where its ends part ways, when they're inside one
  * drawn block. Undefined if it's drawn already, or not drawable.
  */
-function openings(m: Model, sc: Scene, sel: Sel | undefined): { open: Set<string>; unfold: Set<string>; name: string } | undefined {
+function openings(m: Model, sc: Scene, sel: Sel | undefined, folded: ReadonlySet<string>, all: ReadonlyMap<string, Group>): { open: Set<string>; unfold: Set<string>; name: string } | undefined {
   if (!sel) return undefined;
   const open = new Set<string>();
   const unfold = new Set<string>();
   const sys = m.system?.id;
   const chainOf = (id: string) => [...m.ancestors(id)].reverse().filter((x) => x !== sys);
-  const groupsOf = (top: string) => [...sc.groups.values()].filter((g) => g.members.includes(top) && sc.items.get(g.id)?.folded).map((g) => g.id);
+  // Every folded group holding it: a folded column's boxes too, which the scene doesn't draw.
+  const groupsOf = (top: string) => [...all.values()].filter((g) => g.members.includes(top) && folded.has(g.id)).map((g) => g.id);
   let name = "";
   if (sel.kind === "part") {
     for (const id of sel.ids) {
@@ -543,8 +606,8 @@ function openings(m: Model, sc: Scene, sel: Sel | undefined): { open: Set<string
       name ||= `${m.name(e.from)} → ${m.name(e.to)}`;
     }
   } else if (sel.kind === "group") {
-    const g = sc.groups.get(sel.id);
-    if (g && g.kind !== "column") for (const c of sc.groups.values()) if (c.kind === "column" && c.members.includes(g.members[0]!) && sc.items.get(c.id)?.folded) unfold.add(c.id);
+    const g = sc.groups.get(sel.id) ?? all.get(sel.id);
+    if (g && g.kind !== "column") for (const c of all.values()) if (c.kind === "column" && c.members.includes(g.members[0]!) && folded.has(c.id)) unfold.add(c.id);
     name = g?.title ?? sel.id;
   }
   if (!open.size && !unfold.size) return undefined;

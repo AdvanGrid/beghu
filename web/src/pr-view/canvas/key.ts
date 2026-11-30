@@ -47,8 +47,11 @@ export const CHANGE_ROW: Record<ChangeKey, string> = {
   none: "No change word: people and outside systems",
 };
 
-/** The legend's rows for `sc`, drawn under `s`; `purpose`, the colour of the purpose the fold stands on. */
-export function keyRows(m: Model, s: Settings, sc: Scene, purpose?: number): KeyRow[] {
+/**
+ * The legend's rows for `sc`, drawn under `s`; `purpose`, the colour of the purpose the fold stands
+ * on; `phone`, the phone's map (#186), whose blocks open by a tap (a group) or a double tap (a part).
+ */
+export function keyRows(m: Model, s: Settings, sc: Scene, purpose?: number, phone = false): KeyRow[] {
   const rows: KeyRow[] = [];
   const add = (r: Omit<KeyRow, "count" | "items" | "lines" | "trunks"> & { items?: Set<string>; lines?: Set<string>; trunks?: Set<string>; count?: number }) => {
     const items = r.items ?? new Set<string>(), lines = r.lines ?? new Set<string>(), trunks = r.trunks ?? new Set<string>();
@@ -79,7 +82,8 @@ export function keyRows(m: Model, s: Settings, sc: Scene, purpose?: number): Key
   // Parts.
   {
     const section = "Parts";
-    add({ id: "opens", section, words: "double-click ▸: has parts inside", sample: { kind: "text", text: "double-click ▸" }, items: where((it) => !it.grid && (it.group !== undefined || (m.children.get(it.id) ?? []).length > 0), blocks) });
+    const opens = phone ? "double-tap ▸" : "double-click ▸";
+    add({ id: "opens", section, words: `${opens}: has parts inside${phone ? " (a group: tap ▸)" : ""}`, sample: { kind: "text", text: opens }, items: where((it) => !it.grid && (it.group !== undefined || (m.children.get(it.id) ?? []).length > 0), blocks) });
     add({ id: "partial", section, words: "Partly drawn: some folders not drawn", sample: { kind: "text", text: "partly drawn" }, items: where((it) => !!it.node?.drawn, [...sc.items.values()]) });
     add({ id: "rest", section, words: "Dashed, muted: stands for parts left out", sample: { kind: "part", dashed: true }, items: where((it) => it.kind === "rest", [...sc.items.values()]) });
     add({ id: "faded", section, words: "Faded: not on a line that crosses a boundary", sample: { kind: "part", faded: true }, items: new Set(sc.faded) });
