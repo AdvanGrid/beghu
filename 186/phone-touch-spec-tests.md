@@ -1,0 +1,19 @@
+- starts folded to groups, under the drawer at half, with nowhere to go back to
+- a way out to the PR while the view loads, when it fails, and with no analysis yet
+- a tap opens a folded block, picks a part, and an open block's title folds it
+- a double tap opens inside a part, as Open inside does; Up goes out one level and picks it
+- a double tap that opens inside is one step with its first tap's pick: Back once goes to before both
+- a part's lines are rows: the chip opens the line's details and lights its route, Go › moves to the far end
+- the drawer: the handle's tap between 150 px and half, a still tap switches tabs, a pick opens it to half
+- the drawer drags by a tab and by its handle, a finger's drag never a tab switch
+- Back restores each step in turn: opens, picks, Open inside, Up, a jump to Details and a purpose fold
+- a purpose's fold, from the panel or a link: within 8 blocks, its dots in the key strip; the PR folds to groups again
+- the key strip follows Colour by, and more ▾ opens the whole key over the map
+- Details ends with a folded Drawn as: the hover card's content for the selection
+- the order of actions: time runs across, with no switch, its bar inside the screen; leaving it fits the map again
+- at 720 px and wider the desktop view is unchanged; below it, the phone's, the selection kept
+- a block opened on the phone stays open across 720 px and back, as a phone turned keeps the reader's place
+- a tap selects, two quick taps open; a long press shows the hover card till the next touch
+- two quick taps on a block with parts inside open it, as a double-click does
+- two fingers pinch, zooming round the point between them
+- a tap among lines asks which line: a pick selects it, Go › goes to its far end
