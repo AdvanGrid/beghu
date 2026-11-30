@@ -288,6 +288,15 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
     }),
   );
 
+  // What the drawer shows changing (another subject, or tab) starts its list at the top.
+  let body!: HTMLDivElement;
+  createEffect(
+    () => [subject(), tab()] as const,
+    () => {
+      if (body) body.scrollTop = 0;
+    },
+  );
+
   // The drawer's room: the area under the top bar.
   let area!: HTMLDivElement;
   onSettled(() => {
@@ -410,7 +419,7 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
               )}
             </For>
           </div>
-          <div {...stylex.attrs(s.body)} role="tabpanel" id="phone-tab-panel" aria-labelledby={`phone-tab-${tab()}`} data-perf="phone-drawer-body">
+          <div ref={body} {...stylex.attrs(s.body)} role="tabpanel" id="phone-tab-panel" aria-labelledby={`phone-tab-${tab()}`} data-perf="phone-drawer-body">
             <Show when={tab() === "elements"}>
               <Elements ctl={ctl} graph={props.graph} detail={props.detail} Analysed={props.Analysed} />
             </Show>
