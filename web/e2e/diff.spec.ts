@@ -1,5 +1,6 @@
 // Diff mode (#194) in a real browser, through the server to Fake GitHub's `userContentEdits`:
-// turning it on (−1 → current, a reworded paragraph's words marked), stepping both ends by their
+// turning it on (−1 → current, a reworded paragraph's words marked), a list with an item
+// inserted (only that item and the changed words marked), stepping both ends by their
 // buttons and keys without crossing, folding unchanged runs, stepping through the changes, Edit
 // and another issue turning it off, a PR's description, a version deleted from the history, a
 // body never edited, and the history read failing in the post alone.
@@ -10,7 +11,7 @@
 // earlier versions, and every third item with three its middle one deleted. A fixture whose ids
 // change moves them. The failure test edits
 // an issue of its own on GitHub, and fails GitHub's GraphQL for everyone while it runs, so it runs
-// alone (`@alone`). The pending-edit test edits its own issue too. Runs with writes.spec.ts
+// alone (`@alone`). The pending-edit and list tests edit their own issues too. Runs with writes.spec.ts
 // (playwright.config.ts).
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -271,6 +272,45 @@ test("a PR's description has Diff too, from its status row and its sticky title 
   await sticky.click();
   await expect(diff(page)).toHaveCount(0);
   await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a list with an item inserted pairs with its older version: only the new item and the reworded item's changed word are marked", async ({ page }) => {
+  // An issue of this test's own, edited on GitHub twice: the list, then the list with an item
+  // inserted before one reworded.
+  const issue: Issue = await claimBelowTheTop(page);
+  try {
+    const tag = unique("list");
+    const before = `Goals for ${tag}:\n\n- Answer every read query\n- Scale apart from the callers\n- Cache repeated queries in Valkey\n`;
+    const after = `Goals for ${tag}:\n\n- Answer every read query\n- Scale apart from the callers\n- Record what is queried and how often\n- Cache repeated queries in Redis\n`;
+    await fake("/edit", { repo: `${issue.owner}/${issue.repo}`, number: issue.number, body: before });
+    await fake("/edit", { repo: `${issue.owner}/${issue.repo}`, number: issue.number, body: after });
+    await page.goto(issueUrl(issue));
+    await expect(page.locator('[data-perf="body"]')).toContainText("Record what is queried", { timeout: SHOWS_WITHIN_MS });
+    await toggle(page).click();
+    await expect(diff(page)).toBeVisible({ timeout: SHOWS_MS });
+    await expect(label(page, "from")).toHaveText("−1");
+    // The list once on each side, paired: neither side struck or marked whole.
+    const del = page.locator('[data-perf="diff-block"][data-kind="del"]');
+    const add = page.locator('[data-perf="diff-block"][data-kind="add"]');
+    await expect(del).toHaveCount(1);
+    await expect(add).toHaveCount(1);
+    await expect(del).toHaveAttribute("data-paired", "true");
+    await expect(add).toHaveAttribute("data-paired", "true");
+    await expect(del.locator("li")).toHaveCount(3);
+    await expect(add.locator("li")).toHaveCount(4);
+    await expect(page.locator('[data-perf="diff-counts"]')).toHaveText("+1 −1 blocks");
+    // The items in both versions carry no marks.
+    for (const same of [del.locator("li").nth(0), del.locator("li").nth(1), add.locator("li").nth(0), add.locator("li").nth(1)])
+      await expect(same.locator('[data-perf="diff-word"]')).toHaveCount(0);
+    // The inserted item is marked whole, and the reworded one only in its changed word.
+    await expect(add.locator("li").nth(2).locator('ins[data-perf="diff-word"]')).toHaveText("Record what is queried and how often");
+    await expect(del.locator("li").nth(2).locator('del[data-perf="diff-word"]')).toHaveText("Valkey");
+    await expect(add.locator("li").nth(3).locator('ins[data-perf="diff-word"]')).toHaveText("Redis");
+  } finally {
+    // Closed, out of the default list again, once beghu has it.
+    devCtl(["fake", "edit", issue.ref, "--close"]);
+    await expect.poll(async () => ((await (await page.request.get(`/api/issues/${issue.id}`)).json()) as { state: string }).state, { timeout: SHOWS_WITHIN_MS }).toBe("closed");
+  }
 });
 
 test("a version deleted from the history is a greyed tick the steppers skip", async ({ page }) => {

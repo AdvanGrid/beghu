@@ -3,13 +3,15 @@
 //
 // Blocks compare whole, by their AST (a longest common subsequence over them). Each run of
 // changes lists its removed blocks first, then its added ones. In a run, a removed block and an
-// added one pair up when they have the same element structure (the same tags, nested the same
-// way; their attributes may differ, as a link's `href` does) and differ only in their text and
-// attributes: a reworded paragraph, list or heading, a link pointed elsewhere. A pair still shows
-// as two blocks, each with its own attributes and only its changed words marked: the text
-// leaves are compared word by word, and the changed words are wrapped in WORD_REMOVED or
-// WORD_ADDED elements, which the Markdown walker draws as marks. A code block never pairs: its
-// highlighting replaces its text.
+// added one pair up when they are the same element (a paragraph and a paragraph, a list and a
+// list): a reworded paragraph, a list with an item added, a link pointed elsewhere. A pair still
+// shows as two blocks, each with its own attributes and only its changes marked. Their children
+// line up the way blocks do: those in both versions stay as they are, a changed one pairs with
+// the other side's that is the same element (or text with text) and shares the most words with
+// it, and compares the same way in turn, and one only on its side (a list item added) keeps its
+// element with all its text marked. Texts compare word by word. Marked text is wrapped in
+// WORD_REMOVED or WORD_ADDED elements, which the Markdown walker draws as marks. A code block
+// never pairs: its highlighting replaces its text.
 //
 // Unchanged runs fold (`layout`): one block of context stays beside each change, and the rest
 // folds into one item, unless that would fold a single block.
@@ -75,12 +77,6 @@ function common<T>(a: readonly T[], b: readonly T[]): [number, number][] {
 /** A block's identity for comparing: its whole AST. */
 const keyOf = (b: MdNode) => JSON.stringify(b);
 
-/** A block's structure: its AST with every text and attribute left out, its tags kept. */
-function shapeOf(b: MdNode): string {
-  const strip = (n: MdNode): unknown => (typeof n === "string" ? 0 : [n[0], ...(n.slice(2) as MdNode[]).map(strip)]);
-  return JSON.stringify(strip(b));
-}
-
 /** Whether `b` holds a code block, whose highlighting would undo word marks. */
 function hasCode(b: MdNode): boolean {
   return typeof b !== "string" && (b[0] === "pre" || (b.slice(2) as MdNode[]).some(hasCode));
@@ -101,58 +97,115 @@ export function diffBlocks(older: Md, newer: Md): Line[] {
   return out;
 }
 
-/**
- * One run of changes: `dels` then `adds`, each removed block paired, in order, with the first
- * added block after the last one paired that has its structure.
- */
+/** One run of changes: `dels` then `adds`, paired as `align` pairs them. */
 function run(dels: MdNode[], adds: MdNode[]): Line[] {
-  const del: Line[] = dels.map((block) => ({ kind: "del", block, paired: false }));
-  const add: Line[] = adds.map((block) => ({ kind: "add", block, paired: false }));
-  const shapes = adds.map((b) => (hasCode(b) ? undefined : shapeOf(b)));
+  const [was, now] = align(dels, adds);
+  // A block is one node; text at the top, which the server doesn't send, would be its pieces.
+  const one = (p: MdNode[]): MdNode => (p.length === 1 ? p[0]! : ["span", 0, ...p]);
+  return [
+    ...was.map((p, k): Line => ({ kind: "del", block: p ? one(p) : dels[k]!, paired: p !== undefined })),
+    ...now.map((p, k): Line => ({ kind: "add", block: p ? one(p) : adds[k]!, paired: p !== undefined })),
+  ];
+}
+
+/** What a node pairs with: the same element (by its tag), text with text; code with nothing. */
+const pairing = (n: MdNode): string | undefined => (typeof n === "string" ? "" : hasCode(n) ? undefined : n[0]);
+
+/** The most removed-by-added candidates a run weighs by their words, to pair the likest. */
+const MAX_WEIGHED = 10_000;
+
+/**
+ * Two runs of nodes that differ throughout, each removed one paired, in order, with the added one
+ * after the last one paired that it pairs with and shares the most words with (the first, when it
+ * shares none), and marked against it. For each side: each node's pieces as they render if it
+ * was paired, or undefined.
+ */
+function align(dels: MdNode[], adds: MdNode[]): [(MdNode[] | undefined)[], (MdNode[] | undefined)[]] {
+  const was: (MdNode[] | undefined)[] = dels.map(() => undefined);
+  const now: (MdNode[] | undefined)[] = adds.map(() => undefined);
+  const kinds = adds.map(pairing);
+  // Past this many candidates to weigh, the first that pairs is taken.
+  const weigh = dels.length * adds.length <= MAX_WEIGHED;
+  const bags = weigh ? adds.map(bagOf) : [];
   let from = 0;
-  for (const d of del) {
-    if (hasCode(d.block)) continue;
-    const shape = shapeOf(d.block);
-    const at = shapes.indexOf(shape, from);
-    if (at < 0) continue;
-    const [was, now] = markPair(d.block, add[at]!.block);
-    d.block = was;
-    d.paired = true;
-    add[at] = { kind: "add", block: now, paired: true };
+  dels.forEach((d, k) => {
+    const kind = pairing(d);
+    if (kind === undefined) return;
+    let at = kinds.indexOf(kind, from);
+    if (at < 0) return;
+    if (weigh) {
+      const bag = bagOf(d);
+      let best = shared(bag, bags[at]!);
+      for (let c = at + 1; c < adds.length; c++) {
+        if (kinds[c] !== kind) continue;
+        const n = shared(bag, bags[c]!);
+        if (n > best) [at, best] = [c, n];
+      }
+    }
+    [was[k], now[at]] = markPair(d, adds[at]!);
     from = at + 1;
-  }
-  return [...del, ...add];
+  });
+  return [was, now];
+}
+
+/** A node's words, each with how often it has it. */
+function bagOf(n: MdNode): Map<string, number> {
+  const bag = new Map<string, number>();
+  const walk = (x: MdNode): void => {
+    if (typeof x !== "string") return (x.slice(2) as MdNode[]).forEach(walk);
+    for (const w of x.split(/\s+/)) if (w) bag.set(w, (bag.get(w) ?? 0) + 1);
+  };
+  walk(n);
+  return bag;
+}
+
+/** How many words two nodes share. */
+function shared(a: Map<string, number>, b: Map<string, number>): number {
+  let n = 0;
+  for (const [w, k] of a) n += Math.min(k, b.get(w) ?? 0);
+  return n;
 }
 
 /**
- * Two blocks of one structure, each with its own attributes and the words it doesn't share with
- * the other wrapped.
+ * Two nodes that pair, each as its pieces with what it doesn't share with the other marked: two
+ * texts word by word, two elements (each with its own attributes) by their children.
  */
-function markPair(a: MdNode, b: MdNode): [MdNode, MdNode] {
-  if (typeof a === "string" || typeof b === "string") {
-    const [x, y] = words(String(a), String(b));
-    return [["span", 0, ...x], ["span", 0, ...y]];
-  }
+function markPair(a: MdNode, b: MdNode): [MdNode[], MdNode[]] {
+  if (typeof a === "string" || typeof b === "string") return words(String(a), String(b));
   const [tag, attrsA, ...ka] = a;
   const [, attrsB, ...kb] = b;
+  const [outA, outB] = children(ka, kb);
+  return [[[tag, attrsA, ...outA]], [[tag, attrsB, ...outB]]];
+}
+
+/**
+ * Two elements' children, lined up as blocks are: those in both kept, a changed one paired with
+ * one of the other side's and marked against it, and one only on its side marked whole.
+ */
+function children(ka: MdNode[], kb: MdNode[]): [MdNode[], MdNode[]] {
   const outA: MdNode[] = [];
   const outB: MdNode[] = [];
-  ka.forEach((x, k) => {
-    const y = kb[k]!;
-    if (typeof x === "string" && typeof y === "string") {
-      const [wx, wy] = words(x, y);
-      outA.push(...wx);
-      outB.push(...wy);
-    } else {
-      const [mx, my] = markPair(x, y);
-      outA.push(mx);
-      outB.push(my);
+  let i = 0;
+  let j = 0;
+  for (const [pi, pj] of [...common(ka.map(keyOf), kb.map(keyOf)), [ka.length, kb.length] as [number, number]]) {
+    const [was, now] = align(ka.slice(i, pi), kb.slice(j, pj));
+    was.forEach((p, k) => outA.push(...(p ?? [markAll(ka[i + k]!, WORD_REMOVED)])));
+    now.forEach((p, k) => outB.push(...(p ?? [markAll(kb[j + k]!, WORD_ADDED)])));
+    if (pi < ka.length) {
+      outA.push(ka[pi]!);
+      outB.push(kb[pj]!);
     }
-  });
-  return [
-    [tag, attrsA, ...outA],
-    [tag, attrsB, ...outB],
-  ];
+    i = pi + 1;
+    j = pj + 1;
+  }
+  return [outA, outB];
+}
+
+/** `n` with every text in it marked, its elements kept: a list item only one side has. */
+function markAll(n: MdNode, tag: string): MdNode {
+  if (typeof n === "string") return /^\s*$/.test(n) ? n : [tag, 0, n];
+  const [t, attrs, ...kids] = n;
+  return [t, attrs, ...kids.map((k) => markAll(k, tag))];
 }
 
 /**
