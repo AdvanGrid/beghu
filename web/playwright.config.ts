@@ -2,9 +2,14 @@
 // fixture mode, and WebKit for the PR view's phone specs (`phone-webkit`, iOS Safari's stand-in).
 // Start it first (`./dev-ctl start --scale 1k`); BEGHU_APP_URL points at its app
 // (default http://localhost:5173, or set DEV_APP_PORT as for ./dev-ctl).
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig, devices, type PlaywrightTestOptions, type PlaywrightWorkerOptions, type Project } from "@playwright/test";
 
 const app = process.env.BEGHU_APP_URL ?? `http://localhost:${process.env.DEV_APP_PORT ?? 5173}`;
+
+/** The projects, each on full Chromium's channel unless it runs on `other`'s engine. */
+function chromiumBut(other: string, projects: Project<PlaywrightTestOptions, PlaywrightWorkerOptions>[]): Project<PlaywrightTestOptions, PlaywrightWorkerOptions>[] {
+  return projects.map((p) => (p.use?.browserName === other ? p : { ...p, use: { channel: "chromium", ...p.use } }));
+}
 
 export default defineConfig({
   testDir: "e2e",
@@ -16,11 +21,11 @@ export default defineConfig({
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL: app,
-    // Full Chromium rather than the headless shell.
-    channel: "chromium",
     trace: "retain-on-failure",
   },
-  projects: [
+  // Full Chromium rather than the headless shell, in every project but WebKit's: a project's
+  // `channel: undefined` doesn't undo a shared one, so it's set per project.
+  projects: chromiumBut("webkit", [
     { name: "browser", testIgnore: /(live|held|held-restore|held-detail|relationships|relationship-writes|tree|focus|writes|edits|markdown-style|media|pickers|repos|sync|prs|analyse|pr-view|canvas|purposes|path|order|phone|touch|lost-access|moves|create|roles|prefs|deploy)\.spec\.ts$/ },
     // The specs that edit (live.spec.ts with held.spec.ts, held-restore.spec.ts and held-detail.spec.ts,
     // relationships.spec.ts with relationship-writes.spec.ts, tree.spec.ts and focus.spec.ts, writes.spec.ts with
@@ -70,11 +75,13 @@ export default defineConfig({
     { name: "order", testMatch: /\/order\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1 },
     { name: "lost-access", testMatch: /lost-access\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000 },
     // The PR view on a phone (#186), at iPhone 13's size with touch: phone.spec.ts in Chromium's
-    // mobile emulation, and again in WebKit (iOS Safari's engine); and touch at desktop width,
-    // touch.spec.ts, in Chromium (its touch events are DevTools'). Each only reads tomsj's analysis
-    // of #191, beside path and order.
+    // mobile emulation, and again in WebKit (iOS Safari's engine), where it skips for now: WebKit
+    // won't send the session's Secure cookies to the stack's http://localhost, so it can't sign
+    // in (phone.spec.ts says more), and the Chromium project is the touch path's check. And touch
+    // at desktop width, touch.spec.ts, in Chromium (its touch events are DevTools'). Each only
+    // reads tomsj's analysis of #191, beside path and order.
     { name: "phone", testMatch: /\/phone\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { viewport: devices["iPhone 13"].viewport, isMobile: true, hasTouch: true } },
-    { name: "phone-webkit", testMatch: /\/phone\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { ...devices["iPhone 13"], browserName: "webkit", channel: undefined } },
+    { name: "phone-webkit", testMatch: /\/phone\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { ...devices["iPhone 13"], browserName: "webkit" } },
     { name: "touch", testMatch: /\/touch\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { hasTouch: true } },
     // Deletes and transfers fixture issues for good (until `./dev-ctl reset`), and renames a
     // label every tab shows: alone, after the rest but create and prefs.
@@ -91,5 +98,5 @@ export default defineConfig({
     // Deploys new builds (./dev-ctl deploy), restarting the server every other spec's tabs use:
     // last, alone. It puts the server back on build `dev` when it's done.
     { name: "deploy", testMatch: /deploy\.spec\.ts$/, dependencies: ["prefs"], workers: 1 },
-  ],
+  ]),
 });

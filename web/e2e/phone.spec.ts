@@ -4,18 +4,25 @@
 // lines are rows whose chip opens the line's details and lights its route, and whose Go › moves
 // to the far end; the drawer's heights and tabs; Back through each kind of step, the map's zoom
 // and place restored; a purpose's fold within 8 blocks; the key strip following Colour by, and
-// the whole key; Drawn as at the end of Details; the order of actions with time running across;
-// and at 720 px the desktop view, unchanged.
+// the whole key; Drawn as at the end of Details; the order of actions with time running across,
+// its bar inside the screen, and the map fitted again on leaving it; no app header or key-hint
+// bar, and a way out to the PR while the view loads, fails or has no analysis; and at 720 px the
+// desktop view, unchanged, a block opened on either side of it staying open.
 //
 // The projects run it at a phone's size with touch: `phone` in Chromium's mobile emulation and
 // `phone-webkit` in WebKit (iPhone 13's viewport), as iOS Safari's stand-in
-// (playwright.config.ts). It only reads tomsj's analysis.
-import { expect, test, type Page } from "@playwright/test";
+// (playwright.config.ts). Every tap on the map checks the map took it as a finger's
+// (`data-tapped="touch"`), not as the click a browser sends after it, so neither project passes
+// on the click path. A drag (the drawer's) needs more than a tap: Chromium's DevTools touch
+// events drive it, which WebKit has no way to, so that test is Chromium's. WebKit skips the whole
+// spec while the stack is http (below). It only reads tomsj's analysis.
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { committed } from "./analyses";
 
 type Json = Record<string, any>;
 const V2 = committed("v2");
 const VIEW = "/AdvanGrid/beghu/pull/191/view";
+const GRAPH = "**/api/AdvanGrid/beghu/pulls/191/analysis";
 const tops = V2.purposes.filter((p: Json) => !p.parent);
 const nodeOf = (id: string): Json => V2.nodes.find((n: Json) => n.id === id);
 
@@ -73,28 +80,56 @@ async function centreOf(page: Page, id: string) {
   const box = (await item(page, id).boundingBox())!;
   return { x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, 14) };
 }
-/** Two quick taps on the same point. */
+/** Forgets how the map took its last tap, so the next one's is what's read. */
+const unmark = (page: Page) => viewport(page).evaluate((el) => delete (el as HTMLElement).dataset.tapped);
+/** A finger's tap on the map at `p`, taken as a touch: the map's own touch path, not a click. */
+async function tapMap(page: Page, p: { x: number; y: number }) {
+  await unmark(page);
+  await page.touchscreen.tap(p.x, p.y);
+  await expect(viewport(page)).toHaveAttribute("data-tapped", "touch");
+}
+/** Two quick taps on the same point, both taken as touch. */
 async function doubleTap(page: Page, p: { x: number; y: number }) {
+  await unmark(page);
   await page.touchscreen.tap(p.x, p.y);
   await page.touchscreen.tap(p.x, p.y);
+  await expect(viewport(page)).toHaveAttribute("data-tapped", "touch");
 }
 /** Taps an item where its face is on the map, after it's in view and the map's at rest. */
 async function tapItem(page: Page, id: string) {
   await settled(page);
   await steadyView(page);
-  const p = await centreOf(page, id);
-  await page.touchscreen.tap(p.x, p.y);
+  await tapMap(page, await centreOf(page, id));
+}
+/** Every closed block drawn lies in the map above the drawer: the drawing is fitted. */
+async function expectFitted(page: Page) {
+  const map = (await viewport(page).boundingBox())!;
+  const top = map.y + map.height - (await height(page));
+  const blocks = await closedBlocks(page).all();
+  expect(blocks.length).toBeGreaterThan(0);
+  for (const b of blocks) {
+    const r = (await b.boundingBox())!;
+    expect(r.x).toBeGreaterThanOrEqual(map.x - 1);
+    expect(r.x + r.width).toBeLessThanOrEqual(map.x + map.width + 1);
+    expect(r.y + r.height).toBeLessThanOrEqual(top + 1);
+  }
 }
 /** Taps an open frame's title, where it shows (a line drawn over it or not: lines take no tap). */
 async function tapTitle(page: Page, id: string) {
   await settled(page);
   await steadyView(page);
   const r = (await item(page, id).locator("[data-title]").first().boundingBox())!;
-  await page.touchscreen.tap(r.x + Math.min(40, r.width / 2), r.y + r.height / 2);
+  await tapMap(page, { x: r.x + Math.min(40, r.width / 2), y: r.y + r.height / 2 });
 }
 
 /** The column group holding top-level part `id`, as the canvas names it. */
 const CHANGED = "column:changed";
+
+// WebKit can't sign in to the http dev stack: it keeps the session's `Secure`, `__Host-` cookies
+// but never sends them to http://localhost (Chromium treats localhost as secure, WebKit doesn't),
+// so `/auth/callback` fails and every page is "signed out". Its touch is real (a tap is a
+// `pointerType: "touch"` pointer), so these run on it once the stack it reaches is https.
+test.skip(({ browserName }) => browserName === "webkit", "WebKit sends no Secure cookie to http://localhost: it can't sign in");
 
 test.beforeEach(async ({ page }) => {
   await signIn(page);
@@ -108,7 +143,13 @@ test("starts folded to groups, under the drawer at half, with nowhere to go back
   await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "false");
   await expect(title(page)).toHaveText("Whole system");
   await expect(page.locator('[data-perf="phone-back"]')).toHaveCount(0);
-  await expect(page.locator('[data-perf="phone-pr"]')).toBeVisible();
+  await expect(page.locator('[data-perf="phone-pr"]')).toHaveText("← #191");
+  // One screen: no app header, no key-hint bar.
+  await expect(page.locator('[data-perf="app-header"]')).toBeHidden();
+  await expect(page.locator('[data-perf="app-footer"]')).toBeHidden();
+  const phone = (await page.locator('[data-perf="phone"]').boundingBox())!;
+  expect(phone.y).toBeLessThanOrEqual(1);
+  expect(phone.y + phone.height).toBeGreaterThanOrEqual(page.viewportSize()!.height - 1);
   // No desktop chrome: tabs, toolbar, zoom bar, legend.
   await expect(page.locator('[data-perf="tab-canvas"]')).toHaveCount(0);
   await expect(page.locator('[data-perf="canvas-toolbar"]:not([data-perf="phone-drawer"] *)')).toHaveCount(0);
@@ -126,14 +167,46 @@ test("starts folded to groups, under the drawer at half, with nowhere to go back
   await expect(elements(page).locator('[data-perf="lines-menu"]')).toHaveCount(1);
   await expect(elements(page).locator('[data-perf="phone-start-over"]')).toBeDisabled();
   // The whole drawing fits the map above the drawer.
+  await expectFitted(page);
+  // A mouse on the map (a narrow desktop window) focuses it, so the canvas's keys work.
   const map = (await viewport(page).boundingBox())!;
-  const top = map.y + map.height - (await height(page));
-  for (const b of await closedBlocks(page).all()) {
-    const r = (await b.boundingBox())!;
-    expect(r.x).toBeGreaterThanOrEqual(map.x - 1);
-    expect(r.x + r.width).toBeLessThanOrEqual(map.x + map.width + 1);
-    expect(r.y + r.height).toBeLessThanOrEqual(top + 1);
-  }
+  await page.mouse.click(map.x + 6, map.y + 50);
+  await expect(viewport(page)).toBeFocused();
+});
+
+test("a way out to the PR while the view loads, when it fails, and with no analysis yet", async ({ page }) => {
+  const out = page.locator('[data-perf="phone-pr"]');
+  // Loading: the graph held back.
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(GRAPH, async (route: Route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(VIEW, { waitUntil: "commit" });
+  await expect(page.locator('[data-perf="view-loading"]')).toBeAttached();
+  await expect(out).toBeVisible();
+  await expect(out).toHaveText("← #191");
+  await expect(out).toHaveAttribute("href", "/AdvanGrid/beghu/pull/191");
+  await expect(page.locator('[data-perf="app-header"]')).toBeHidden();
+  release();
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await page.unroute(GRAPH);
+  // Failing: Retry, and the way out, which leads to the PR's panel.
+  await page.route(GRAPH, (route: Route) => route.fulfill({ status: 500, json: { error: "internal", message: "test" } }));
+  await page.goto(VIEW);
+  await expect(page.locator('[data-perf="view-failed"]')).toContainText("Couldn't load the analysis");
+  await expect(out).toBeVisible();
+  await out.tap();
+  await page.waitForURL((u) => u.pathname === "/AdvanGrid/beghu/pull/191");
+  await page.unroute(GRAPH);
+  // No analysis yet: the empty state, and the way out.
+  await page.route(GRAPH, (route: Route) => route.fulfill({ status: 404, json: { error: "no_analysis", message: "test" } }));
+  await page.goto(VIEW);
+  await expect(page.locator('[data-perf="no-analysis"]')).toBeVisible();
+  await expect(out).toBeVisible();
+  await expect(page.locator('[data-perf="app-header"]')).toBeHidden();
+  await page.unroute(GRAPH);
 });
 
 test("a tap opens a folded block, picks a part, and an open block's title folds it", async ({ page }) => {
@@ -196,7 +269,7 @@ test("a tap opens a folded block, picks a part, and an open block's title folds 
     return null;
   });
   expect(room).not.toBeNull();
-  await page.touchscreen.tap(room!.x, room!.y);
+  await tapMap(page, room!);
   await expect.poll(() => selOf(page)).toBe(`group:${CHANGED}`);
 });
 
@@ -231,6 +304,25 @@ test("a double tap opens inside a part, as Open inside does; Up goes out one lev
   await expect(title(page)).toHaveText(`Inside ${nodeOf("crates-analysis").name}`);
 });
 
+test("a double tap that opens inside is one step with its first tap's pick: Back once goes to before both", async ({ page }) => {
+  // A block open with crates-analysis in it, picked by neither.
+  await open(page, "?sel=part:crates-server");
+  await settled(page);
+  const before = { sel: selOf(page), title: await title(page).textContent() };
+  await expect(item(page, "crates-analysis")).toHaveAttribute("aria-expanded", "false");
+  await steadyView(page);
+  await doubleTap(page, await centreOf(page, "crates-analysis"));
+  await settled(page);
+  await expect(item(page, "crates-analysis")).toHaveAttribute("aria-expanded", "true");
+  await expect(title(page)).toHaveText(`Inside ${nodeOf("crates-analysis").name}`);
+  await expect.poll(() => selOf(page)).toBe("part:crates-analysis");
+  await page.locator('[data-perf="phone-back"]').tap();
+  await expect.poll(() => selOf(page)).toBe(before.sel);
+  await expect(title(page)).toHaveText(before.title!);
+  await settled(page);
+  await expect(item(page, "crates-analysis")).toHaveAttribute("aria-expanded", "false");
+});
+
 test("a part's lines are rows: the chip opens the line's details and lights its route, Go › moves to the far end", async ({ page }) => {
   await open(page, "?sel=part:crates-server");
   await expect(elements(page)).toHaveAttribute("data-level", "part");
@@ -257,54 +349,63 @@ test("a part's lines are rows: the chip opens the line's details and lights its 
   await elements(page).locator(`[data-perf="phone-row"][data-id="${far}"] [data-perf="phone-go"]`).first().tap();
   await expect.poll(() => selOf(page)).toBe(`part:${far}`);
   await expect(title(page)).toHaveText(nodeOf(far).name);
-  // Lines are never tapped on the map: a tap on one picks nothing.
+  // Lines are never tapped on the map: a tap on one picks nothing. The point is on a drawn line,
+  // in the map above the drawer, and what the page has there is the line.
   await settled(page);
   await steadyView(page);
-  const onLine = await page.locator('[data-perf="canvas-line"]').first().evaluate((el) => {
-    const path = el as SVGPathElement;
-    const len = path.getTotalLength();
-    for (let t = 0.2; t < 0.9; t += 0.05) {
-      const p = path.getPointAtLength(len * t);
+  const map = (await viewport(page).boundingBox())!;
+  const bottom = map.y + map.height - (await height(page));
+  const onLine = await viewport(page).evaluate((vp, bottom) => {
+    const top = vp.getBoundingClientRect().top + 40;
+    for (const path of vp.querySelectorAll<SVGPathElement>('[data-perf="canvas-line"]')) {
+      const len = path.getTotalLength();
       const m = path.getScreenCTM()!;
-      const x = m.a * p.x + m.c * p.y + m.e, y = m.b * p.x + m.d * p.y + m.f;
-      const at = document.elementFromPoint(x, y);
-      if (at && at.closest("[data-line],[data-line-drawn]") && !at.closest("[data-chrome]") && y < innerHeight * 0.4) return { x, y };
+      for (let t = 0.05; t < 0.95; t += 0.02) {
+        const p = path.getPointAtLength(len * t);
+        const x = m.a * p.x + m.c * p.y + m.e, y = m.b * p.x + m.d * p.y + m.f;
+        if (y < top || y > bottom - 10 || x < 10 || x > innerWidth - 10) continue;
+        const at = document.elementFromPoint(x, y);
+        if (at?.closest("[data-line],[data-line-drawn]") && !at.closest("[data-chrome]")) return { x, y, line: path.dataset.line! };
+      }
     }
     return null;
-  });
-  if (onLine) {
-    await page.touchscreen.tap(onLine.x, onLine.y);
-    await page.waitForTimeout(500);
-    await expect.poll(() => selOf(page)).toBe(`part:${far}`);
-  }
+  }, bottom);
+  expect(onLine, "a drawn line in the map above the drawer").not.toBeNull();
+  await tapMap(page, onLine!);
+  await page.waitForTimeout(500);
+  // The tap is what's under the line (here the block it crosses), never the line.
+  expect(selOf(page)).not.toMatch(/^line:/);
+  await expect(page.locator('[data-perf="phone-tab-details"]')).toHaveAttribute("aria-selected", "false");
 });
 
-test("the drawer: three heights by the handle and the tabs, a still tap switches tabs, a pick opens it to half", async ({ page }) => {
+test("the drawer: the handle's tap between 150 px and half, a still tap switches tabs, a pick opens it to half", async ({ page }) => {
   await open(page);
-  const vh = (await page.locator('[data-perf="phone"]').boundingBox())!.height;
   const half = await height(page);
+  const grip = page.locator('[data-perf="phone-grip"]');
+  await expect(grip).toHaveAttribute("aria-expanded", "true");
   // A tap on the handle: 150 px, and back to half.
-  await page.locator('[data-perf="phone-grip"]').tap();
+  await grip.tap();
   await expect.poll(() => height(page)).toBe(150);
-  await page.locator('[data-perf="phone-grip"]').tap();
+  await expect(grip).toHaveAttribute("aria-expanded", "false");
+  await grip.tap();
   await expect.poll(() => height(page)).toBe(half);
-  // Dragged up by a tab: nearly full; down by the handle: 150 px. A drag isn't a tab switch.
-  await page.waitForTimeout(300); // the drawer's height glides
-  const tab = (await page.locator('[data-perf="phone-tab-details"]').boundingBox())!;
-  await page.mouse.move(tab.x + tab.width / 2, tab.y + tab.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(tab.x + tab.width / 2, tab.y - 150, { steps: 6 });
-  await page.mouse.move(tab.x + tab.width / 2, 40, { steps: 6 });
-  await page.mouse.up();
-  await expect.poll(() => height(page)).toBeGreaterThanOrEqual(vh - 44 - 56 - 1);
+  await grip.tap();
+  await expect.poll(() => height(page)).toBe(150);
+  // The tabs are ARIA tabs over one panel: one tab stop, the arrow keys switching.
+  const tabs = page.locator('[data-perf="phone-drawer"] [role="tab"]');
+  await expect(tabs).toHaveCount(2);
+  await expect(page.locator('[data-perf="phone-tab-elements"]')).toHaveAttribute("tabindex", "0");
+  await expect(page.locator('[data-perf="phone-tab-details"]')).toHaveAttribute("tabindex", "-1");
+  await expect(page.locator('[data-perf="phone-drawer-body"]')).toHaveAttribute("role", "tabpanel");
+  await expect(page.locator('[data-perf="phone-drawer-body"]')).toHaveAttribute("aria-labelledby", "phone-tab-elements");
+  await page.locator('[data-perf="phone-tab-elements"]').focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator('[data-perf="phone-tab-details"]')).toBeFocused();
+  await expect(page.locator('[data-perf="phone-tab-details"]')).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Home");
   await expect(page.locator('[data-perf="phone-tab-elements"]')).toHaveAttribute("aria-selected", "true");
-  await page.waitForTimeout(300);
-  const grip = (await page.locator('[data-perf="phone-grip"]').boundingBox())!;
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(grip.x + grip.width / 2, grip.y + 200, { steps: 6 });
-  await page.mouse.move(grip.x + grip.width / 2, vh - 60, { steps: 6 });
-  await page.mouse.up();
+  await expect(page.locator('[data-perf="phone-back"]')).toHaveCount(0);
+  await grip.tap();
   await expect.poll(() => height(page)).toBe(150);
   // A still tap on a tab switches tabs, and isn't a step.
   await page.locator('[data-perf="phone-tab-details"]').tap();
@@ -319,6 +420,31 @@ test("the drawer: three heights by the handle and the tabs, a still tap switches
   await expect.poll(() => height(page)).toBe(half);
   await expect(page.locator('[data-perf="phone-tab-details"]')).toHaveAttribute("aria-selected", "true");
   await expect(panel(page).locator('[data-perf="group-panel"]')).toBeVisible();
+});
+
+test("the drawer drags by a tab and by its handle, a finger's drag never a tab switch", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "a finger's drag needs Chromium's DevTools touch events; WebKit can only tap");
+  await open(page);
+  const vh = (await page.locator('[data-perf="phone"]').boundingBox())!.height;
+  const cdp = await page.context().newCDPSession(page);
+  const finger = (type: "touchStart" | "touchMove" | "touchEnd", p?: { x: number; y: number }) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: p ? [{ x: p.x, y: p.y, id: 0 }] : [] });
+  const drag = async (from: { x: number; y: number }, toY: number) => {
+    await finger("touchStart", from);
+    for (let i = 1; i <= 10; i++) await finger("touchMove", { x: from.x, y: from.y + ((toY - from.y) * i) / 10 });
+    await finger("touchEnd");
+  };
+  // Up by a tab: nearly full. A drag isn't a tab switch.
+  const tab = (await page.locator('[data-perf="phone-tab-details"]').boundingBox())!;
+  await drag({ x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 }, 40);
+  await expect.poll(() => height(page)).toBeGreaterThanOrEqual(vh - 44 - 56 - 1);
+  await expect(page.locator('[data-perf="phone-tab-elements"]')).toHaveAttribute("aria-selected", "true");
+  await page.waitForTimeout(300); // the drawer's height glides
+  // Down by the handle: 150 px.
+  const grip = (await page.locator('[data-perf="phone-grip"]').boundingBox())!;
+  await drag({ x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 }, vh - 60);
+  await expect.poll(() => height(page)).toBe(150);
+  await expect(page.locator('[data-perf="phone-tab-elements"]')).toHaveAttribute("aria-selected", "true");
 });
 
 test("Back restores each step in turn: opens, picks, Open inside, Up, a jump to Details and a purpose fold", async ({ page }) => {
@@ -343,6 +469,9 @@ test("Back restores each step in turn: opens, picks, Open inside, Up, a jump to 
   const trail: Seen[] = [await seen()];
   await tapItem(page, CHANGED); // opening a block
   await expect.poll(() => selOf(page)).toBe(`group:${CHANGED}`);
+  // Back now, and the PR's number still leads out.
+  await expect(page.locator('[data-perf="phone-back"]')).toHaveText("← Back");
+  await expect(page.locator('[data-perf="phone-pr"]')).toHaveText("#191");
   trail.push(await seen());
   await elements(page).locator('[data-perf="phone-row"][data-id="crates-analysis"] [data-perf="phone-row-pick"]').tap(); // a pick in the list
   await expect.poll(() => selOf(page)).toBe("part:crates-analysis");
@@ -442,12 +571,35 @@ test("Details ends with a folded Drawn as: the hover card's content for the sele
   await expect(page.locator('[data-perf="phone-drawn-as"]')).toBeAttached();
 });
 
-test("the order of actions: time runs across, with no switch", async ({ page }) => {
-  await page.goto(`${VIEW}?lens=order`);
+test("the order of actions: time runs across, with no switch, its bar inside the screen; leaving it fits the map again", async ({ page }) => {
+  // The map fitted, then the lens: the drawing that comes back on leaving it is a new one, and
+  // it's fitted too (not drawn at full size from the corner).
+  await open(page);
+  const lens = elements(page).locator('[data-perf="picker-lens"]');
+  await lens.selectOption("order");
   const frame = page.locator('[data-perf="order-drawing"]');
   await expect(frame).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
   await expect(page.locator('[data-perf="time-down"]')).toHaveCount(0);
   await expect(drawer(page)).toBeVisible();
+  // The bar wraps inside the screen: the scenario picker on a line of its own.
+  const width = page.viewportSize()!.width;
+  await expect(page.locator('[data-perf="scenario-picker"]')).toBeVisible();
+  for (const el of await page.locator('[data-perf="order-bar"] > *').all()) {
+    const r = (await el.boundingBox())!;
+    expect(r.x).toBeGreaterThanOrEqual(-1);
+    expect(r.x + r.width, await el.textContent() ?? "").toBeLessThanOrEqual(width + 1);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  // Elements offers no blocks to open on a map that draws the scenarios.
+  await expect(elements(page).locator('[data-perf="phone-block-heading"]')).toHaveCount(0);
+  await expect(elements(page).locator('[data-perf="phone-view"]')).toHaveCount(1);
+  // Back to the blocks: the map is fitted afresh.
+  await lens.selectOption("modules");
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await settled(page);
+  await steadyView(page);
+  await expectFitted(page);
+  await expect(elements(page).locator(`[data-perf="phone-block-heading"][data-id="${CHANGED}"]`)).toBeVisible();
 });
 
 test("at 720 px and wider the desktop view is unchanged; below it, the phone's, the selection kept", async ({ page }) => {
@@ -456,9 +608,36 @@ test("at 720 px and wider the desktop view is unchanged; below it, the phone's, 
   await expect(page.locator('[data-perf="tab-canvas"]')).toBeVisible();
   await expect(page.locator('[data-perf="canvas-toolbar"]')).toBeVisible();
   await expect(page.locator('[data-perf="zoom-bar"]')).toBeVisible();
+  await expect(page.locator('[data-perf="app-header"]')).toBeVisible();
+  await expect(page.locator('[data-perf="app-footer"]')).toBeVisible();
   await expect(drawer(page)).toHaveCount(0);
   await expect(selOf(page)).toBe("part:crates-server");
   await page.setViewportSize({ width: 719, height: 800 });
   await expect(drawer(page)).toBeVisible();
   await expect(title(page)).toHaveText(nodeOf("crates-server").name);
+});
+
+test("a block opened on the phone stays open across 720 px and back, as a phone turned keeps the reader's place", async ({ page }) => {
+  await open(page);
+  await tapItem(page, CHANGED);
+  await settled(page);
+  await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "true");
+  const box = (await page.locator(`[data-perf="group-block"][data-item^="box:changed:"]:not([hidden] *)`).first().getAttribute("data-item"))!;
+  await tapItem(page, box);
+  await settled(page);
+  await expect(item(page, box)).toHaveAttribute("aria-expanded", "true");
+  // Turned: the desktop view, the same blocks open and the same selection.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(page.locator('[data-perf="tab-canvas"]')).toBeVisible();
+  await settled(page);
+  await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "true");
+  await expect(item(page, box)).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => selOf(page)).toBe(`group:${box}`);
+  // And back: still open, and Back still has its steps.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(drawer(page)).toBeVisible();
+  await settled(page);
+  await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "true");
+  await expect(item(page, box)).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator('[data-perf="phone-back"]')).toBeVisible();
 });
