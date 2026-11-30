@@ -15,6 +15,11 @@ export interface Nav {
   select: (sel: Sel | undefined) => void;
   /** Switches the tab, as a new history entry. */
   tab: (tab: Tab) => void;
+  /**
+   * Sets Path's trail (`path=`; undefined: Path starts at the selection) and the selection its
+   * pick makes, as one new history entry; `replace`, in place of the current one.
+   */
+  walk: (path: string | undefined, sel: Sel | undefined, replace?: boolean) => void;
   /** Sets a view-wide setting (undefined: its default), in place of the current entry. */
   set: (key: Replacing, value: string | undefined) => void;
   /**

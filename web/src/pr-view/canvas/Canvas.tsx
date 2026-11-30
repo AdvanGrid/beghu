@@ -143,12 +143,15 @@ const Order = lazy(
   { export: "Order" },
 );
 
-/** The Canvas tab: the canvas's drawing, or under the order of actions lens, the sequence view. */
-export function Canvas() {
+/**
+ * The Canvas tab: the canvas's drawing, or under the order of actions lens, the sequence view.
+ * `shown`: whether its tab is on (Path's hides it, keeping its pan, zoom and drawing).
+ */
+export function Canvas(props: { shown?: () => boolean }) {
   const nav = useNav();
   const kit: Kit = { nav, canvas: useCanvas(), Legend, Placed, DrawnAs, changeKey, kindWord, sizeLine, scenarioOf, stepWhen };
   return (
-    <Show when={nav.state().lens === "order"} fallback={<Drawing />}>
+    <Show when={nav.state().lens === "order"} fallback={<Drawing shown={props.shown} />}>
       <div {...stylex.attrs(s.canvas)} data-perf="canvas">
         <Toolbar />
         <Errored
@@ -170,7 +173,8 @@ export function Canvas() {
   );
 }
 
-function Drawing() {
+function Drawing(props: { shown?: () => boolean }) {
+  const shown = () => props.shown?.() ?? true;
   const nav = useNav();
   const c = useCanvas();
   const m = () => nav.model();
@@ -479,6 +483,8 @@ function Drawing() {
   /** The least pan that brings `r` into view: its top left first, then as much of it as fits. */
   const reveal = (r: Rect, ms = 300) => {
     const v = untrack(view), s = untrack(size);
+    // Hidden (Path's tab), or not laid out yet: nothing to bring into view.
+    if (s.w < 50 || s.h < 50) return;
     const axis = (pos: number, len: number, room: number) => {
       const a = pos * v.z, b = (pos + len) * v.z;
       const lo = MARGIN, hi = room - MARGIN;
@@ -743,21 +749,48 @@ function Drawing() {
   };
 
   // A selection made elsewhere (the panel, back and forward, a link) opens down to it if it's
-  // inside a folded block, and comes into view if it's off screen.
+  // inside a folded block, and comes into view if it's off screen. While Path's tab is on, the
+  // canvas waits: back on it, it opens down to the selection then (one Back step) and brings it
+  // into view, once its viewport has its size again.
+  let waiting = false;
+  /** Back from Path: the selection comes wholly into view once its open-down lands, not only when off screen. */
+  let wholly = false;
   createEffect(nav.sel, (s) => {
+    if (!untrack(shown)) {
+      waiting = true;
+      return;
+    }
     if (untrack(() => c.openTo(s))) return;
     queueMicrotask(() => revealSel(s));
   });
+  createEffect(
+    () => [shown(), size()] as const,
+    ([on, sz]) => {
+      if (!on) {
+        waiting = true;
+        return;
+      }
+      if (!waiting || sz.w < 50 || sz.h < 50) return;
+      waiting = false;
+      wholly = true;
+      const s = untrack(nav.sel);
+      if (untrack(() => c.openTo(s))) return;
+      queueMicrotask(() => revealSel(s));
+    },
+  );
   const revealSel = (s: Sel | undefined) => {
+    if (!s) wholly = false;
     if (!s || untrack(c.glide)) return;
     const sc = untrack(scene);
     const [id] = untrack(selItems);
     const it = id === undefined ? undefined : sc.items.get(id);
+    const whole = wholly;
+    wholly = false;
     if (!it) return;
     const v = untrack(view), sz = untrack(size);
     const x0 = it.rect.x * v.z + v.x, y0 = it.rect.y * v.z + v.y;
     const off = x0 + it.rect.w * v.z < 0 || x0 > sz.w || y0 + it.rect.h * v.z < 0 || y0 > sz.h;
-    if (off) reveal(it.rect);
+    if (off || whole) reveal(it.rect);
   };
   createEffect(
     () => c.glide(),
@@ -1226,7 +1259,7 @@ const opensIn = (m: Model, it: Item) => !it.grid && !isOpen(it) && (it.folded ||
 const keysFor = (action: Action): string => keysIn(action, "canvas").map(showBinding).join(" or ");
 
 const KINDS = ["part", "frame", "box", "column", "rest", "shared", "changedColumn", "groupBlock", "outBlock", "outFrame"] as const;
-type Look = (typeof KINDS)[number];
+export type Look = (typeof KINDS)[number];
 /** How an item is drawn. */
 function lookOf(x: Item): Look {
   if (x.fold?.kind === "out") return "outBlock";
@@ -1246,7 +1279,7 @@ const FLAGS = 16;
  * An item's class, in `ITEM`: a closed part's by its change and flags (6 × 16), then every other
  * look's by its flags alone (7 × 16): only a closed part shows its change.
  */
-const itemBits = (look: Look, change: ChangeKey, selected: boolean, lit: boolean, faded: boolean, hovered: boolean) => {
+export const itemBits = (look: Look, change: ChangeKey, selected: boolean, lit: boolean, faded: boolean, hovered: boolean) => {
   const flags = Number(selected) | (Number(lit) << 1) | (Number(faded) << 2) | (Number(hovered) << 3);
   return (look === "part" ? CHANGES.indexOf(change) : CHANGES.length - 1 + KINDS.indexOf(look)) * FLAGS + flags;
 };
@@ -1351,7 +1384,8 @@ function FrameTitle(props: { it: Item; title: string }) {
   );
 }
 
-function Block(props: { it: Item; face: Face }) {
+/** A closed block's face: also each of Path's cards (`big`: the purpose whose dot is larger there). */
+export function Block(props: { it: Item; face: Face; big?: string }) {
   const nav = useNav();
   const c = useCanvas();
   const face = () => props.face;
@@ -1404,7 +1438,7 @@ function Block(props: { it: Item; face: Face }) {
         </Show>
       </div>
       <Show when={props.it.dots?.length}>
-        <Dots ids={props.it.dots!} />
+        <Dots ids={props.it.dots!} big={props.big} />
       </Show>
       <Show when={rings()}>
         {(r) => (
@@ -1423,11 +1457,11 @@ function Block(props: { it: Item; face: Face }) {
 }
 
 /** A block's dots: one per top-level purpose it serves, in its colour; the stood-on purpose's larger. */
-function Dots(props: { ids: readonly string[] }) {
+function Dots(props: { ids: readonly string[]; big?: string }) {
   const nav = useNav();
   const c = useCanvas();
   const p = () => purposesOf(nav.model());
-  const big = () => c.scene().fold?.purpose;
+  const big = () => props.big ?? c.scene().fold?.purpose;
   return (
     <div class={DOTS} aria-hidden="true" data-perf="dots">
       <For each={props.ids.slice(0, MAX_DOTS)}>{(id) => <span class={id === big() ? DOT_BIG[p().colour(id)]! : DOT[p().colour(id)]!} data-perf="dot" data-purpose={id} data-big={id === big() ? "" : undefined} />}</For>
@@ -1441,7 +1475,7 @@ function Dots(props: { ids: readonly string[] }) {
 /** How many dots a block shows before "+N". */
 const MAX_DOTS = 6;
 /** The room a block's dots take at its top right (px): 8 px each and 3 between, the larger one's 4 more, "+N". */
-const dotsRoom = (n: number) => (n === 0 ? 0 : Math.min(n, MAX_DOTS) * 11 + 4 + (n > MAX_DOTS ? 16 : 0));
+export const dotsRoom = (n: number) => (n === 0 ? 0 : Math.min(n, MAX_DOTS) * 11 + 4 + (n > MAX_DOTS ? 16 : 0));
 
 // ---- Lines -------------------------------------------------------------------------------------
 
@@ -1947,7 +1981,9 @@ const layers = stylex.create({
   z31: { position: "absolute", zIndex: 31, left: 0, top: 0, },
 });
 const LAYER = cxTable(LAYERS, (i) => [layers[`z${i}` as keyof typeof layers]]);
-const ITEM = cxTable((CHANGES.length + KINDS.length - 1) * FLAGS, (i) => {
+/** How many item classes there are, and each one's styles (Path's cards build the same table). */
+export const ITEMS = (CHANGES.length + KINDS.length - 1) * FLAGS;
+export const itemStyles = (i: number) => {
   const at = Math.floor(i / FLAGS);
   const look = at < CHANGES.length ? "part" : (KINDS[at - CHANGES.length + 1] ?? "part");
   const change = at < CHANGES.length ? CHANGES[at]! : "none";
@@ -1962,7 +1998,8 @@ const ITEM = cxTable((CHANGES.length + KINDS.length - 1) * FLAGS, (i) => {
     !!(i & 2) && st.lit,
     !!(i & 8) && st.hovered,
   ];
-});
+};
+const ITEM = cxTable(ITEMS, itemStyles);
 const WORLD = cx(st.world);
 const WORLD_GLIDING = cx(st.world, st.worldGliding);
 const SKIN = cx(st.skin);
@@ -1996,20 +2033,26 @@ const STRIPE_FILL = cxTable(13, (i) => [st.stripe, i < 12 ? FACET_FILL[i] : st.s
 const STRIPE_MORE = cx(st.stripe, st.stripeMore);
 const RING = cxTable(36, (i) => [st.ring, RING_AT[Math.floor(i / 12)], FACET_EDGE[i % 12]]);
 const RING_MORE = cx(st.ringMore);
-/** A line's class: changed, dashed, dotted, lit, faded. */
-const LINE = cxTable(32, (i) => [ln.line, !!(i & 1) && ln.changed, !!(i & 2) && ln.dashed, !!(i & 4) && ln.dotted, !!(i & 8) && ln.lit, !!(i & 16) && ln.dim]);
-const HEAD = cxTable(8, (i) => [ln.head, !!(i & 1) && ln.headChanged, !!(i & 2) && ln.headLit, !!(i & 4) && ln.dim]);
+/** A line's class: changed, dashed, dotted, lit, faded (32); its arrowhead's: changed, lit, faded (8). Path's lines build the same tables. */
+export const lineStyles = (i: number) => [ln.line, !!(i & 1) && ln.changed, !!(i & 2) && ln.dashed, !!(i & 4) && ln.dotted, !!(i & 8) && ln.lit, !!(i & 16) && ln.dim];
+export const headStyles = (i: number) => [ln.head, !!(i & 1) && ln.headChanged, !!(i & 2) && ln.headLit, !!(i & 4) && ln.dim];
+const LINE = cxTable(32, lineStyles);
+const HEAD = cxTable(8, headStyles);
 const TRUNK = cxTable(8, (i) => [ln.trunk, !!(i & 1) && ln.trunkChanged, !!(i & 2) && ln.trunkLit, !!(i & 4) && ln.dimTrunk]);
-const COUNT = cxTable(2, (i) => [ln.count, !!i && ln.dim]);
-/** Under the fold, a line's class: its tone (10), dashes (solid, dashed, dotted), lit, dimmed. */
-const FOLD_LINE = cxTable(TONES.length * 12, (i) => {
+export const countStyles = (i: number) => [ln.count, !!i && ln.dim];
+const COUNT = cxTable(2, countStyles);
+/** Under the fold, a line's class: its tone (10), dashes (solid, dashed, dotted), lit, dimmed; its arrowhead's: tone, lit, dimmed. */
+export const TONE_COUNT = TONES.length;
+export const foldLineStyles = (i: number) => {
   const t = Math.floor(i / 12), dash = Math.floor((i % 12) / 4), lit = !!(i & 2), dim = !!(i & 1);
   return [ln.line, toneStroke[TONES[t]!], t === 0 && ln.faint, dash === 1 && ln.dashed, dash === 2 && ln.dotted, lit && (t === 0 ? ln.lit : ln.litKeep), dim && ln.dim];
-});
-const FOLD_HEAD = cxTable(TONES.length * 4, (i) => {
+};
+const FOLD_LINE = cxTable(TONES.length * 12, foldLineStyles);
+export const foldHeadStyles = (i: number) => {
   const t = Math.floor(i / 4), lit = !!(i & 2), dim = !!(i & 1);
   return [ln.head, toneFill[TONES[t]!], t === 0 && ln.faint, lit && (t === 0 ? ln.headLit : ln.litKeep), dim && ln.dim];
-});
+};
+const FOLD_HEAD = cxTable(TONES.length * 4, foldHeadStyles);
 const FOLD_TRUNK = cxTable(TONES.length * 4, (i) => {
   const t = Math.floor(i / 4), lit = !!(i & 1), dim = !!(i & 2);
   return [ln.trunk, toneStroke[TONES[t]!], t === 0 && ln.trunkFaint, lit && (t === 0 ? ln.trunkLit : ln.litKeep), dim && ln.dimTrunk];

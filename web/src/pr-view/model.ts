@@ -57,6 +57,12 @@ export interface Model {
   connections(id: string): { out: Edge[]; into: Edge[] };
   /** The parts whose lines use the node's responsibility (from the lines' `uses`), in order. */
   usersOf(node: string, responsibility: string): string[];
+  /**
+   * The part whose responsibility a line uses: its `to`, or the nearest part inside it with a
+   * responsibility of that ID (none for a line without `uses`, or one naming no such part).
+   * `usersOf` counts by it, and so does Path, so the two agree.
+   */
+  ownerOf(e: Edge): string | undefined;
   /** The changed files in `id`'s subtree, by path. */
   files(id: string): FileChange[];
   /** The PR's changes in the stated order. */
@@ -101,10 +107,12 @@ export function buildModel(g: Graph): Model {
   // Each call line's `uses` is a responsibility of its `to` or of a node inside it: the nearest
   // that has one with that ID.
   const users = new Map<string, string[]>();
+  const owners = new Map<string, string>();
   for (const e of a.edges) {
     if (e.uses === undefined) continue;
     const owner = ownerOf(e.to, e.uses);
     if (owner === undefined) continue;
+    owners.set(e.id, owner);
     const key = `${owner}\u0000${e.uses}`;
     const list = users.get(key) ?? [];
     if (!list.includes(e.from)) list.push(e.from);
@@ -165,6 +173,9 @@ export function buildModel(g: Graph): Model {
     },
     usersOf(node, responsibility) {
       return users.get(`${node}\u0000${responsibility}`) ?? [];
+    },
+    ownerOf(e) {
+      return owners.get(e.id);
     },
     files(id) {
       const w = subtree(id);

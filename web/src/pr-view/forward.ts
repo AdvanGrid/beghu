@@ -155,3 +155,13 @@ export function forward(sel: Sel | undefined, m: Model, before?: Model): Forward
       return m.boundaries.has(sel.id) ? { sel } : { note: `The boundary ${sel.id} ${gone}; showing the PR` };
   }
 }
+
+/**
+ * One part's or purpose's ID against `m`, silently, for Path's trail (path/columns.ts): itself, or
+ * where a rename or merge (an upload's `carried`, a migration's) took it. Anything else, a split
+ * or a drop included, lands on no one ID: undefined, and the trail ends there.
+ */
+export function forwardId(id: string, kind: "part" | "purpose", m: Model): string | undefined {
+  const got = one(id, kind, m);
+  return got.ids.length === 1 && got.kind === kind ? got.ids[0] : undefined;
+}

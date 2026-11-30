@@ -16,15 +16,22 @@
 // - The canvas (canvas/, slice 8) beside the panel, which follows the selection and is resizable
 //   as the issue panel is. The canvas's state (its opens and folds, the drawing) belongs to the
 //   body, so the panel reads the same drawing (canvas/store.ts).
+// - The tabs, Canvas and Path (#184): a switch is a history entry, and the panel never changes on
+//   one. Path is its own chunk, loaded the first time its tab is on; each tab stays mounted once
+//   shown, hidden while the other is on, so the canvas keeps its pan and zoom and Path its ✓
+//   marks. The canvas's entries carry `path=` only while Path has a trail worth restoring (a
+//   pick, or a root other than the selection's: path/trail.ts `trailParam`). The tabs follow
+//   the ARIA tabs pattern: one tab stop, the arrow keys (and Home, End) switching between them.
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createSignal, Errored, Loading, onSettled, refresh, Show, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, Errored, For, lazy, Loading, onSettled, refresh, Show, untrack, type Accessor } from "solid-js";
 import { revalidate, useLocation, useNavigate, type RouteSectionProps } from "@solidjs/router";
 import { AnalysisMigrationFailed, getIssue, getIssueAt, NoAnalysis, type IssueDetail } from "../api";
 import { AnalyseButton, AnalyseStart } from "../Analyse";
 import { getGraph, takePreloaded, type Graph } from "../analysis";
 import { at, atString, idAt, parseAt } from "../at";
 import { onAnalysis, onPush } from "../live";
-import { Failure } from "../Root";
+import { Failure, reloadOnce } from "../Root";
+import { ChunkFailed } from "../router";
 import { ago, fullDate } from "../time";
 import { colors, fonts, media } from "../tokens.stylex";
 import { Canvas } from "./canvas/Canvas";
@@ -37,6 +44,15 @@ import { NavContext, type Nav } from "./nav";
 import { Panel } from "./Panel";
 import { parseState, sameSel, selString, writeState, type Replacing, type Sel, type Tab } from "./state";
 import { ui } from "./ui";
+
+/** Path (#184): its own chunk, loaded the first time its tab is on. */
+const Path = lazy(
+  () =>
+    import("./path/Path").catch((e: unknown) => {
+      throw new ChunkFailed(`can't load Path: ${String(e)}`);
+    }),
+  { export: "Path" },
+);
 
 /** The PR's detail, as the panel reads it: by id once the tab knows it, else by where it is. */
 function readDetail(where: string): Promise<IssueDetail> {
@@ -55,6 +71,8 @@ function names(where: string, repo: string, number: number): boolean {
 type Back = { back?: string };
 
 export function PrView(props: RouteSectionProps) {
+  /** The body's moves, once it's there: the tabs switch through them. */
+  const [nav, setNav] = createSignal<Nav>();
   const where = createMemo(() => atString(at(props.params.owner ?? "", props.params.repo ?? "", props.params.number ?? "")));
   // The first reads are the route preload's, as it started them; any after (a Retry, Show it,
   // another PR) go through the query cache.
@@ -88,12 +106,12 @@ export function PrView(props: RouteSectionProps) {
   });
   return (
     <div {...stylex.attrs(s.view)} data-perf="pr-view">
-      <TopBar where={where()} graph={graph} detail={detail} />
+      <TopBar where={where()} graph={graph} detail={detail} nav={nav()} />
       <Errored fallback={(err, reset) => <GraphFailure error={err()} where={where()} detail={detail} reload={reload} reloadDetail={reloadDetail} reset={reset} />}>
         <Loading fallback={<div {...stylex.attrs(s.loading)} aria-busy="true" data-perf="view-loading" />}>
           {/* One `Body` per PR: another PR's starts with no pill, no note and nothing being left. */}
           <Show when={where()} keyed>
-            {(w) => <Body graph={graph} detail={detail} where={w} reload={reload} />}
+            {(w) => <Body graph={graph} detail={detail} where={w} reload={reload} onNav={setNav} />}
           </Show>
         </Loading>
       </Errored>
@@ -103,7 +121,7 @@ export function PrView(props: RouteSectionProps) {
 
 const short = (sha: string) => sha.slice(0, 7);
 
-function TopBar(props: { where: string; graph: Accessor<Graph>; detail: Accessor<IssueDetail> }) {
+function TopBar(props: { where: string; graph: Accessor<Graph>; detail: Accessor<IssueDetail>; nav?: Nav }) {
   const location = useLocation<Back>();
   const pr = () => parseAt(props.where);
   const back = () => location.state?.back ?? `/${pr()?.owner}/${pr()?.repo}/pull/${pr()?.number}`;
@@ -125,13 +143,51 @@ function TopBar(props: { where: string; graph: Accessor<Graph>; detail: Accessor
         </Loading>
       </Errored>
       <span {...stylex.attrs(s.spacer)} />
-      <nav role="tablist" aria-label="Explorers" {...stylex.attrs(s.tabs)}>
-        {/* Path's tab comes with slice 10. */}
-        <span role="tab" aria-selected="true" {...stylex.attrs(s.tab, s.tabOn)} data-perf="tab-canvas">
-          Canvas
-        </span>
-      </nav>
+      <Tabs nav={props.nav} />
     </header>
+  );
+}
+
+function TabButton(props: { id: Tab; name: string; on: boolean; disabled: boolean; pick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      id={`pr-view-tab-${props.id}`}
+      aria-controls={props.disabled ? undefined : `pr-view-panel-${props.id}`}
+      aria-selected={props.on ? "true" : "false"}
+      tabindex={props.on ? 0 : -1}
+      disabled={props.disabled}
+      {...stylex.attrs(s.tab, props.on && s.tabOn)}
+      data-perf={`tab-${props.id}`}
+      onClick={() => props.pick()}
+    >
+      {props.name}
+    </button>
+  );
+}
+
+const TABS: readonly { id: Tab; name: string }[] = [
+  { id: "canvas", name: "Canvas" },
+  { id: "path", name: "Path" },
+];
+
+/** Canvas and Path: a switch is a history entry (none until the analysis is in, nor its panels: no `aria-controls` till then). */
+function Tabs(props: { nav?: Nav }) {
+  const on = (): Tab => (props.nav ? props.nav.state().tab : "canvas");
+  /** The arrow keys, Home and End: the next, previous, first or last tab, on and focused. */
+  const roam = (e: KeyboardEvent) => {
+    const n = TABS.length, at = TABS.findIndex((t) => t.id === on());
+    const to = e.key === "ArrowRight" ? (at + 1) % n : e.key === "ArrowLeft" ? (at - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+    if (to < 0 || !props.nav || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    props.nav.tab(TABS[to]!.id);
+    document.getElementById(`pr-view-tab-${TABS[to]!.id}`)?.focus();
+  };
+  return (
+    <nav role="tablist" aria-label="Explorers" {...stylex.attrs(s.tabs)} onKeyDown={roam}>
+      <For each={TABS}>{(t) => <TabButton id={t.id} name={t.name} on={on() === t.id} disabled={!props.nav} pick={() => props.nav?.tab(t.id)} />}</For>
+    </nav>
   );
 }
 
@@ -271,7 +327,7 @@ function writeWidth(w: number | undefined): void {
 }
 
 /** The analysis on screen: the canvas and the panel, the newer-analysis pill, and the URL's state. */
-function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; where: string; reload: () => void }) {
+function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; where: string; reload: () => void; onNav: (nav: Nav | undefined) => void }) {
   const location = useLocation<Back>();
   const navigate = useNavigate();
   const model = createMemo(() => buildModel(props.graph()));
@@ -332,13 +388,33 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
       if (sameSel(to, sel())) return;
       go({ ...st(), sel: to }, false);
     },
-    tab: (tab: Tab) => go({ ...st(), tab }, false),
+    tab: (tab: Tab) => {
+      const now = st();
+      if (tab === now.tab) return;
+      // Path's trail, if it has one, rides along; back on Path, it restarts at a selection the
+      // trail doesn't show (path/Path.tsx).
+      go({ ...now, tab }, false);
+    },
+    walk: (path, to, replace = false) => {
+      setNote(undefined);
+      go({ ...st(), path, sel: to }, replace);
+    },
     set: (key: Replacing, value: string | undefined) => go({ ...st(), [key]: value }, true),
     setAll: (values, push = false) => {
       if ("sel" in values) setNote(undefined);
       go({ ...st(), ...values }, !push);
     },
   };
+  onSettled(() => {
+    props.onNav(nav);
+    return () => props.onNav(undefined);
+  });
+  const onPath = () => st().tab === "path";
+  /** Path's tab has been on: it stays mounted (hidden under the canvas), keeping its ✓ marks. */
+  const [pathShown, setPathShown] = createSignal(false);
+  createEffect(onPath, (on) => {
+    if (on) setPathShown(true);
+  });
 
   const canvas = createCanvasStore(nav);
 
@@ -424,8 +500,18 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
               </button>
             </div>
           </Show>
-          <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" aria-label="Canvas">
-            <Canvas />
+          <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-canvas" aria-labelledby="pr-view-tab-canvas" hidden={onPath()}>
+            <Canvas shown={() => !onPath()} />
+          </div>
+          {/* Always there for its tab's `aria-controls`; Path itself only once its tab has been on. */}
+          <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-path" aria-labelledby="pr-view-tab-path" hidden={!onPath()} data-perf="path-slot">
+            <Show when={pathShown() || onPath()}>
+              <Errored fallback={(err, reset) => <PathFailure error={err()} reset={reset} />}>
+                <Loading fallback={<div {...stylex.attrs(s.loading)} aria-busy="true" data-perf="path-loading" />}>
+                  <Path shown={onPath} />
+                </Loading>
+              </Errored>
+            </Show>
           </div>
           <Show when={!narrow()}>
             <div
@@ -451,6 +537,30 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
       </ClaimsProvider>
       </CanvasContext>
     </NavContext>
+  );
+}
+
+/**
+ * Path's code didn't load: the URL reloads once (a deploy that replaced the build is the usual
+ * cause), then it says so, with Retry.
+ */
+function PathFailure(props: { error: unknown; reset: () => void }) {
+  const location = useLocation();
+  const chunk = untrack(() => props.error instanceof ChunkFailed);
+  const reloading = chunk && reloadOnce(location.pathname + location.search + location.hash);
+  return (
+    <Failure error={props.error}>
+      <Show when={!reloading}>
+        <div {...stylex.attrs(s.failed)} role="alert" data-perf="path-failed">
+          <p {...stylex.attrs(ui.p)}>
+            Couldn't load Path{chunk ? "; beghu may have been updated" : ""} ·{" "}
+            <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={() => props.reset()}>
+              Retry
+            </button>
+          </p>
+        </div>
+      </Show>
+    </Failure>
   );
 }
 
@@ -506,13 +616,17 @@ const s = stylex.create({
   tabs: { gap: 2, display: "flex" },
   tab: {
     borderRadius: 6,
+    borderWidth: 0,
     paddingBlock: 3,
     paddingInline: 10,
-    color: colors.muted,
+    backgroundColor: { default: "transparent", ":hover": colors.hover },
+    color: { default: colors.muted, ":hover": colors.fg },
+    cursor: "pointer",
+    fontFamily: fonts.ui,
     fontSize: 12,
     fontWeight: 600,
   },
-  tabOn: { backgroundColor: colors.selected, color: colors.fg },
+  tabOn: { backgroundColor: { default: colors.selected, ":hover": colors.selected }, color: { default: colors.fg, ":hover": colors.fg } },
   loading: { flexGrow: 1 },
   failed: { padding: 24, color: colors.muted },
   empty: {
