@@ -5,10 +5,11 @@
 // to the far end; the drawer's heights and tabs; Back through each kind of step, the map's zoom
 // and place restored; a purpose's fold within 8 blocks; the key strip following Colour by, and
 // the whole key; Drawn as at the end of Details; the order of actions with time running across,
-// its bar inside the screen, and the map fitted again on leaving it; the map at its fit from its
-// first frame on a load, with no glide; no app header or key-hint bar, and a way out to the PR
-// while the view loads, fails or has no analysis; and at 720 px the desktop view, unchanged, a
-// block opened on either side of it staying open.
+// its bar inside the screen, its key folded behind Key and saying "double-tap", and the map
+// fitted again on leaving it; the map at its fit from its first frame on a load, with no glide;
+// no app header or key-hint bar, and a way out to the PR while the view loads, fails or has no
+// analysis; and at 720 px the desktop view, unchanged, a block opened on either side of it
+// staying open.
 //
 // The projects run it at a phone's size with touch: `phone` in Chromium's mobile emulation and
 // `phone-webkit` in WebKit (iPhone 13's viewport), as iOS Safari's stand-in
@@ -698,6 +699,56 @@ test("the order of actions: time runs across, with no switch, its bar inside the
   await steadyView(page);
   await expectFitted(page);
   await expect(elements(page).locator(`[data-perf="phone-block-heading"][data-id="${CHANGED}"]`)).toBeVisible();
+});
+
+test("the order of actions' key starts folded behind Key, unremembered, and says double-tap; a double tap on a head splits it", async ({ page }) => {
+  await open(page);
+  await elements(page).locator('[data-perf="picker-lens"]').selectOption("order");
+  const frame = page.locator('[data-perf="order-drawing"]');
+  await expect(frame).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
+  // Folded: only its Key button, over the drawing's corner.
+  const key = page.locator('[data-perf="legend"]');
+  const keyButton = page.locator('[data-perf="legend-open"]');
+  await expect(key).toHaveCount(0);
+  await expect(keyButton).toHaveText("Key");
+  // At the bottom right, over none of the lifelines' heads down the left.
+  const kb = (await keyButton.boundingBox())!;
+  for (const h of await page.locator('[data-perf="order-lane"]').all()) {
+    const r = (await h.boundingBox())!;
+    const overlaps = r.x < kb.x + kb.width && kb.x < r.x + r.width && r.y < kb.y + kb.height && kb.y < r.y + r.height;
+    expect(overlaps, `Key over ${await h.getAttribute("data-id")}`).toBe(false);
+  }
+  // Open, it says a finger's gesture.
+  await keyButton.tap();
+  await expect(key).toBeVisible();
+  await expect(key.locator('[data-perf="legend-row"][data-row="split"]')).toContainText("Splits into its parts: double-tap its head");
+  await expect(key).not.toContainText("double-click");
+  // Folded again; neither is remembered, so the desktop's key keeps its own.
+  await page.locator('[data-perf="legend-close"]').tap();
+  await expect(keyButton).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("beghu.pr-view-key"))).toBeNull();
+  // And a reload starts it folded again.
+  await keyButton.tap();
+  await expect(key).toBeVisible();
+  await page.reload();
+  await expect(frame).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await expect(keyButton).toBeVisible();
+  await expect(key).toHaveCount(0);
+  // What it says works: a double tap on a head that splits (one above the drawer), splits it.
+  const top = (await drawer(page).boundingBox())!.y;
+  const heads = page.locator('[data-perf="order-lane"][aria-label$="splits it into its parts"]');
+  let at: { id: string; x: number; y: number } | undefined;
+  for (const h of await heads.all()) {
+    const r = (await h.boundingBox())!;
+    if (r.y + r.height / 2 < top - 10) {
+      at = { id: (await h.getAttribute("data-id"))!, x: r.x + 30, y: r.y + r.height / 2 };
+      break;
+    }
+  }
+  expect(at).toBeDefined();
+  await page.touchscreen.tap(at!.x, at!.y);
+  await page.touchscreen.tap(at!.x, at!.y);
+  await expect(page.locator(`[data-perf="split-chip"][data-id="${attr(at!.id)}"]`)).toBeVisible();
 });
 
 test("at 720 px and wider the desktop view is unchanged; below it, the phone's, the selection kept", async ({ page }) => {

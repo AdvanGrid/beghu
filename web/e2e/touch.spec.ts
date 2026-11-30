@@ -3,7 +3,9 @@
 // selects as a click does and two quick taps open a block as a double-click does; a long press
 // shows the hover card, kept once the finger lifts, until the next touch; two fingers pinch,
 // zooming round the point between them; and a tap among lines asks "which line?", listing each
-// one near it to pick, or to go to its far end. The fingers are Chromium's own touch events
+// one near it to pick, or to go to its far end. Under the order of actions lens the key says
+// "double-tap" once a finger presses ("double-click" to a mouse), and a double tap on a lifeline's
+// head splits it. The fingers are Chromium's own touch events
 // (DevTools' Input.dispatchTouchEvent), so the page sees what a touch screen sends.
 //
 // The `touch` project runs it in Chromium with `hasTouch` (playwright.config.ts). It only reads
@@ -175,4 +177,34 @@ test("a tap among lines asks which line: a pick selects it, Go › goes to its f
   await press(page, cdp, (await blockAt(page)).at, 40);
   await expect.poll(() => selOf(page)).toBe(`part:${b.id}`);
   await expect(chooser(page)).toHaveCount(0);
+});
+
+test("the order of actions' key says double-click to a mouse and double-tap once a finger presses, and a double tap on a head splits it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/auth/login?login=tomsj");
+  await page.waitForURL((u) => u.pathname === "/issues");
+  await page.goto(`${VIEW}?lens=order`);
+  const frame = page.locator('[data-perf="order-drawing"]');
+  await expect(frame).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  // At desktop width the key is open, as it was.
+  const split = page.locator('[data-perf="legend"] [data-perf="legend-row"][data-row="split"]');
+  await expect(split).toContainText("Splits into its parts: double-click its head");
+  // A finger's press on the lens: the key says a finger's gesture; a mouse's, back again.
+  const head = page.locator('[data-perf="order-lane"][aria-label$="splits it into its parts"]').first();
+  const id = (await head.getAttribute("data-id"))!;
+  const centre = async () => {
+    const r = (await head.boundingBox())!;
+    return { x: r.x + r.width / 2, y: r.y + Math.min(14, r.height / 2) };
+  };
+  let at = await centre();
+  await page.touchscreen.tap(at.x, at.y);
+  await expect(split).toContainText("Splits into its parts: double-tap its head");
+  await page.mouse.click(at.x, at.y);
+  await expect(split).toContainText("Splits into its parts: double-click its head");
+  // And what it says to a finger works: a double tap on the head splits it.
+  await page.waitForTimeout(400);
+  at = await centre();
+  await page.touchscreen.tap(at.x, at.y);
+  await page.touchscreen.tap(at.x, at.y);
+  await expect(page.locator(`[data-perf="split-chip"][data-id="${id}"]`)).toBeVisible();
 });

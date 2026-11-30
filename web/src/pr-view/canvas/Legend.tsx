@@ -5,9 +5,12 @@
 // real style, its words and a count. Hovering a row fades everything not drawn in that style;
 // clicking pins it (until clicked again, another row is clicked, or Escape), and the pinned row
 // stays highlighted. Path shows the same key over its columns, with its own rows (path/key.ts).
+// On a phone the order of actions' key (#186) starts folded, whatever was remembered, and its
+// opens and folds aren't remembered: open, it would cover a third of the lifelines. There it sits
+// at the bottom right, clear of the lifelines' heads down the left.
 import * as stylex from "@stylexjs/stylex";
-import { createMemo, createSignal, For, Show } from "solid-js";
-import { colors, fonts, graph } from "../../tokens.stylex";
+import { createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { colors, fonts, graph, media } from "../../tokens.stylex";
 import type { KeyRow, Sample } from "./key";
 import { useCanvas } from "./store";
 import { FACET_EDGE, FACET_FILL } from "./Canvas";
@@ -37,10 +40,15 @@ export function useKeyRows() {
   return useCanvas().rows;
 }
 
-/** The legend; `rows`, another drawing's rows (Path's, the order of actions'), else the canvas's; `left`, its inset (px) past what it's kept clear of. */
-export function Legend(props: { hover: (id: string | undefined) => void; pin: () => string | undefined; setPin: (id: string | undefined) => void; rows?: () => KeyRow[]; left?: number }) {
+/**
+ * The legend; `rows`, another drawing's rows (Path's, the order of actions'), else the canvas's;
+ * `left`, its inset (px) past what it's kept clear of; `folded`, it starts folded and its opens
+ * and folds aren't remembered (the order of actions' on a phone).
+ */
+export function Legend(props: { hover: (id: string | undefined) => void; pin: () => string | undefined; setPin: (id: string | undefined) => void; rows?: () => KeyRow[]; left?: number; folded?: boolean }) {
   const c = useCanvas();
-  const [open, setOpen] = createSignal(readOpen());
+  const own = untrack(() => props.folded) ?? false;
+  const [open, setOpen] = createSignal(own ? false : readOpen());
   const sections = createMemo(() => {
     const out: { name: string; rows: KeyRow[] }[] = [];
     for (const r of (props.rows ?? c.rows)()) {
@@ -52,7 +60,7 @@ export function Legend(props: { hover: (id: string | undefined) => void; pin: ()
   });
   const fold = (on: boolean) => {
     setOpen(on);
-    writeOpen(on);
+    if (!own) writeOpen(on);
     if (!on) {
       props.hover(undefined);
       props.setPin(undefined);
@@ -216,7 +224,19 @@ export function SampleView(props: { sample: Sample }) {
 
 const s = stylex.create({
   // Above a phone's drawer (#186, `--drawer-h`, the order lens's legend), else 12 px up.
-  slot: { display: "flex", flexDirection: "column", justifyContent: "flex-end", position: "absolute", zIndex: 20, bottom: "calc(var(--drawer-h, 0px) + 12px)", left: "var(--key-left, 12px)", maxHeight: "50%", },
+  // On a phone (the order of actions' key) at the bottom right: the lifelines' heads run down the left.
+  slot: {
+    alignItems: { default: "normal", [media.phone]: "flex-end" },
+    display: "flex",
+    flexDirection: "column",
+    justifyContent: "flex-end",
+    position: "absolute",
+    zIndex: 20,
+    bottom: "calc(var(--drawer-h, 0px) + 12px)",
+    left: { default: "var(--key-left, 12px)", [media.phone]: "auto" },
+    maxHeight: "50%",
+    right: { default: "auto", [media.phone]: 12 },
+  },
   keyButton: {
     borderColor: colors.line,
     borderRadius: 8,
