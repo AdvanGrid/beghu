@@ -1,6 +1,8 @@
-// The PR view's shared pieces: the panel's styles, the change marks, and the fold that mounts its
+// The PR view's shared pieces: the panel's styles, the change marks, the fold that mounts its
 // content only once opened (depth is pulled, one level at a time: nothing under a fold renders,
-// or reads the claims, until the reader opens it).
+// or reads the claims, until the reader opens it), and the reveal, a row that opens what's under
+// it in place, flat, for the levels inside a fold: the panel pulls depth one level at a time
+// without nesting a fold in a fold.
 import * as stylex from "@stylexjs/stylex";
 import { createSignal, Show, type Element } from "solid-js";
 import type { Change } from "../bindings/analysis";
@@ -70,6 +72,38 @@ export function Fold(props: { summary: Element; children: Element; open?: boolea
   );
 }
 
+/**
+ * A row that opens what's under it in place: its line a button (`aria-expanded`), what it opens
+ * mounted only while open, flat below it, with no fold marker of its own. `aside` sits beside the
+ * line, outside the button (a control of its own, such as "used by"). `indent`: what it opens is
+ * one step in, under the line's text (a row whose own rows open in place in turn, never further in).
+ */
+export function Reveal(props: { line: Element; children: Element; perf?: string; aside?: Element; label?: string; indent?: boolean }) {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <>
+      <div {...stylex.attrs(ui.revealRow)}>
+        <button
+          type="button"
+          {...stylex.attrs(ui.reveal, open() && ui.revealOn)}
+          aria-expanded={open() ? "true" : "false"}
+          aria-label={props.label}
+          data-perf={props.perf}
+          onClick={() => setOpen(!open())}
+        >
+          {props.line}
+        </button>
+        {props.aside}
+      </div>
+      <Show when={open()}>
+        <div {...stylex.attrs(ui.revealBody, props.indent && ui.revealIndent)} data-perf={props.perf && `${props.perf}-open`}>
+          {props.children}
+        </div>
+      </Show>
+    </>
+  );
+}
+
 export const ui = stylex.create({
   h2: { margin: 0, fontSize: 16, fontWeight: 650, lineHeight: 1.3, overflowWrap: "anywhere" },
   h3: {
@@ -124,6 +158,27 @@ export const ui = stylex.create({
     fontWeight: 600,
     height: 24,
   },
+  revealRow: { gap: 6, alignItems: "baseline", display: "flex" },
+  reveal: {
+    font: "inherit",
+    borderRadius: 4,
+    borderWidth: 0,
+    marginInline: -4,
+    paddingBlock: 2,
+    paddingInline: 4,
+    backgroundColor: { default: "transparent", ":hover": colors.hover },
+    color: colors.fg,
+    cursor: "pointer",
+    flexGrow: 1,
+    lineHeight: 1.4,
+    overflowWrap: "anywhere",
+    textAlign: "start",
+    minWidth: 0,
+  },
+  revealOn: { backgroundColor: { default: colors.hover, ":hover": colors.hover } },
+  // Flat: no box, no rule, no marker; under its line, as far in as the line's text.
+  revealBody: { gap: 6, paddingBlock: 4, display: "flex", flexDirection: "column", marginBottom: 4 },
+  revealIndent: { paddingInlineStart: 16 },
   fold: { marginTop: 4 },
   foldNested: { marginInlineStart: 2 },
   summary: { cursor: "pointer", lineHeight: 1.4, overflowWrap: "anywhere" },

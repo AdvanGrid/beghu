@@ -222,7 +222,7 @@ test("A part's card lists its responsibilities; picking one gives a column of th
   if ((await ref.getAttribute("open")) === null) await ref.locator("> summary").click();
   const store = nodeOf(V2, "crates-analysis-db.src").responsibilities.find((r: Json) => r.id === "store").text;
   const row = panel(page).locator('[data-perf="responsibility"]', { hasText: store });
-  await expect(row.locator('[data-perf="used-by"]')).toHaveText(`· used by ${users.length} parts`);
+  await expect(row.locator('[data-perf="used-by"]')).toHaveText(`used by ${users.length} parts`);
   await row.hover();
   await expect(card(page, 1, "crates-server")).toHaveAttribute("data-lit", "");
   await expect(card(page, 1, "crates-dbrt")).not.toHaveAttribute("data-lit", "");
@@ -540,7 +540,7 @@ test("A responsibility's users are counted by the line's owner, as the panel cou
   await expect(own).toContainText("1 user · 1 hidden ›");
   const ref = panel(page).locator('[data-perf="walk-reference"] details').first();
   if ((await ref.getAttribute("open")) === null) await ref.locator("> summary").click();
-  await expect(panel(page).locator('[data-perf="responsibility"] [data-perf="used-by"]')).toHaveText("· used by 2 parts");
+  await expect(panel(page).locator('[data-perf="responsibility"] [data-perf="used-by"]')).toHaveText("used by 2 parts");
   await own.click();
   await expect.poll(() => param(page, "path")).toBe("part:crates-analysis-db,uses:crates-analysis-db/store");
   expect(await nodesIn(page, 1)).toEqual(["crates-server.src.accounts"]);

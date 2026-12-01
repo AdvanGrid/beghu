@@ -17,7 +17,10 @@
 //   member's values with theirs).
 // - A boundary: what it is, its claims, and every line crossing it.
 //
-// Every claim sits in its own boundary (claims.tsx). Answers are short; depth is a fold away.
+// Every claim sits in its own boundary (claims.tsx). Answers are short; depth is pulled one level
+// at a time, without a fold in a fold: inside the walkthrough's folded reference, a question's
+// answer and its claims show at once, each claim one line opening its evidence in place, and a
+// responsibility, facet or how-it's-built row opens its claims in place, one step in.
 import * as stylex from "@stylexjs/stylex";
 import { createMemo, Errored, For, Loading, Show, type Element } from "solid-js";
 import type { Carried, CarriedCause, Edge, FacetAssignment, Node, Question } from "../bindings/analysis";
@@ -25,7 +28,7 @@ import { claimCount, ClaimList, useEvidencePaths } from "./claims";
 import type { Model } from "./model";
 import { line, NavContext, part, selOf, useNav, type Nav } from "./nav";
 import { hiddenBy, parseLines, type Sel } from "./state";
-import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, ui } from "./ui";
+import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, Reveal, ui } from "./ui";
 import { colors } from "../tokens.stylex";
 import { touched } from "./canvas/look";
 import { useCanvas, useLight, type Stepping } from "./canvas/store";
@@ -320,8 +323,8 @@ const CAUSES: { cause: CarriedCause; title: string }[] = [
 ];
 
 /**
- * The upload's `carried`, folded, by cause: each entry with its reason and claims. An empty one:
- * every ID of the last analysis is still here.
+ * The upload's `carried`, folded, by cause: each entry with its reason and claims, flat under the
+ * one fold. An empty one: every ID of the last analysis is still here.
  */
 function SinceLast() {
   const nav = useNav();
@@ -341,11 +344,14 @@ function SinceLast() {
           const entries = () => m().a.carried.filter((x) => x.cause === c.cause);
           return (
             <Show when={entries().length > 0}>
-              <Fold nested summary={`${c.title} (${entries().length})`} perf={`since-${c.cause}`}>
-                <ul {...stylex.attrs(ui.list)}>
+              <section data-perf={`since-${c.cause}`}>
+                <h4 {...stylex.attrs(s.h4)}>
+                  {c.title} ({entries().length})
+                </h4>
+                <ul {...stylex.attrs(ui.list, s.entries)}>
                   <For each={entries()}>{(x) => <CarriedItem x={x} />}</For>
                 </ul>
-              </Fold>
+              </section>
             </Show>
           );
         }}
@@ -359,31 +365,25 @@ function CarriedItem(props: { x: Carried }) {
   const nav = useNav();
   const m = () => nav.model();
   return (
-    <li data-perf="carried">
-      <Fold
-        nested
-        summary={
-          <>
-            <span {...stylex.attrs(ui.mono)}>{props.x.was}</span> <span {...stylex.attrs(ui.muted)}>{props.x.kind}</span>
-            <Show when={props.x.now.length > 0}>
-              {" → "}
-              <For each={props.x.now}>
-                {(id, i) => (
-                  <>
-                    {i() > 0 ? ", " : ""}
-                    <Pick to={selOf(m(), [id])} accent>
-                      {m().name(id)}
-                    </Pick>
-                  </>
-                )}
-              </For>
-            </Show>
-          </>
-        }
-      >
-        <p {...stylex.attrs(ui.p)}>{props.x.reason}</p>
-        <ClaimList m={m()} ids={props.x.claims} />
-      </Fold>
+    <li {...stylex.attrs(ui.stack)} data-perf="carried">
+      <p {...stylex.attrs(ui.p)}>
+        <span {...stylex.attrs(ui.mono)}>{props.x.was}</span> <span {...stylex.attrs(ui.muted)}>{props.x.kind}</span>
+        <Show when={props.x.now.length > 0}>
+          {" → "}
+          <For each={props.x.now}>
+            {(id, i) => (
+              <>
+                {i() > 0 ? ", " : ""}
+                <Pick to={selOf(m(), [id])} accent>
+                  {m().name(id)}
+                </Pick>
+              </>
+            )}
+          </For>
+        </Show>
+      </p>
+      <p {...stylex.attrs(ui.p, ui.muted)}>{props.x.reason}</p>
+      <ClaimList m={m()} ids={props.x.claims} />
     </li>
   );
 }
@@ -570,27 +570,26 @@ function PartPanel(props: { n: Node }) {
               };
               return (
                 <li data-perf="responsibility" onPointerEnter={light} onPointerLeave={() => lit.off()} onFocusIn={light} onFocusOut={() => lit.off()}>
-                  <Fold
-                    nested
-                    summary={
+                  <Reveal
+                    perf="responsibility-row"
+                    indent
+                    line={
                       <>
-                        <Mark change={r.change} /> {r.text}{" "}
-                        <Show when={users().length > 0}>
-                          <button
-                            type="button"
-                            {...stylex.attrs(ui.pick, ui.muted, ui.small)}
-                            aria-label={`Used by ${users().length} ${users().length === 1 ? "part" : "parts"}: select the first, then step through them`}
-                            data-perf="used-by"
-                            onClick={(e) => {
-                              // Not the fold's toggle as well.
-                              e.preventDefault();
-                              c.step({ owner: n.id, resp: r.id, users: users(), at: 0 });
-                            }}
-                          >
-                            · used by {users().length} {users().length === 1 ? "part" : "parts"}
-                          </button>
-                        </Show>
+                        <Mark change={r.change} /> {r.text} <span {...stylex.attrs(ui.muted, ui.small)}>· {claimWord(r.claims.length)}</span>
                       </>
+                    }
+                    aside={
+                      <Show when={users().length > 0}>
+                        <button
+                          type="button"
+                          {...stylex.attrs(ui.pick, ui.muted, ui.small, s.aside)}
+                          aria-label={`Used by ${users().length} ${users().length === 1 ? "part" : "parts"}: select the first, then step through them`}
+                          data-perf="used-by"
+                          onClick={() => c.step({ owner: n.id, resp: r.id, users: users(), at: 0 })}
+                        >
+                          used by {users().length} {users().length === 1 ? "part" : "parts"}
+                        </button>
+                      </Show>
                     }
                   >
                     <Show when={users().length > 0}>
@@ -609,7 +608,7 @@ function PartPanel(props: { n: Node }) {
                       </p>
                     </Show>
                     <ClaimList m={m()} ids={r.claims} />
-                  </Fold>
+                  </Reveal>
                 </li>
               );
             }}
@@ -620,21 +619,25 @@ function PartPanel(props: { n: Node }) {
       <Show when={n.facets.length > 0 || (n.built ?? []).length > 0}>
         <H3>How it's built</H3>
         <Facets m={m()} list={n.facets} />
-        <For each={n.built ?? []}>
-          {(b) => (
-            <Fold
-              nested
-              summary={
-                <>
-                  <span {...stylex.attrs(ui.muted)}>{b.kind}: </span>
-                  {b.text}
-                </>
-              }
-            >
-              <ClaimList m={m()} ids={b.claims} />
-            </Fold>
-          )}
-        </For>
+        <ul {...stylex.attrs(ui.list)} data-perf="built-ref">
+          <For each={n.built ?? []}>
+            {(b) => (
+              <li>
+                <Reveal
+                  indent
+                  line={
+                    <>
+                      <span {...stylex.attrs(ui.muted)}>{b.kind}: </span>
+                      {b.text} <span {...stylex.attrs(ui.muted, ui.small)}>· {claimWord(b.claims.length)}</span>
+                    </>
+                  }
+                >
+                  <ClaimList m={m()} ids={b.claims} />
+                </Reveal>
+              </li>
+            )}
+          </For>
+        </ul>
       </Show>
 
       <Show when={conn().out.length + conn().into.length > 0}>
@@ -720,16 +723,17 @@ function Questions(props: { m: Model; qs: Question[] }) {
       <ul {...stylex.attrs(ui.list)} data-perf="questions">
         <For each={props.qs}>
           {(q) => (
-            <li data-perf="question">
-              <Fold nested summary={q.question}>
-                <p {...stylex.attrs(ui.p)} data-perf="answer">
-                  {q.answer}
-                </p>
-                <Show when={q.claims.length > 0}>
-                  <span {...stylex.attrs(ui.muted, ui.small)}>{claimCount(props.m, q.claims)}</span>
-                </Show>
-                <ClaimList m={props.m} ids={q.claims} />
-              </Fold>
+            <li {...stylex.attrs(s.question)} data-perf="question">
+              <p {...stylex.attrs(ui.p, s.asked)} data-perf="question-text">
+                {q.question}
+              </p>
+              <p {...stylex.attrs(ui.p)} data-perf="answer">
+                {q.answer}
+              </p>
+              <Show when={q.claims.length > 0}>
+                <span {...stylex.attrs(ui.muted, ui.small)}>{claimCount(props.m, q.claims)}</span>
+              </Show>
+              <ClaimList m={props.m} ids={q.claims} />
             </li>
           )}
         </For>
@@ -748,13 +752,14 @@ function Facets(props: { m: Model; list: FacetAssignment[] }) {
           const label = (v: string) => def?.values.find((x) => x.id === v)?.label ?? v;
           return (
             <li>
-              <Fold
-                nested
-                summary={
+              <Reveal
+                indent
+                line={
                   <>
                     <span {...stylex.attrs(ui.muted)}>{def?.name ?? f.facet}: </span>
                     {f.values.map((v) => label(v.value)).join(", ")}
-                    <Show when={f.was}>{(was) => <span {...stylex.attrs(changeText.modified)}> (was {was().map(label).join(", ")})</span>}</Show>
+                    <Show when={f.was}>{(was) => <span {...stylex.attrs(changeText.modified)}> (was {was().map(label).join(", ")})</span>}</Show>{" "}
+                    <span {...stylex.attrs(ui.muted, ui.small)}>· {claimWord(f.values.reduce((n, v) => n + v.claims.length, 0))}</span>
                   </>
                 }
               >
@@ -766,7 +771,7 @@ function Facets(props: { m: Model; list: FacetAssignment[] }) {
                     </div>
                   )}
                 </For>
-              </Fold>
+              </Reveal>
             </li>
           );
         }}
@@ -968,20 +973,14 @@ function PurposePanel(props: { id: string }) {
       <ul {...stylex.attrs(ui.list)}>
         <For each={p().serves}>
           {(x) => (
-            <li>
-              <Fold
-                nested
-                summary={
-                  <>
-                    <Pick to={part(x.node)} accent>
-                      {m().name(x.node)}
-                    </Pick>
-                    : {x.role}
-                  </>
-                }
-              >
-                <ClaimList m={m()} ids={x.claims} />
-              </Fold>
+            <li {...stylex.attrs(ui.stack)}>
+              <p {...stylex.attrs(ui.p)}>
+                <Pick to={part(x.node)} accent>
+                  {m().name(x.node)}
+                </Pick>
+                : {x.role}
+              </p>
+              <ClaimList m={m()} ids={x.claims} />
             </li>
           )}
         </For>
@@ -1178,7 +1177,15 @@ function BoundaryPanel(props: { id: string }) {
   );
 }
 
+/** "3 claims", for a row that opens to them. */
+const claimWord = (n: number) => `${n} ${n === 1 ? "claim" : "claims"}`;
+
 const s = stylex.create({
+  h4: { margin: 0, color: colors.muted, fontSize: 12, fontWeight: 650, marginBottom: 4, marginTop: 10 },
+  entries: { gap: 10 },
+  aside: { flexShrink: 0, whiteSpace: "nowrap" },
+  question: { gap: 4, display: "flex", flexDirection: "column", marginBottom: 10 },
+  asked: { fontWeight: 650 },
   panel: { padding: 16, fontSize: 13 },
   came: { display: "flex", marginBottom: 8 },
   stepper: { borderRadius: 6, paddingBlock: 4, paddingInline: 6, alignItems: "center", backgroundColor: colors.bgRaised, marginBottom: 12 },
