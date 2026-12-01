@@ -39,8 +39,8 @@ const OVERSCAN = 6;
  */
 const NEAR_END = 45;
 /**
- * A view change that takes longer than this shows the busy trace (`BusyTrace`) round the list,
- * over the old rows.
+ * A view change that takes longer than this shows the busy trace (`BusyTrace`) round the list or
+ * the tree, over the old rows.
  */
 export const PULSE_AFTER_MS = 200;
 /**
@@ -912,12 +912,12 @@ const dotRun = stylex.keyframes({
 
 /**
  * The busy trace: four dots, a quarter of the way round from each other, running clockwise round
- * the list's edge, each with a trail that fades behind it. Each trail is TRAIL layers of one
- * faint dash, all ending at the dot and each shorter than the last, so the trail darkens towards
+ * the edge of the list's or the tree's frame (positioned, as both are), each with a trail that
+ * fades behind it. Each trail is TRAIL layers of one faint dash, all ending at the dot and each shorter than the last, so the trail darkens towards
  * its dot. The edge's length is TRACE_PERIOD × 4 (`pathLength`), whatever the list's size. With
  * reduced motion the dots stand still.
  */
-function BusyTrace() {
+export function BusyTrace() {
   const dash = (len: number) => `0 ${TRAIL_LENGTH - len} ${len} ${TRACE_PERIOD - TRAIL_LENGTH}`;
   return (
     <svg {...stylex.attrs(s.trace)} aria-hidden="true">
