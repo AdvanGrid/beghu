@@ -143,13 +143,17 @@ function ClaimItem(props: { m: Model; c: Claim }) {
   );
 }
 
-/** What a source box shows: one kind of source, or (`stated`) the claims only stated, with their quotes. */
-export type SourceKind = "description" | "issue" | "code" | "stated";
+/**
+ * What a source box shows: one kind of source; (`stated`) the claims only stated, with their
+ * quotes; or (`none`) the claims with no evidence, with where each looked.
+ */
+export type SourceKind = "description" | "issue" | "code" | "stated" | "none";
 
 /**
  * What a walk's source chip opens (#183), under the paragraph: for `description` or one issue
  * (`issue`, `owner/repo#N`), each quote with the claim it backs; for `code`, each claim with code
- * evidence and its lines, shown; for `stated`, each claim (all only stated) with its quotes. In
+ * evidence and its lines, shown; for `stated`, each claim (all only stated) with its quotes; for
+ * `none`, each claim with no evidence. An undetermined claim says where it looked. In
  * its own boundary, as `ClaimList`. What opened it names the description, so its quotes don't
  * again; an issue's quote says which, with its link. `flat`: no box round it.
  */
@@ -176,7 +180,7 @@ function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; is
   const items = () => claims().flatMap((c) => c.evidence.filter(matches).map((e) => ({ c, e })));
   return (
     <Show
-      when={props.kind === "code" || props.kind === "stated"}
+      when={props.kind === "code" || props.kind === "stated" || props.kind === "none"}
       fallback={
         <ul {...stylex.attrs(ui.list)}>
           <For each={items()}>
@@ -194,7 +198,7 @@ function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; is
       }
     >
       <ul {...stylex.attrs(ui.list)}>
-        <For each={claims().filter((c) => c.evidence.some(matches))}>
+        <For each={claims().filter((c) => (props.kind === "none" ? !c.evidence.length : c.evidence.some(matches)))}>
           {(c) => (
             <li {...stylex.attrs(ui.stack)} data-perf="source-claim" data-claim={c.id}>
               <p {...stylex.attrs(ui.p)}>
@@ -203,6 +207,7 @@ function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; is
                 </Show>
                 {c.text}
               </p>
+              <Show when={c.status === "undetermined" && c.lookedAt}>{(l) => <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>Looked at: {l()}</p>}</Show>
               <For each={c.evidence.filter(matches)}>{(e) => <EvidenceItem m={props.m} e={e} backs={c.text} />}</For>
             </li>
           )}

@@ -315,10 +315,12 @@ export interface Sources {
   stated: string[];
   /** How many claims behind it have code evidence. */
   coded: number;
+  /** The claims behind it with no evidence at all: undetermined, each with where it looked. */
+  none: string[];
 }
 
 export function sourcesOf(m: Model, ids: readonly string[]): Sources {
-  const out: Sources = { description: 0, issues: [], unnamedIssues: 0, code: 0, stated: [], coded: 0 };
+  const out: Sources = { description: 0, issues: [], unnamedIssues: 0, code: 0, stated: [], coded: 0, none: [] };
   for (const id of ids) {
     const s = m.stubs.get(id);
     if (!s) continue;
@@ -334,6 +336,7 @@ export function sourcesOf(m: Model, ids: readonly string[]): Sources {
     } else out.unnamedIssues += s.issue;
     if (s.code > 0) out.coded++;
     else if (s.description + s.issue > 0) out.stated.push(id);
+    else out.none.push(id);
   }
   return out;
 }

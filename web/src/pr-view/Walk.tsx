@@ -13,7 +13,9 @@
 //   then "Stated, not found in code" when no claim behind it has code evidence, the walk resting
 //   on what the description or an issue says; when some do and others don't, a quiet "N claims
 //   only stated ›". Either opens those claims with their quotes; hovering, focusing or opening
-//   it says why. A chip opens its sources under the paragraph. A part or line with no
+//   it says why. "N couldn't be determined ›" opens the claims with no evidence at all, each
+//   with where it looked, so every claim behind a walk is reachable from it. A chip opens its
+//   sources under the paragraph. A part or line with no
 //   written walk gets one built from the code view's one-liners, and says so.
 // - Then, by place: a purpose's "Rules it sets"; a part's or line's "In this PR's purposes",
 //   grouped by top-level purpose; a line's What flows, When and Needed by; a part's "How it's
@@ -119,8 +121,8 @@ function Top(props: { trail: Crumb[]; kind: string; title: Element; purpose?: st
 const prCrumb = (m: Model): Crumb => ({ label: `#${m.a.pr.number}`, to: undefined });
 
 /**
- * A walk's paragraph, its chips, "Stated, not found in code" (or "N claims only stated ›"), and
- * the chip opened under it.
+ * A walk's paragraph, its chips, "Stated, not found in code" (or "N claims only stated ›"), "N
+ * couldn't be determined ›" for the claims with no evidence, and what's opened under it.
  */
 export function WalkText(props: { walked: Walked }) {
   const nav = useNav();
@@ -161,6 +163,13 @@ export function WalkText(props: { walked: Walked }) {
             <Cue open={open() === "stated"} />
           </button>
         </Show>
+        <Show when={src().none.length > 0}>
+          {" "}
+          <button type="button" {...stylex.attrs(ui.pick, ui.small, ui.muted)} aria-expanded={open() === "none" ? "true" : "false"} data-perf="undetermined" onClick={() => toggle("none")}>
+            {src().none.length} couldn't be determined
+            <Cue open={open() === "none"} />
+          </button>
+        </Show>
       </p>
       <Show when={src().stated.length > 0}>
         <p id="walk-stated-why" {...stylex.attrs(ui.p, ui.small, ui.muted, !(why() || open() === "stated") && s.hidden)} data-perf="stated-why" role="note">
@@ -176,8 +185,8 @@ export function WalkText(props: { walked: Walked }) {
         {(k) => (
           <SourceBox
             m={m()}
-            ids={k === "stated" ? src().stated : w().claims}
-            kind={k === "description" ? "description" : k === "code" ? "code" : k === "stated" ? "stated" : "issue"}
+            ids={k === "stated" ? src().stated : k === "none" ? src().none : w().claims}
+            kind={k === "description" || k === "code" || k === "stated" || k === "none" ? k : "issue"}
             issue={k.startsWith("issue:") ? k.slice("issue:".length) : undefined}
           />
         )}

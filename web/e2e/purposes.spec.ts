@@ -1,6 +1,7 @@
 // The purpose view (#183) in a real browser: the panel's walkthrough at the PR, a purpose, a
-// sub-purpose, a part and a line, with its source chips (an issue's `#N` too) and "Stated, not
-// found in code"; Rules it sets; conflict cards, opening a row, a shared cause's card and hovering
+// sub-purpose, a part and a line, with its source chips (an issue's `#N` too), "Stated, not
+// found in code" and "N couldn't be determined"; the way back to where a link was followed
+// from, across Show it too; Rules it sets; conflict cards, opening a row, a shared cause's card and hovering
 // one, and nothing left lit once the selection moves; the canvas's fold plan for the PR and a
 // purpose (dots, "N of M parts serve it", the purpose's own lines strong in its colour, rest
 // blocks, groups, Back and Start over over the plan, the same plan after a reload), within 16
@@ -502,6 +503,37 @@ test("← names and goes back to where Show it forwarded the place it came from"
   await came.click();
   await expect.poll(() => selOf(page)).toBe(to);
   await expect(panel(page).locator('[data-perf="walk-title"]')).toHaveText("Renamed purpose");
+});
+
+test("A walk's claims with no evidence: N couldn't be determined ›, each with where it looked; an undetermined claim in a source box says where it looked too", async ({ context }) => {
+  const page = await signIn(context);
+  const at = tops[0];
+  const quoted = V2.claims.find((c: Json) => c.evidence.length > 0 && c.evidence.every((e: Json) => e.kind === "description"));
+  await serve(page, "v2", (x) => {
+    x.claims.push({ id: "c-e2e-none", text: "Whether the run retries on its own", status: "undetermined", evidence: [], lookedAt: "the run's loop and its callers" });
+    x.claims.push({ ...structuredClone(quoted), id: "c-e2e-stated", text: "Whether the description's plan holds", status: "undetermined", lookedAt: "the description's plan" });
+    const q = x.purposes.find((y: Json) => y.id === at.id);
+    q.walk.claims = [...q.walk.claims.filter((id: string) => claimOf(x, id).evidence.some((e: Json) => e.kind === "code")), "c-e2e-none", "c-e2e-stated"];
+  });
+  await open(page, `?sel=${at.id}`);
+  const p = panel(page);
+  const text = p.locator('[data-perf="walk-text"]');
+  const none = text.locator('[data-perf="undetermined"]');
+  await expect(none).toHaveText("1 couldn't be determined ›");
+  await expect(none).toHaveAttribute("aria-expanded", "false");
+  await none.click();
+  await expect(none).toHaveText("1 couldn't be determined ⌄");
+  await expect(none).toHaveAttribute("aria-expanded", "true");
+  const claim = p.locator('[data-perf="source-box"][data-kind="none"] [data-perf="source-claim"]');
+  await expect(claim).toHaveCount(1);
+  await expect(claim).toContainText("couldn't determine: Whether the run retries on its own");
+  await expect(claim).toContainText("Looked at: the run's loop and its callers");
+  // The one quoted only: under "1 claim only stated", with where it looked.
+  await text.locator('[data-perf="only-stated"]').click();
+  await expect(p.locator('[data-perf="source-box"][data-kind="none"]')).toHaveCount(0);
+  const stated = p.locator('[data-perf="source-box"][data-kind="stated"] [data-perf="source-claim"][data-claim="c-e2e-stated"]');
+  await expect(stated).toContainText("couldn't determine: Whether the description's plan holds");
+  await expect(stated).toContainText("Looked at: the description's plan");
 });
 
 test("A line's walkthrough: What flows, When, its purposes; a written walk with Needed by", async ({ context }) => {
