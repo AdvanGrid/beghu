@@ -545,9 +545,8 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     },
     came: () => {
       const f = location.state?.from;
-      if (!f) return undefined;
-      const to = f.sel ? parseSel(f.sel) : undefined;
-      if ((f.sel && !to) || sameSel(to, sel())) return undefined;
+      const to = parseSel(f?.sel);
+      if (!f || sameSel(to, sel())) return undefined;
       // The entry before this one is where the link was followed from: Back, as the browser's.
       const previous = (location.state?.depth ?? 0) - f.depth === 1;
       return { sel: to, back: () => (previous ? history.back() : nav.select(to, true)) };

@@ -124,7 +124,6 @@ function ClaimItem(props: { m: Model; c: Claim }) {
   return (
     <li data-perf="claim" data-claim={props.c.id}>
       <Reveal
-        perf="claim-row"
         line={
           <>
             <Show when={undetermined()}>
@@ -138,7 +137,7 @@ function ClaimItem(props: { m: Model; c: Claim }) {
         }
       >
         <Show when={props.c.lookedAt}>{(l) => <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>Looked at: {l()}</p>}</Show>
-        <EvidenceList m={props.m} list={props.c.evidence} backs={props.c.text} />
+        <For each={props.c.evidence}>{(e) => <EvidenceItem m={props.m} e={e} backs={props.c.text} />}</For>
       </Reveal>
     </li>
   );
@@ -151,11 +150,10 @@ export type SourceKind = "description" | "issue" | "code" | "stated";
  * What a walk's source chip opens (#183), under the paragraph: for `description` or one issue
  * (`issue`, `owner/repo#N`), each quote with the claim it backs; for `code`, each claim with code
  * evidence and its lines, shown; for `stated`, each claim (all only stated) with its quotes. In
- * its own boundary, as `ClaimList`. Quotes from one source run under one "Quoted from" line;
- * `named` is a source (`description`, or an issue's `owner/repo#N`) the reader sees named already
- * (a conflict's side), which the quotes don't name again. `flat`: no box round it.
+ * its own boundary, as `ClaimList`. What opened it names the description, so its quotes don't
+ * again; an issue's quote says which, with its link. `flat`: no box round it.
  */
-export function SourceBox(props: { m: Model; ids: readonly string[]; kind: SourceKind; issue?: string; named?: string; flat?: boolean }) {
+export function SourceBox(props: { m: Model; ids: readonly string[]; kind: SourceKind; issue?: string; flat?: boolean }) {
   return (
     <div {...stylex.attrs(s.place, !props.flat && s.box)} data-perf="source-box" data-kind={props.kind}>
       <Errored fallback={(err, reset) => <EvidenceFailure error={err()} reset={reset} />}>
@@ -167,7 +165,7 @@ export function SourceBox(props: { m: Model; ids: readonly string[]; kind: Sourc
   );
 }
 
-function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; issue?: string; named?: string }) {
+function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; issue?: string }) {
   const read = useClaims();
   const claims = () => {
     const map = read.byId();
@@ -182,9 +180,9 @@ function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; is
       fallback={
         <ul {...stylex.attrs(ui.list)}>
           <For each={items()}>
-            {(x, i) => (
+            {(x) => (
               <li data-perf="source-quote" data-claim={x.c.id}>
-                <EvidenceItem m={props.m} e={x.e} head={heads(items().map((y) => y.e), props.named)[i()]} backs={x.c.text} />
+                <EvidenceItem m={props.m} e={x.e} head={x.e.kind === "issue"} backs={x.c.text} />
                 <p {...stylex.attrs(ui.p, ui.small)}>
                   <span {...stylex.attrs(ui.muted)}>It backs: </span>
                   {x.c.text}
@@ -205,7 +203,7 @@ function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; is
                 </Show>
                 {c.text}
               </p>
-              <EvidenceList m={props.m} list={c.evidence.filter(matches)} backs={c.text} />
+              <For each={c.evidence.filter(matches)}>{(e) => <EvidenceItem m={props.m} e={e} backs={c.text} />}</For>
             </li>
           )}
         </For>
@@ -214,22 +212,9 @@ function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; is
   );
 }
 
-/** A quote's source as one key: `description`, or the issue's `owner/repo#N`, lower case. */
-const sourceKey = (e: Evidence) => (e.kind === "issue" ? `${e.repo}#${e.number}`.toLowerCase() : e.kind);
-
-/** Which of a run of evidence names its source: a quote whose source isn't `named` nor the one before's. */
-function heads(list: readonly Evidence[], named?: string): boolean[] {
-  return list.map((e, i) => e.kind === "code" || (sourceKey(e) !== named?.toLowerCase() && (i === 0 || sourceKey(list[i - 1]!) !== sourceKey(e))));
-}
-
-/** A claim's evidence: quotes from one source under one "Quoted from". */
-function EvidenceList(props: { m: Model; list: readonly Evidence[]; backs: string }) {
-  return <For each={props.list}>{(e, i) => <EvidenceItem m={props.m} e={e} head={heads(props.list)[i()]} backs={props.backs} />}</For>;
-}
-
 /**
  * One piece of evidence: code at its exact SHA, or a quote with its source (`head`: named above
- * it; else a quote under the one before's). Its note, unless it only says `backs`, the claim.
+ * it; else a quote under the one before's). Its note, unless it's just `backs`, the claim's text.
  */
 function EvidenceItem(props: { m: Model; e: Evidence; head?: boolean; backs?: string }) {
   const g = props.m.g;
@@ -257,7 +242,7 @@ function EvidenceItem(props: { m: Model; e: Evidence; head?: boolean; backs?: st
                   {g.snippets === "checked" ? "checked by the uploader's tool" : "not checked"}
                 </span>
               </div>
-              <Show when={code().note && !same(code().note!, props.backs)}>
+              <Show when={code().note !== props.backs && code().note}>
                 <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>{code().note}</p>
               </Show>
               <pre {...stylex.attrs(s.pre)}>
@@ -280,9 +265,6 @@ function EvidenceItem(props: { m: Model; e: Evidence; head?: boolean; backs?: st
   );
 }
 
-/** Whether a note says just what the claim says. */
-const same = (note: string, claim?: string) => claim !== undefined && note.trim().replace(/[.\s]+$/, "").toLowerCase() === claim.trim().replace(/[.\s]+$/, "").toLowerCase();
-
 function Quote(props: { m: Model; e: Evidence; head: boolean; backs?: string }) {
   const source = () => {
     const e = props.e;
@@ -293,7 +275,7 @@ function Quote(props: { m: Model; e: Evidence; head: boolean; backs?: string }) 
   return (
     <>
       <Show when={props.head}>
-        <div {...stylex.attrs(ui.row, ui.small)} data-perf="quoted-from">
+        <div {...stylex.attrs(ui.row, ui.small)}>
           <span {...stylex.attrs(ui.muted)}>Quoted from</span>
           <Show when={source().href} fallback={<span>{source().text}</span>}>
             {(href) => (
@@ -305,7 +287,7 @@ function Quote(props: { m: Model; e: Evidence; head: boolean; backs?: string }) 
         </div>
       </Show>
       <blockquote {...stylex.attrs(s.quote)}>{quote()}</blockquote>
-      <Show when={props.e.note && !same(props.e.note, props.backs)}>
+      <Show when={props.e.note !== props.backs && props.e.note}>
         <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>{props.e.note}</p>
       </Show>
     </>

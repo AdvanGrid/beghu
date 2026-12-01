@@ -28,16 +28,16 @@ import { claimCount, ClaimList, useEvidencePaths } from "./claims";
 import type { Model } from "./model";
 import { line, NavContext, part, selOf, useNav, type Nav } from "./nav";
 import { hiddenBy, parseLines, type Sel } from "./state";
-import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, Reveal, ui } from "./ui";
+import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, Pick, Reveal, ui } from "./ui";
 import { colors } from "../tokens.stylex";
 import { touched } from "./canvas/look";
 import { useCanvas, useLight, type Stepping } from "./canvas/store";
-import { CameFrom, ConflictWalk, LineWalk, PartWalk, PrWalk, PurposeWalk, UnclaimedWalk } from "./Walk";
+import { ConflictWalk, DIRECTION, LineWalk, WHEN, PartWalk, PrWalk, PurposeWalk, UnclaimedWalk } from "./Walk";
 
 export function Panel(props: { note?: string; dismiss: () => void }) {
   const outer = useNav();
   // Every pick in the panel follows a link: the place it lands on offers the way back (`CameFrom`).
-  const nav: Nav = { ...outer, select: (to) => outer.select(to, true), walk: (path, to, replace) => outer.walk(path, to, replace, true) };
+  const nav: Nav = { ...outer, select: (to) => outer.select(to, true) };
   return (
     <NavContext value={nav}>
       <PanelBody note={props.note} dismiss={props.dismiss} />
@@ -109,26 +109,7 @@ function Stepper(props: { st: Stepping }) {
   );
 }
 
-/**
- * A place's panel: the walkthrough's places (and several parts or purposes) say where the reader
- * came from themselves; the rest, above them.
- */
 function Place(props: { sel: Sel }) {
-  const k = props.sel.kind;
-  const walked = k === "part" || k === "line" || k === "purpose" || k === "conflict" || k === "unclaimed";
-  return (
-    <>
-      <Show when={!walked}>
-        <div {...stylex.attrs(s.came)}>
-          <CameFrom />
-        </div>
-      </Show>
-      <PlaceBody sel={props.sel} />
-    </>
-  );
-}
-
-function PlaceBody(props: { sel: Sel }) {
   const nav = useNav();
   const m = () => nav.model();
   const sel = props.sel;
@@ -156,16 +137,6 @@ function PlaceBody(props: { sel: Sel }) {
     case "boundary":
       return <BoundaryPanel id={sel.id} />;
   }
-}
-
-/** A pick: selects what it names. */
-function Pick(props: { to: Sel; children: Element; accent?: boolean; perf?: string }) {
-  const nav = useNav();
-  return (
-    <button type="button" {...stylex.attrs(ui.pick, props.accent && ui.pickAccent)} data-perf={props.perf} onClick={() => nav.select(props.to)}>
-      {props.children}
-    </button>
-  );
 }
 
 function H3(props: { children: Element }) {
@@ -345,10 +316,10 @@ function SinceLast() {
           return (
             <Show when={entries().length > 0}>
               <section data-perf={`since-${c.cause}`}>
-                <h4 {...stylex.attrs(s.h4)}>
+                <h4 {...stylex.attrs(ui.h3)}>
                   {c.title} ({entries().length})
                 </h4>
-                <ul {...stylex.attrs(ui.list, s.entries)}>
+                <ul {...stylex.attrs(ui.list)}>
                   <For each={entries()}>{(x) => <CarriedItem x={x} />}</For>
                 </ul>
               </section>
@@ -471,9 +442,6 @@ const KIND: Record<string, string> = {
 function PartsPanel(props: { nodes: Node[] }) {
   return (
     <div data-perf="parts-panel">
-      <div {...stylex.attrs(s.came)}>
-        <CameFrom />
-      </div>
       <p {...stylex.attrs(ui.p, ui.muted)}>{props.nodes.length} parts, selected together</p>
       <ul {...stylex.attrs(ui.list, s.gap)}>
         <For each={props.nodes}>
@@ -571,18 +539,16 @@ function PartPanel(props: { n: Node }) {
               return (
                 <li data-perf="responsibility" onPointerEnter={light} onPointerLeave={() => lit.off()} onFocusIn={light} onFocusOut={() => lit.off()}>
                   <Reveal
-                    perf="responsibility-row"
-                    indent
                     line={
                       <>
-                        <Mark change={r.change} /> {r.text} <span {...stylex.attrs(ui.muted, ui.small)}>· {claimWord(r.claims.length)}</span>
+                        <Mark change={r.change} /> {r.text}
                       </>
                     }
                     aside={
                       <Show when={users().length > 0}>
                         <button
                           type="button"
-                          {...stylex.attrs(ui.pick, ui.muted, ui.small, s.aside)}
+                          {...stylex.attrs(ui.pick, ui.muted, ui.small)}
                           aria-label={`Used by ${users().length} ${users().length === 1 ? "part" : "parts"}: select the first, then step through them`}
                           data-perf="used-by"
                           onClick={() => c.step({ owner: n.id, resp: r.id, users: users(), at: 0 })}
@@ -624,11 +590,10 @@ function PartPanel(props: { n: Node }) {
             {(b) => (
               <li>
                 <Reveal
-                  indent
                   line={
                     <>
                       <span {...stylex.attrs(ui.muted)}>{b.kind}: </span>
-                      {b.text} <span {...stylex.attrs(ui.muted, ui.small)}>· {claimWord(b.claims.length)}</span>
+                      {b.text}
                     </>
                   }
                 >
@@ -723,16 +688,11 @@ function Questions(props: { m: Model; qs: Question[] }) {
       <ul {...stylex.attrs(ui.list)} data-perf="questions">
         <For each={props.qs}>
           {(q) => (
-            <li {...stylex.attrs(s.question)} data-perf="question">
-              <p {...stylex.attrs(ui.p, s.asked)} data-perf="question-text">
-                {q.question}
-              </p>
+            <li {...stylex.attrs(ui.stack)} data-perf="question">
+              <strong>{q.question}</strong>
               <p {...stylex.attrs(ui.p)} data-perf="answer">
                 {q.answer}
               </p>
-              <Show when={q.claims.length > 0}>
-                <span {...stylex.attrs(ui.muted, ui.small)}>{claimCount(props.m, q.claims)}</span>
-              </Show>
               <ClaimList m={props.m} ids={q.claims} />
             </li>
           )}
@@ -753,13 +713,11 @@ function Facets(props: { m: Model; list: FacetAssignment[] }) {
           return (
             <li>
               <Reveal
-                indent
                 line={
                   <>
                     <span {...stylex.attrs(ui.muted)}>{def?.name ?? f.facet}: </span>
                     {f.values.map((v) => label(v.value)).join(", ")}
-                    <Show when={f.was}>{(was) => <span {...stylex.attrs(changeText.modified)}> (was {was().map(label).join(", ")})</span>}</Show>{" "}
-                    <span {...stylex.attrs(ui.muted, ui.small)}>· {claimWord(f.values.reduce((n, v) => n + v.claims.length, 0))}</span>
+                    <Show when={f.was}>{(was) => <span {...stylex.attrs(changeText.modified)}> (was {was().map(label).join(", ")})</span>}</Show>
                   </>
                 }
               >
@@ -782,8 +740,6 @@ function Facets(props: { m: Model; list: FacetAssignment[] }) {
 
 // ---- A line ------------------------------------------------------------------------------------
 
-const DIRECTION = { forward: "from the caller to the callee", back: "back to the caller", both: "both ways" } as const;
-const WHEN = { runtime: "at run time", build: "at build time", test: "in tests" } as const;
 
 function LinePanel(props: { edges: Edge[] }) {
   return (
@@ -814,7 +770,7 @@ function LineDetail(props: { e: Edge }) {
   return (
     <section {...stylex.attrs(s.connection)} data-perf="line" data-id={e.id}>
       <p {...stylex.attrs(ui.p, ui.muted)}>
-        {e.kind} · {WHEN[e.when]} · {e.mode}
+        {e.kind} · {WHEN[e.when].toLowerCase()} · {e.mode}
         <Show when={hidden()}>{(h) => <> · {h()}</>}</Show>
       </p>
       <h2 {...stylex.attrs(ui.h2)}>
@@ -968,7 +924,6 @@ function PurposePanel(props: { id: string }) {
   const p = () => m().purposes.get(props.id)!;
   return (
     <div data-perf="purpose-panel">
-      <ClaimList m={m()} ids={p().walk.claims} />
       <H3>Parts that serve it ({p().serves.length})</H3>
       <ul {...stylex.attrs(ui.list)}>
         <For each={p().serves}>
@@ -1013,9 +968,6 @@ function PurposesPanel(props: { ids: string[] }) {
   const m = () => nav.model();
   return (
     <div data-perf="purposes-panel">
-      <div {...stylex.attrs(s.came)}>
-        <CameFrom />
-      </div>
       <p {...stylex.attrs(ui.p, ui.muted)}>{props.ids.length} purposes, selected together</p>
       <ul {...stylex.attrs(ui.list, s.gap)}>
         <For each={props.ids}>
@@ -1177,17 +1129,8 @@ function BoundaryPanel(props: { id: string }) {
   );
 }
 
-/** "3 claims", for a row that opens to them. */
-const claimWord = (n: number) => `${n} ${n === 1 ? "claim" : "claims"}`;
-
 const s = stylex.create({
-  h4: { margin: 0, color: colors.muted, fontSize: 12, fontWeight: 650, marginBottom: 4, marginTop: 10 },
-  entries: { gap: 10 },
-  aside: { flexShrink: 0, whiteSpace: "nowrap" },
-  question: { gap: 4, display: "flex", flexDirection: "column", marginBottom: 10 },
-  asked: { fontWeight: 650 },
   panel: { padding: 16, fontSize: 13 },
-  came: { display: "flex", marginBottom: 8 },
   stepper: { borderRadius: 6, paddingBlock: 4, paddingInline: 6, alignItems: "center", backgroundColor: colors.bgRaised, marginBottom: 12 },
   // The "used by" row, kept lit while its users are stepped through.
   stepRow: { borderRadius: 4, paddingInline: 4, backgroundColor: colors.selected, textAlign: "start" },

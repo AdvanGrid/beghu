@@ -403,7 +403,6 @@ test("A link followed in the panel says where it came from: ← back there, as t
   await expect.poll(() => selOf(page)).toMatch(/^part:/);
   const landed = selOf(page);
   await expect(came).toHaveText(`← ${at.name}`);
-  await expect(came.locator('[data-perf="purpose-dot"]')).toHaveAttribute("data-colour", "1");
   await expect(p.locator('[data-perf="walk-trail"] [data-perf="crumb"]').first()).toHaveText("#191");
   // It's kept in the history entry: a reload keeps it.
   await page.reload();
@@ -517,7 +516,7 @@ test("Rules it sets, a broken rule's conflict, code outside the diff, and Outsid
   const c = rule.checked;
   await expect(row.locator('[data-perf="rule-result"]')).toHaveText(`Checked ${c.found} sites: ${c.holds} hold, ${c.breaks} break ›${c.undetermined ? ` · ${c.undetermined} not determined` : ""}`);
   await expect(row.locator('[data-perf="rule-searched"]')).toHaveCount(0);
-  await row.locator('[data-perf="rule-how"] summary').click();
+  await row.locator('[data-perf="rule-how"]').click();
   await expect(row.locator('[data-perf="rule-searched"]')).toHaveText(c.searched);
   // A rule that holds gets its row too.
   const parent = a.purposes.find((x: Json) => x.id === sub.parent);
@@ -598,9 +597,9 @@ test("A shared cause's group comes first, its questions each with two rows; a st
   const d = card.locator('[data-perf="conflict-side"][data-who="issue"] [data-perf="conflict-detail"]');
   await expect(d.locator('[data-perf="conflict-text"]')).toHaveText(issueSide.text);
   await expect(d.locator('[data-perf="source-quote"]')).toContainText(ev.quote.trim().slice(0, 30));
-  // Flat: the quote sits in no box, and doesn't name the issue the row names.
+  // Flat: the quote sits in no box; it links out to the issue.
   expect(await d.locator('[data-perf="source-box"]').evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("none");
-  await expect(d.locator('[data-perf="quoted-from"]')).toHaveCount(0);
+  await expect(d.getByRole("link", { name: /^Quoted from|#\d+/ }).first()).toHaveAttribute("href", `https://github.com/${ev.repo}/issues/${ev.number}`);
   await expect(card.locator('[data-perf="conflict-side"][data-who="issue"] [data-perf="conflict-row"]')).toHaveAttribute("aria-expanded", "true");
   // Hovering it lights what it touches on the canvas, and dims the rest.
   await card.hover();
@@ -646,8 +645,8 @@ test("A conflict names each source once: two sides from the PR description under
   const side = panel(page).locator(`[data-perf="conflict"][data-id="${k.id}"] [data-perf="conflict-side"]`).nth(1);
   await side.locator('[data-perf="conflict-row"]').click();
   await expect(side.locator('[data-perf="source-quote"]')).toHaveCount(2);
-  await expect(side.locator('[data-perf="quoted-from"]')).toHaveCount(0);
-  // The walk's PR chip names the description once over its quotes.
+  await expect(side.getByText("Quoted from")).toHaveCount(0);
+  // The walk's PR chip names the description: its quotes don't again.
   await page.evaluate(() => localStorage.removeItem("beghu.pr-view-panel"));
   await serve(page, "shared-cause", (x) => {
     const quoted = x.claims.filter((c: Json) => c.evidence.some((e: Json) => e.kind === "description")).map((c: Json) => c.id as string);
@@ -657,7 +656,7 @@ test("A conflict names each source once: two sides from the PR description under
   await panel(page).locator('[data-chip="description"]').click();
   const box = panel(page).locator('[data-perf="source-box"][data-kind="description"]');
   await expect(box.locator('[data-perf="source-quote"]')).toHaveCount(2);
-  await expect(box.locator('[data-perf="quoted-from"]')).toHaveCount(1);
+  await expect(box.getByText("Quoted from")).toHaveCount(0);
 });
 
 test("Purpose vs purpose: both rows name a purpose with its dot", async ({ context }) => {

@@ -2,8 +2,8 @@
 // purpose or sub-purpose, a part, a line and the unclaimed parts, the panel reads as a walk
 // through the PR's purposes. A step, a boundary and a group keep their reference panels.
 //
-// - Top, everywhere: where the reader came from, when they followed a link here ("← ‹place›",
-//   `CameFrom`), unless the trail names it already; a trail back up (the PR › purpose, or the
+// - Top, everywhere: where the reader came from, when they followed a link here ("← ‹place›"),
+//   unless the trail names it already; a trail back up (the PR › purpose, or the
 //   part's parents; the place itself isn't in it, its title names it), a kind line ("The whole
 //   PR · 4 purposes", "Purpose · feature", "Sub-purpose · process", "Part · 2 purposes" counting
 //   top-level purposes, "Connection") and the title, a purpose's with its dot.
@@ -11,8 +11,8 @@
 //   per kind (`PR`, `#N`, `code ×n`, counted from the graph's stubs before the claims arrive),
 //   then "Stated, not found in code" when no claim behind it has code evidence, the walk resting
 //   on what the description or an issue says; when some do and others don't, a quiet "N claims
-//   only stated ›" that opens those claims with their quotes (hovering, focusing or opening
-//   either says why). A chip opens its sources under the paragraph. A part or line with no
+//   only stated ›". Either opens those claims with their quotes; hovering, focusing or opening
+//   it says why. A chip opens its sources under the paragraph. A part or line with no
 //   written walk gets one built from the code view's one-liners, and says so.
 // - Then, by place: a purpose's "Rules it sets"; a part's or line's "In this PR's purposes",
 //   grouped by top-level purpose; a line's What flows, When and Needed by; a part's "How it's
@@ -27,7 +27,7 @@ import * as stylex from "@stylexjs/stylex";
 import { createSignal, For, Show, type Element } from "solid-js";
 import type { BuiltKind, Edge, Node, Purpose, Rule, Walk } from "../bindings/analysis";
 import { colors } from "../tokens.stylex";
-import { useCanvas, useLight } from "./canvas/store";
+import { useLight } from "./canvas/store";
 import { ClaimList, SourceBox } from "./claims";
 import { Conflicts } from "./Conflicts";
 import type { Model } from "./model";
@@ -35,7 +35,7 @@ import { line, part, useNav } from "./nav";
 import { issueLabel, lineWalk, partWalk, purposesOf, sourcesOf, type Purposes, type Role, type Walked } from "./purposes";
 import { PurposeDot } from "./PurposeDot";
 import { sameSel, type Sel } from "./state";
-import { Fold, Mark, ui } from "./ui";
+import { Fold, Mark, Pick, Reveal, ui } from "./ui";
 
 /** A crumb of the trail: what it names and where it goes (undefined: the PR). */
 interface Crumb {
@@ -44,73 +44,43 @@ interface Crumb {
   purpose?: string;
 }
 
-/** A place's name, as "← ‹place›" says it; undefined if this analysis doesn't have it. */
-function placeName(m: Model, groups: (id: string) => string | undefined, sel: Sel | undefined): string | undefined {
+/**
+ * A place's name, as "← ‹place›" says it: the PR, a purpose, a part, a line, the unclaimed parts;
+ * anything else (a conflict, several selected, a place this analysis doesn't have), "Back".
+ */
+function placeName(m: Model, sel: Sel | undefined): string {
   if (!sel) return "The whole PR";
-  switch (sel.kind) {
-    case "purpose": {
-      const ps = sel.ids.map((id) => m.purposes.get(id));
-      if (ps.some((x) => !x)) return undefined;
-      return ps.length === 1 ? ps[0]!.name : `${ps.length} purposes`;
-    }
-    case "part":
-      if (sel.ids.some((id) => !m.nodes.has(id))) return undefined;
-      return sel.ids.length === 1 ? m.name(sel.ids[0]!) : `${sel.ids.length} parts`;
-    case "line": {
-      const e = sel.ids.length === 1 ? m.edges.get(sel.ids[0]!) : undefined;
-      if (sel.ids.some((id) => !m.edges.has(id))) return undefined;
-      return e ? `${m.name(e.from)} → ${m.name(e.to)}` : `${sel.ids.length} connections`;
-    }
-    case "conflict":
-      return m.conflicts.get(sel.id)?.question;
-    case "step": {
-      const sc = m.scenarios.get(sel.scenario);
-      return sc && sc.steps[sel.n - 1] ? `${sc.title} · step ${sel.n}` : undefined;
-    }
-    case "group":
-      return groups(sel.id);
-    case "boundary":
-      return m.boundaries.get(sel.id)?.name;
-    case "unclaimed":
-      return "The parts that serve no purpose";
-  }
+  const one = "ids" in sel && sel.ids.length === 1 ? sel.ids[0]! : "";
+  const e = sel.kind === "line" ? m.edges.get(one) : undefined;
+  const name =
+    sel.kind === "purpose" ? m.purposes.get(one)?.name
+    : sel.kind === "part" ? m.nodes.get(one) && m.name(one)
+    : e ? `${m.name(e.from)} → ${m.name(e.to)}`
+    : sel.kind === "unclaimed" ? "Unclaimed parts"
+    : undefined;
+  return name || "Back";
 }
-
-/** The purpose a selection names, if it names one. */
-const onePurpose = (sel: Sel | undefined) => (sel?.kind === "purpose" && sel.ids.length === 1 ? sel.ids[0] : undefined);
 
 /**
- * "← ‹place›": where the reader came from, when they followed a link here (the panel's, Path's),
- * and the way back there (`Nav.came`). Not when `skip` (the trail) already names it.
+ * The top of every place: "← ‹place›", where the reader came from when they followed a link here
+ * (the panel's, Path's) and the way back there (`Nav.came`), unless the trail names it already;
+ * the trail, the kind line and the title.
  */
-export function CameFrom(props: { skip?: (Sel | undefined)[] }) {
-  const nav = useNav();
-  const c = useCanvas();
-  const came = () => {
-    const f = nav.came();
-    if (!f || props.skip?.some((x) => sameSel(x, f.sel))) return undefined;
-    const label = placeName(nav.model(), (id) => c.scene().groups.get(id)?.title, f.sel);
-    return label === undefined ? undefined : { ...f, label };
-  };
-  return (
-    <Show when={came()}>
-      {(f) => (
-        <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent, s.came)} data-perf="came-from" aria-label={`Back to ${f().label}, where you came from`} onClick={() => f().back()}>
-          {"← "}
-          <Show when={onePurpose(f().sel)}>{(id) => <PurposeDot id={id()} />}</Show>
-          {f().label}
-        </button>
-      )}
-    </Show>
-  );
-}
-
-/** The top of every place: where the reader came from, the trail, the kind line and the title. */
 function Top(props: { trail: Crumb[]; kind: string; title: Element; purpose?: string }) {
   const nav = useNav();
+  const came = () => {
+    const f = nav.came();
+    return f && !props.trail.some((t) => sameSel(t.to, f.sel)) ? f : undefined;
+  };
   return (
     <header {...stylex.attrs(s.top)} data-perf="walk-top">
-      <CameFrom skip={props.trail.map((t) => t.to)} />
+      <Show when={came()}>
+        {(f) => (
+          <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} data-perf="came-from" onClick={() => f().back()}>
+            ← {placeName(nav.model(), f().sel)}
+          </button>
+        )}
+      </Show>
       <Show when={props.trail.length > 0}>
         <nav {...stylex.attrs(s.trail)} aria-label="Where you are" data-perf="walk-trail">
           <For each={props.trail}>
@@ -121,10 +91,10 @@ function Top(props: { trail: Crumb[]; kind: string; title: Element; purpose?: st
                     {" › "}
                   </span>
                 </Show>
-                <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} data-perf="crumb" onClick={() => nav.select(t.to)}>
+                <Pick to={t.to} accent perf="crumb">
                   <Show when={t.purpose}>{(id) => <PurposeDot id={id()} />}</Show>
                   {t.label}
-                </button>
+                </Pick>
               </>
             )}
           </For>
@@ -156,7 +126,6 @@ export function WalkText(props: { walked: Walked }) {
   const [open, setOpen] = createSignal<string>();
   const [why, setWhy] = createSignal(false);
   const toggle = (k: string) => setOpen(open() === k ? undefined : k);
-  const whyOn = { onPointerEnter: () => setWhy(true), onPointerLeave: () => setWhy(false), onFocus: () => setWhy(true), onBlur: () => setWhy(false) };
   const chip = (k: string, label: string) => (
     <button type="button" {...stylex.attrs(s.chip, open() === k && s.chipOn)} aria-expanded={open() === k ? "true" : "false"} data-perf="source-chip" data-chip={k} onClick={() => toggle(k)}>
       {label}
@@ -172,33 +141,25 @@ export function WalkText(props: { walked: Walked }) {
         <Show when={src().code > 0}>{chip("code", src().code === 1 ? "code" : `code ×${src().code}`)}</Show>
         <Show when={src().stated.length > 0}>
           {" "}
-          <Show
-            when={src().coded === 0}
-            fallback={
-              <button
-                type="button"
-                {...stylex.attrs(s.onlyStated)}
-                aria-expanded={open() === "stated" ? "true" : "false"}
-                aria-describedby="walk-stated-why"
-                data-perf="only-stated"
-                onClick={() => toggle("stated")}
-                {...whyOn}
-              >
-                {src().stated.length} {src().stated.length === 1 ? "claim" : "claims"} only stated ›
-              </button>
-            }
+          <button
+            type="button"
+            {...stylex.attrs(ui.pick, ui.small, src().coded ? ui.muted : s.stated)}
+            aria-expanded={open() === "stated" ? "true" : "false"}
+            aria-describedby="walk-stated-why"
+            data-perf={src().coded ? "only-stated" : "stated"}
+            onClick={() => toggle("stated")}
+            onPointerEnter={() => setWhy(true)}
+            onPointerLeave={() => setWhy(false)}
+            onFocus={() => setWhy(true)}
+            onBlur={() => setWhy(false)}
           >
-            <span {...stylex.attrs(s.stated)} tabindex="0" aria-describedby="walk-stated-why" data-perf="stated" {...whyOn}>
-              Stated, not found in code
-            </span>
-          </Show>
+            {src().coded ? `${src().stated.length} ${src().stated.length === 1 ? "claim" : "claims"} only stated ›` : "Stated, not found in code"}
+          </button>
         </Show>
       </p>
       <Show when={src().stated.length > 0}>
-        <p id="walk-stated-why" {...stylex.attrs(ui.p, ui.small, ui.muted, !why() && open() !== "stated" && s.hidden)} data-perf="stated-why" role="note">
-          {src().coded === 0
-            ? "The description or an issue says so; the analysis found no code that shows it."
-            : "The description or an issue says these; the analysis found no code that shows them."}
+        <p id="walk-stated-why" {...stylex.attrs(ui.p, ui.small, ui.muted, !(why() || open() === "stated") && s.hidden)} data-perf="stated-why" role="note">
+          The description or an issue says {src().coded ? "these" : "so"}; the analysis found no code that shows {src().coded ? "them" : "it"}.
         </p>
       </Show>
       <Show when={props.walked.built}>
@@ -331,9 +292,9 @@ export function PrWalk(props: { changes: Element; rest: Element }) {
             <NextList title="Its purposes, in order" rows={p().tops.map((q) => purposeRow(p(), q))} />
             <Show when={unclaimed() > 0}>
               <p {...stylex.attrs(ui.p, s.gap)}>
-                <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} data-perf="to-unclaimed" onClick={() => nav.select({ kind: "unclaimed" })}>
+                <Pick to={{ kind: "unclaimed" }} accent perf="to-unclaimed">
                   {unclaimed()} changed {unclaimed() === 1 ? "part serves" : "parts serve"} no purpose ›
-                </button>
+                </Pick>
               </p>
             </Show>
             <Conflicts list={p().conflictsAt({ kind: "pr" })} />
@@ -407,7 +368,7 @@ export function PurposeWalk(props: { id: string; reference: Element }) {
   );
 }
 
-/** One rule: its text, its scope muted, and the result of its check; how it was checked folded under it. */
+/** One rule: its text, its scope muted, and the result of its check; how it was checked opens under it. */
 function RuleRow(props: { r: Rule }) {
   const nav = useNav();
   const m = () => nav.model();
@@ -442,12 +403,12 @@ function RuleRow(props: { r: Rule }) {
           <span {...stylex.attrs(ui.muted)}> · {ck().undetermined} not determined</span>
         </Show>
       </p>
-      <Fold nested summary={<span {...stylex.attrs(ui.muted, ui.small)}>How it was checked</span>} perf="rule-how">
+      <Reveal line={<span {...stylex.attrs(ui.muted, ui.small)}>How it was checked</span>} perf="rule-how">
         <p {...stylex.attrs(ui.p, ui.small)} data-perf="rule-searched">
           {ck().searched}
         </p>
         <ClaimList m={m()} ids={props.r.sources} />
-      </Fold>
+      </Reveal>
     </li>
   );
 }
@@ -488,9 +449,9 @@ function InPurposes(props: { roles: Role[] }) {
                 >
                   <div {...stylex.attrs(s.roleHead)}>
                     <PurposeDot id={g.top} />
-                    <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent, s.strong)} onClick={() => nav.select({ kind: "purpose", ids: [g.top] })}>
-                      {p().byId.get(g.top)?.name ?? g.top}
-                    </button>
+                    <Pick to={{ kind: "purpose", ids: [g.top] }} accent>
+                      <strong>{p().byId.get(g.top)?.name ?? g.top}</strong>
+                    </Pick>
                   </div>
                   <For each={g.roles.filter((r) => r.purpose === g.top)}>
                     {(r) => (
@@ -505,9 +466,9 @@ function InPurposes(props: { roles: Role[] }) {
                       <For each={g.roles.filter((r) => r.purpose !== g.top)}>
                         {(r) => (
                           <li data-perf="sub-role" data-id={r.purpose}>
-                            <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={() => nav.select({ kind: "purpose", ids: [r.purpose] })}>
+                            <Pick to={{ kind: "purpose", ids: [r.purpose] }} accent>
                               {p().byId.get(r.purpose)?.name ?? r.purpose}
-                            </button>
+                            </Pick>
                             <p {...stylex.attrs(ui.p, s.roleLine)} data-perf="role">
                               {r.role}
                               {via(r)}
@@ -587,8 +548,8 @@ export function PartWalk(props: { n: Node; reference: Element }) {
 
 // ---- A line ------------------------------------------------------------------------------------
 
-const WHEN = { runtime: "At run time", build: "At build time", test: "In tests" } as const;
-const DIRECTION = { forward: "from the caller to the callee", back: "back to the caller", both: "both ways" } as const;
+export const WHEN = { runtime: "At run time", build: "At build time", test: "In tests" } as const;
+export const DIRECTION = { forward: "from the caller to the callee", back: "back to the caller", both: "both ways" } as const;
 
 export function LineWalk(props: { edges: Edge[]; reference: Element }) {
   const nav = useNav();
@@ -627,18 +588,18 @@ export function LineWalk(props: { edges: Edge[]; reference: Element }) {
                       fallback={
                         <Show when={d.node != null && m().nodes.has(d.node) ? d.node : undefined} fallback={d.text}>
                           {(id) => (
-                            <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={() => nav.select(part(id()))}>
+                            <Pick to={part(id())} accent>
                               {d.text}
-                            </button>
+                            </Pick>
                           )}
                         </Show>
                       }
                     >
                       {(id) => (
-                        <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={() => nav.select({ kind: "purpose", ids: [id()] })}>
+                        <Pick to={{ kind: "purpose", ids: [id()] }} accent>
                           <PurposeDot id={id()} />
                           {d.text}
-                        </button>
+                        </Pick>
                       )}
                     </Show>
                   </>
@@ -733,7 +694,6 @@ export function ConflictWalk(props: { id: string }) {
 const s = stylex.create({
   top: { gap: 4, display: "flex", flexDirection: "column" },
   trail: { alignItems: "baseline", columnGap: 2, display: "flex", flexWrap: "wrap", fontSize: 12, },
-  came: { alignSelf: "flex-start", fontSize: 12.5, fontWeight: 600 },
   walk: { marginTop: 10 },
   para: { margin: 0, fontSize: 14, lineHeight: 1.55, overflowWrap: "anywhere" },
   chip: {
@@ -755,18 +715,7 @@ const s = stylex.create({
     whiteSpace: "nowrap",
   },
   chipOn: { borderColor: colors.accent, backgroundColor: { default: colors.selected, ":hover": colors.selected }, color: colors.accent },
-  stated: { color: colors.warn, cursor: "help", fontSize: 12.5, fontStyle: "italic", whiteSpace: "nowrap" },
-  onlyStated: {
-    font: "inherit",
-    padding: 0,
-    borderWidth: 0,
-    textDecoration: { default: "none", ":hover": "underline" },
-    backgroundColor: "transparent",
-    color: colors.muted,
-    cursor: "pointer",
-    fontSize: 12.5,
-    whiteSpace: "nowrap",
-  },
+  stated: { color: colors.warn, fontStyle: "italic" },
   hidden: { display: "none" },
   gap: { marginTop: 10 },
   note: { marginBottom: 6 },
@@ -797,7 +746,6 @@ const s = stylex.create({
   role: { lineHeight: 1.45 },
   roleHead: { alignItems: "baseline", display: "flex" },
   roleLine: { marginInlineStart: 14 },
-  strong: { fontWeight: 650 },
   subRoles: { gap: 6, paddingInlineStart: 14, marginTop: 4, },
   fact: { gap: 8, alignItems: "baseline", display: "flex", lineHeight: 1.45 },
   facts: { margin: 0, gap: "4px 12px", display: "grid", gridTemplateColumns: "max-content 1fr", marginTop: 12 },

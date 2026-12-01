@@ -7,6 +7,8 @@ import * as stylex from "@stylexjs/stylex";
 import { createSignal, Show, type Element } from "solid-js";
 import type { Change } from "../bindings/analysis";
 import { colors, fonts } from "../tokens.stylex";
+import { useNav } from "./nav";
+import type { Sel } from "./state";
 
 /** `owner/name` for a GitHub URL, each part encoded. */
 export function repoPath(repo: string): string {
@@ -53,11 +55,11 @@ export function ChangeWord(props: { change: Change }) {
  * A fold: its summary always, its content only from the first time it's opened (and kept after,
  * so a fold closed and opened again keeps what it loaded).
  */
-export function Fold(props: { summary: Element; children: Element; open?: boolean; perf?: string; nested?: boolean }) {
+export function Fold(props: { summary: Element; children: Element; open?: boolean; perf?: string }) {
   const [opened, setOpened] = createSignal(props.open ?? false);
   return (
     <details
-      {...stylex.attrs(ui.fold, props.nested && ui.foldNested)}
+      {...stylex.attrs(ui.fold)}
       open={props.open}
       data-perf={props.perf}
       onToggle={(e) => {
@@ -72,37 +74,48 @@ export function Fold(props: { summary: Element; children: Element; open?: boolea
   );
 }
 
+/** A pick: selects what it names (undefined: the PR), in the accent colour with `accent`. */
+export function Pick(props: { to: Sel | undefined; children: Element; accent?: boolean; perf?: string }) {
+  const nav = useNav();
+  return (
+    <button type="button" {...stylex.attrs(ui.pick, props.accent && ui.pickAccent)} data-perf={props.perf} onClick={() => nav.select(props.to)}>
+      {props.children}
+    </button>
+  );
+}
+
 /**
  * A row that opens what's under it in place: its line a button (`aria-expanded`), what it opens
  * mounted only while open, flat below it, with no fold marker of its own. `aside` sits beside the
- * line, outside the button (a control of its own, such as "used by"). `indent`: what it opens is
- * one step in, under the line's text (a row whose own rows open in place in turn, never further in).
+ * line, outside the button (a control of its own, such as "used by"). A row it opens that opens
+ * in turn does so flush under its own line: never a step further in.
  */
-export function Reveal(props: { line: Element; children: Element; perf?: string; aside?: Element; label?: string; indent?: boolean }) {
+export function Reveal(props: { line: Element; children: Element; perf?: string; aside?: Element }) {
   const [open, setOpen] = createSignal(false);
   return (
     <>
-      <div {...stylex.attrs(ui.revealRow)}>
-        <button
-          type="button"
-          {...stylex.attrs(ui.reveal, open() && ui.revealOn)}
-          aria-expanded={open() ? "true" : "false"}
-          aria-label={props.label}
-          data-perf={props.perf}
-          onClick={() => setOpen(!open())}
-        >
+      <div {...stylex.attrs(ui.row)}>
+        <button type="button" {...stylex.attrs(ui.pick, rv.line)} aria-expanded={open() ? "true" : "false"} data-perf={props.perf} onClick={() => setOpen(!open())}>
           {props.line}
         </button>
         {props.aside}
       </div>
       <Show when={open()}>
-        <div {...stylex.attrs(ui.revealBody, props.indent && ui.revealIndent)} data-perf={props.perf && `${props.perf}-open`}>
+        <div {...stylex.attrs(rv.body)}>
           {props.children}
         </div>
       </Show>
     </>
   );
 }
+
+// The reveal's own: local, so its uses compile to class names.
+const rv = stylex.create({
+  // A pick that grows to the row's room, its aside after it.
+  line: { flexBasis: 0, flexGrow: 1, lineHeight: 1.4 },
+  // Flat: no box, no rule, no marker; under its line.
+  body: { gap: 6, paddingBlock: 4, display: "flex", flexDirection: "column", marginBottom: 4 },
+});
 
 export const ui = stylex.create({
   h2: { margin: 0, fontSize: 16, fontWeight: 650, lineHeight: 1.3, overflowWrap: "anywhere" },
@@ -158,29 +171,7 @@ export const ui = stylex.create({
     fontWeight: 600,
     height: 24,
   },
-  revealRow: { gap: 6, alignItems: "baseline", display: "flex" },
-  reveal: {
-    font: "inherit",
-    borderRadius: 4,
-    borderWidth: 0,
-    marginInline: -4,
-    paddingBlock: 2,
-    paddingInline: 4,
-    backgroundColor: { default: "transparent", ":hover": colors.hover },
-    color: colors.fg,
-    cursor: "pointer",
-    flexGrow: 1,
-    lineHeight: 1.4,
-    overflowWrap: "anywhere",
-    textAlign: "start",
-    minWidth: 0,
-  },
-  revealOn: { backgroundColor: { default: colors.hover, ":hover": colors.hover } },
-  // Flat: no box, no rule, no marker; under its line, as far in as the line's text.
-  revealBody: { gap: 6, paddingBlock: 4, display: "flex", flexDirection: "column", marginBottom: 4 },
-  revealIndent: { paddingInlineStart: 16 },
   fold: { marginTop: 4 },
-  foldNested: { marginInlineStart: 2 },
   summary: { cursor: "pointer", lineHeight: 1.4, overflowWrap: "anywhere" },
   foldBody: {
     gap: 6,
