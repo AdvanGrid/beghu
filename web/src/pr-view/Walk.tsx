@@ -36,7 +36,7 @@ import { line, part, useNav } from "./nav";
 import { issueLabel, lineWalk, partWalk, purposesOf, sourcesOf, type Purposes, type Role, type Walked } from "./purposes";
 import { PurposeDot } from "./PurposeDot";
 import { sameSel, type Sel } from "./state";
-import { Fold, Mark, Pick, Reveal, ui } from "./ui";
+import { Cue, Fold, Mark, Pick, Reveal, ui } from "./ui";
 
 /** A crumb of the trail: what it names and where it goes (undefined: the PR). */
 interface Crumb {
@@ -157,7 +157,8 @@ export function WalkText(props: { walked: Walked }) {
             onFocus={() => setWhy(true)}
             onBlur={() => setWhy(false)}
           >
-            {src().coded ? `${src().stated.length} ${src().stated.length === 1 ? "claim" : "claims"} only stated ›` : "Stated, not found in code"}
+            {src().coded ? `${src().stated.length} ${src().stated.length === 1 ? "claim" : "claims"} only stated` : "Stated, not found in code"}
+            <Cue open={open() === "stated"} />
           </button>
         </Show>
       </p>

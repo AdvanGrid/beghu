@@ -85,8 +85,20 @@ export function Pick(props: { to: Sel | undefined; children: Element; accent?: b
 }
 
 /**
- * A row that opens what's under it in place: its line a button (`aria-expanded`), what it opens
- * mounted only while open, flat below it, with no fold marker of its own. `aside` sits beside the
+ * Whether what a control opens is open, muted, as the conflict rows say it: › closed, ⌄ open;
+ * after a no-break space, so it never wraps onto a line of its own.
+ */
+export function Cue(props: { open: boolean }) {
+  return (
+    <span {...stylex.attrs(ui.muted)} aria-hidden="true">
+      {props.open ? "\u00a0⌄" : "\u00a0›"}
+    </span>
+  );
+}
+
+/**
+ * A row that opens what's under it in place: its line a button (`aria-expanded`) ending in its
+ * `Cue`, what it opens mounted only while open, flat below it. `aside` sits beside the
  * line, outside the button (a control of its own, such as "used by"). A row it opens that opens
  * in turn does so flush under its own line: never a step further in.
  */
@@ -97,6 +109,7 @@ export function Reveal(props: { line: Element; children: Element; perf?: string;
       <div {...stylex.attrs(ui.row)}>
         <button type="button" {...stylex.attrs(ui.pick, rv.line)} aria-expanded={open() ? "true" : "false"} data-perf={props.perf} onClick={() => setOpen(!open())}>
           {props.line}
+          <Cue open={open()} />
         </button>
         {props.aside}
       </div>

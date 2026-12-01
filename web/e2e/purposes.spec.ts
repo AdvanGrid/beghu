@@ -134,9 +134,10 @@ test("The PR's walkthrough: its top, the walk with its chips and Stated, not fou
   expect(await p.locator('[data-perf="stated-why"]').boundingBox()).toBeNull();
   await few.hover();
   await expect(p.locator('[data-perf="stated-why"]')).toHaveText("The description or an issue says these; the analysis found no code that shows them.");
-  // It opens those claims, each with what it says and its quote.
+  // It opens those claims, each with what it says and its quote; its cue says it's open.
   await few.click();
   await expect(few).toHaveAttribute("aria-expanded", "true");
+  await expect(few).toHaveText("1 claim only stated ⌄");
   const box = p.locator('[data-perf="source-box"][data-kind="stated"]');
   await expect(box.locator('[data-perf="source-claim"]')).toHaveCount(1);
   await expect(box.locator('[data-perf="source-claim"]')).toContainText(claimOf(V2, onlyStated[0]).text);
@@ -383,7 +384,7 @@ test("Stated, not found in code: only when no claim behind the walk has code evi
   await expect(text.locator('[data-perf="source-chip"]')).toHaveText(["PR"]);
   await expect(text.locator('[data-perf="only-stated"]')).toHaveCount(0);
   const stated = text.locator('[data-perf="stated"]');
-  await expect(stated).toHaveText("Stated, not found in code");
+  await expect(stated).toHaveText("Stated, not found in code ›");
   await expect(p.locator('[data-perf="stated-why"]')).toBeHidden();
   await stated.focus();
   await expect(p.locator('[data-perf="stated-why"]')).toHaveText("The description or an issue says so; the analysis found no code that shows it.");
@@ -645,6 +646,14 @@ test("A shared cause's group comes first, its questions each with two rows; a st
   await expect(card.locator("details")).toHaveCount(0);
   expect(await card.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("none");
   await expect(card.locator('[data-perf="conflict-question"]')).toHaveText(a.conflicts.map((c: Json) => c.question));
+  // Its questions are a level under the cause's heading.
+  await expect(card.locator('[data-perf="conflict"] > h5 [data-perf="conflict-question"]')).toHaveCount(a.conflicts.length);
+  // A cause's claim opens in place, its cue turning.
+  const line = card.locator('[data-perf="cause"] [data-perf="claim"] button').first();
+  await expect(line).toHaveText(/›$/);
+  await line.click();
+  await expect(line).toHaveText(/⌄$/);
+  await line.click();
   await expect(card.locator('[data-perf="conflict-kind"]')).toHaveText(a.conflicts.map(() => "stated vs code"));
   const issueSide = a.conflicts.flatMap((c: Json) => [c.a, c.b]).find((s: Json) => s.who === "issue");
   const ev = claimOf(a, issueSide.claims[0]).evidence.find((e: Json) => e.kind === "issue");
@@ -729,6 +738,17 @@ test("Purpose vs purpose: both rows name a purpose with its dot", async ({ conte
   const name = (id: string) => a.purposes.find((q: Json) => q.id === id).name;
   await expect(card.locator('[data-perf="conflict-who"]')).toHaveText([name(k.a.purpose), name(k.b.purpose)]);
   await expect(card.locator('[data-perf="conflict-who"] [data-perf="purpose-dot"]')).toHaveCount(2);
+  // A lone conflict's question is a heading of its own level.
+  await expect(card.locator('[data-perf="conflict"] > h4 [data-perf="conflict-question"]')).toHaveCount(1);
+  // Two purposes with the same name: each still names its own.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await serve(page, "conflict-purpose-purpose", (x) => {
+    const c = x.conflicts.find((y: Json) => y.id === k.id);
+    x.purposes.find((q: Json) => q.id === c.b.purpose).name = x.purposes.find((q: Json) => q.id === c.a.purpose).name;
+  });
+  await open(page);
+  const shown = await card.locator('[data-perf="conflict-who"] > span').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width > 1));
+  expect(shown).toEqual([true, true]);
 });
 
 test("A line between two closed blocks that serve the place is drawn, though only parts inside them that serve nothing meet", async ({ context }) => {

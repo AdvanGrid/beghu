@@ -5,18 +5,19 @@
 //   purpose", "purpose vs code outside the diff"); then its sides as a two-column comparison, who
 //   says it on the left (the purpose with its dot, "PR description", "#N", "The code", "Code
 //   outside the diff"), the few-word answer (`says`) on the right, larger, the answers aligned. A
-//   source is named once per question: a second side from the same source leaves its name to the
-//   first (screen readers still hear it).
+//   source is named once per question: a second side from the same source (the same purpose,
+//   the same issue) leaves its name to the first (screen readers still hear it).
 // - Opening a side shows, flat below it, the whole fact (`text`) and its source: the quotes (not
 //   naming again the source the side names), or the claims. A purpose's side adds "Go to the
 //   purpose ›"; code outside the diff lists its first break sites with their evidence, then "and N
 //   more", with the search that found them.
 // - Hovering a question (or a shared cause) lights everything it touches on the canvas.
 // - Conflicts with the same cause form one group: the cause as a heading with its claims, then
-//   each question, flat. Cause groups come first, then lone conflicts, each in reading order
+//   each question, flat, a level under it (h5 under the cause's h4). Cause groups come first, then lone conflicts, each in reading order
 //   (purposes.ts `cards`).
 import * as stylex from "@stylexjs/stylex";
 import { createSignal, For, Show } from "solid-js";
+import { Dynamic } from "@solidjs/web";
 import type { Conflict, ConflictKind, Side } from "../bindings/analysis";
 import { colors, fonts } from "../tokens.stylex";
 import { useLight } from "./canvas/store";
@@ -79,25 +80,26 @@ function ConflictGroup(props: { card: Card }) {
           </div>
         )}
       </Show>
-      <For each={conflicts()}>{(k) => <Question k={k} />}</For>
+      <For each={conflicts()}>{(k) => <Question k={k} sub={!!cause()} />}</For>
     </section>
   );
 }
 
-function Question(props: { k: Conflict }) {
+/** A question; `sub`, under its shared cause's heading. */
+function Question(props: { k: Conflict; sub: boolean }) {
   const nav = useNav();
   const [open, setOpen] = createSignal<"a" | "b">();
   const toggle = (x: "a" | "b") => setOpen(open() === x ? undefined : x);
   // The second side names its source only when the first didn't name the same one.
-  const same = () => who(nav.model(), props.k.a) === who(nav.model(), props.k.b);
+  const same = () => source(nav.model(), props.k.a) === source(nav.model(), props.k.b);
   return (
     <div {...stylex.attrs(s.question)} data-perf="conflict" data-id={props.k.id}>
-      <h4 {...stylex.attrs(s.asked)}>
+      <Dynamic component={props.sub ? "h5" : "h4"} {...stylex.attrs(s.asked)}>
         <span data-perf="conflict-question">{props.k.question}</span>{" "}
         <span {...stylex.attrs(ui.chip)} data-perf="conflict-kind">
           {CONFLICT_KIND[props.k.kind]}
         </span>
-      </h4>
+      </Dynamic>
       <div {...stylex.attrs(s.sides)}>
         <Row k={props.k} side={props.k.a} named open={open() === "a"} toggle={() => toggle("a")} />
         <Row k={props.k} side={props.k.b} named={!same()} open={open() === "b"} toggle={() => toggle("b")} />
@@ -105,6 +107,12 @@ function Question(props: { k: Conflict }) {
     </div>
   );
 }
+
+/** The issue an issue's side quotes, `owner/repo#N`, if the graph says. */
+const issueOf = (m: Model, side: Side) => side.claims.flatMap((id) => m.stubs.get(id)?.issues ?? [])[0];
+
+/** Which source says it: its kind, and which purpose or issue. */
+const source = (m: Model, side: Side) => `${side.who} ${side.who === "purpose" ? side.purpose : side.who === "issue" ? issueOf(m, side) : ""}`;
 
 /** Who says it, in a word or two. */
 function who(m: Model, side: Side): string {
@@ -114,7 +122,7 @@ function who(m: Model, side: Side): string {
     case "description":
       return "PR description";
     case "issue": {
-      const ref = side.claims.flatMap((id) => m.stubs.get(id)?.issues ?? [])[0];
+      const ref = issueOf(m, side);
       return ref ? issueLabel(m, ref) : "An issue";
     }
     case "code":
