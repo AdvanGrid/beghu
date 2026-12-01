@@ -23,15 +23,26 @@ import { createMemo, Errored, For, Loading, Show, type Element } from "solid-js"
 import type { Carried, CarriedCause, Edge, FacetAssignment, Node, Question } from "../bindings/analysis";
 import { claimCount, ClaimList, useEvidencePaths } from "./claims";
 import type { Model } from "./model";
-import { line, part, selOf, useNav } from "./nav";
+import { line, NavContext, part, selOf, useNav, type Nav } from "./nav";
 import { hiddenBy, parseLines, type Sel } from "./state";
 import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, ui } from "./ui";
 import { colors } from "../tokens.stylex";
 import { touched } from "./canvas/look";
 import { useCanvas, useLight, type Stepping } from "./canvas/store";
-import { ConflictWalk, LineWalk, PartWalk, PrWalk, PurposeWalk, UnclaimedWalk } from "./Walk";
+import { CameFrom, ConflictWalk, LineWalk, PartWalk, PrWalk, PurposeWalk, UnclaimedWalk } from "./Walk";
 
 export function Panel(props: { note?: string; dismiss: () => void }) {
+  const outer = useNav();
+  // Every pick in the panel follows a link: the place it lands on offers the way back (`CameFrom`).
+  const nav: Nav = { ...outer, select: (to) => outer.select(to, true), walk: (path, to, replace) => outer.walk(path, to, replace, true) };
+  return (
+    <NavContext value={nav}>
+      <PanelBody note={props.note} dismiss={props.dismiss} />
+    </NavContext>
+  );
+}
+
+function PanelBody(props: { note?: string; dismiss: () => void }) {
   const nav = useNav();
   const c = useCanvas();
   return (
@@ -95,7 +106,26 @@ function Stepper(props: { st: Stepping }) {
   );
 }
 
+/**
+ * A place's panel: the walkthrough's places (and several parts or purposes) say where the reader
+ * came from themselves; the rest, above them.
+ */
 function Place(props: { sel: Sel }) {
+  const k = props.sel.kind;
+  const walked = k === "part" || k === "line" || k === "purpose" || k === "conflict" || k === "unclaimed";
+  return (
+    <>
+      <Show when={!walked}>
+        <div {...stylex.attrs(s.came)}>
+          <CameFrom />
+        </div>
+      </Show>
+      <PlaceBody sel={props.sel} />
+    </>
+  );
+}
+
+function PlaceBody(props: { sel: Sel }) {
   const nav = useNav();
   const m = () => nav.model();
   const sel = props.sel;
@@ -441,6 +471,9 @@ const KIND: Record<string, string> = {
 function PartsPanel(props: { nodes: Node[] }) {
   return (
     <div data-perf="parts-panel">
+      <div {...stylex.attrs(s.came)}>
+        <CameFrom />
+      </div>
       <p {...stylex.attrs(ui.p, ui.muted)}>{props.nodes.length} parts, selected together</p>
       <ul {...stylex.attrs(ui.list, s.gap)}>
         <For each={props.nodes}>
@@ -487,7 +520,7 @@ function PartPanel(props: { n: Node }) {
           )}
         </Show>
       </p>
-      <h2 {...stylex.attrs(ui.h2)}>{n.name}</h2>
+      {/* The walkthrough's title above names it already. */}
       <p {...stylex.attrs(ui.p, s.gap)}>{n.summary}</p>
       <Show when={n.drawn}>
         <p {...stylex.attrs(ui.p, ui.muted, ui.small, s.gap)} data-perf="partly-drawn">
@@ -981,6 +1014,9 @@ function PurposesPanel(props: { ids: string[] }) {
   const m = () => nav.model();
   return (
     <div data-perf="purposes-panel">
+      <div {...stylex.attrs(s.came)}>
+        <CameFrom />
+      </div>
       <p {...stylex.attrs(ui.p, ui.muted)}>{props.ids.length} purposes, selected together</p>
       <ul {...stylex.attrs(ui.list, s.gap)}>
         <For each={props.ids}>
@@ -1144,6 +1180,7 @@ function BoundaryPanel(props: { id: string }) {
 
 const s = stylex.create({
   panel: { padding: 16, fontSize: 13 },
+  came: { display: "flex", marginBottom: 8 },
   stepper: { borderRadius: 6, paddingBlock: 4, paddingInline: 6, alignItems: "center", backgroundColor: colors.bgRaised, marginBottom: 12 },
   // The "used by" row, kept lit while its users are stepped through.
   stepRow: { borderRadius: 4, paddingInline: 4, backgroundColor: colors.selected, textAlign: "start" },

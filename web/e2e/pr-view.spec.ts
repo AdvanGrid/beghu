@@ -201,7 +201,9 @@ test("A part's panel: questions to evidence, what it does and who uses it, how i
   await open(page, `?sel=part:${node.id}`);
   await reference(page);
   const p = panel(page).locator('[data-perf="part-panel"]');
-  await expect(p.locator("h2")).toHaveText(node.name);
+  // The walkthrough's title names it; its reference doesn't again.
+  await expect(panel(page).locator('[data-perf="walk-title"]')).toHaveText(node.name);
+  await expect(p.locator("h2")).toHaveCount(0);
   await expect(p).toContainText(node.summary);
 
   // A question: its answer, then its claims, each one fold down to its evidence.

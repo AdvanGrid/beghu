@@ -100,7 +100,8 @@ test("The PR's walkthrough: its top, the walk with its chips and Stated, not fou
   const page = await signIn(context);
   await open(page);
   const p = panel(page);
-  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText(`#${V2.pr.number}`);
+  // No trail at the top: the title names the place, and nothing is above it.
+  await expect(p.locator('[data-perf="walk-trail"]')).toHaveCount(0);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText(`The whole PR · ${tops.length} purposes`);
   await expect(p.locator('[data-perf="walk-title"]')).toHaveText(V2.pr.title);
   // One paragraph: intro, journey, destination; then the chips, one per kind of source.
@@ -295,7 +296,9 @@ test("A part's walkthrough: its purposes by top-level purpose, What it now does,
   await open(page, `?sel=part:${n.id}`);
   const p = panel(page);
   const served = tops.filter((t: Json) => V2.purposes.filter((q: Json) => q.id === t.id || q.parent === t.id).some((q: Json) => q.serves.some((s: Json) => s.node === n.id || s.node.startsWith(`${n.id}.`))));
-  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText(`#191 › ${n.name}`);
+  // The trail is the part's parents, never the part itself: its title names it.
+  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText("#191");
+  await expect(p.locator('[data-perf="walk-title"]')).toHaveText(n.name);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText(`Part · ${served.length} purposes`);
   await expect(p.locator('[data-perf="walk-text"]')).toContainText(`${n.walk.intro} ${n.walk.journey} ${n.walk.destination}`);
   await expect(p.locator('[data-perf="walk-built"]')).toHaveCount(0);
@@ -336,6 +339,61 @@ test("A part's walkthrough: its purposes by top-level purpose, What it now does,
   await open(page, `?sel=part:${none.id}`);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText("Part · 0 purposes");
   await expect(p.locator('[data-perf="in-none"]')).toHaveText("None: the PR's purposes don't pass through it.");
+});
+
+test("A link followed in the panel says where it came from: ← back there, as the browser's Back, after a reload too; a plain link once another entry is between", async ({ context }) => {
+  const page = await signIn(context);
+  const at = tops[1];
+  await open(page, `?sel=${at.id}`);
+  const p = panel(page);
+  const came = p.locator('[data-perf="came-from"]');
+  // Opened from a URL: nowhere to go back to.
+  await expect(came).toHaveCount(0);
+  // A journey row lands on a part: the code path's trail stays, and the way back is above it.
+  const row = p.locator('[data-perf="walk-next"] [data-perf="next-row"]').first();
+  await row.click();
+  await expect.poll(() => selOf(page)).toMatch(/^part:/);
+  const landed = selOf(page);
+  await expect(came).toHaveText(`← ${at.name}`);
+  await expect(came.locator('[data-perf="purpose-dot"]')).toHaveAttribute("data-colour", "1");
+  await expect(p.locator('[data-perf="walk-trail"] [data-perf="crumb"]').first()).toHaveText("#191");
+  // It's kept in the history entry: a reload keeps it.
+  await page.reload();
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await expect(came).toHaveText(`← ${at.name}`);
+  // The entry before is the purpose: ← is the browser's Back, so Forward returns to the part.
+  await came.click();
+  await expect.poll(() => selOf(page)).toBe(at.id);
+  await expect(came).toHaveCount(0);
+  await page.goForward();
+  await expect.poll(() => selOf(page)).toBe(landed);
+  await expect(came).toHaveText(`← ${at.name}`);
+  // Another entry between (a tab switch keeps the panel and its way back): ← is a link to the
+  // purpose, a new entry, so Back returns to the part on Path.
+  await page.locator('[data-perf="tab-path"]').click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("path");
+  await came.click();
+  await expect.poll(() => selOf(page)).toBe(at.id);
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(landed);
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("path");
+
+  // The trail already names where a link came from: no ← (the PR's purposes, from the PR).
+  await open(page);
+  await p.locator('[data-perf="walk-next"] [data-perf="next-row"]').first().click();
+  await expect.poll(() => selOf(page)).toBe(tops[0].id);
+  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText("#191");
+  await expect(came).toHaveCount(0);
+  // Up the trail to the PR: it says where it came from, as the PR has no trail.
+  await p.locator('[data-perf="crumb"]').first().click();
+  await expect.poll(() => selOf(page)).toBeNull();
+  await expect(came).toHaveText(`← ${tops[0].name}`);
+
+  // A pick on the canvas isn't a link followed in the panel: no ←.
+  await open(page, `?sel=${at.id}`, { fit: true });
+  await viewport(page).locator('[data-perf="block"]:not([hidden] *)').first().click();
+  await expect.poll(() => selOf(page)).toMatch(/^part:/);
+  await expect(came).toHaveCount(0);
 });
 
 test("A line's walkthrough: What flows, When, its purposes; a written walk with Needed by", async ({ context }) => {
@@ -382,7 +440,8 @@ test("v1's walkthrough: How it's built, the journey's stops, a sub-purpose's tra
   const sub = v1.purposes.find((x: Json) => x.parent);
   const parent = v1.purposes.find((x: Json) => x.id === sub.parent);
   await open(page, `?sel=${sub.id}`);
-  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText(`#191 › ${parent.name} › ${sub.name}`);
+  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText(`#191 › ${parent.name}`);
+  await expect(p.locator('[data-perf="walk-title"]')).toHaveText(sub.name);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText(`Sub-purpose · ${sub.kind}`);
   // A sub-purpose takes its parent's colour.
   const colour = String(v1.purposes.filter((x: Json) => !x.parent).indexOf(parent));

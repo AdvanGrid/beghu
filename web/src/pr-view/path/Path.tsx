@@ -321,22 +321,22 @@ export function Path(props: { shown: () => boolean }) {
 
   /** Each row's focusable element (a card's face, a note), by row key, while it's mounted. */
   const els = new Map<string, HTMLElement>();
-  /** Picks `pk` in column `k`: the trail cut there, the pick added, and what it names selected. */
+  /** Picks `pk` in column `k`: the trail cut there, the pick added, and what it names selected, as a followed link (`Nav.came`). */
   const pick = (k: number, pk: Pick) => {
     const t = untrack(out).trail;
     const next = { root: t.root, picks: [...t.picks.slice(0, k), pk] };
     const sel = selOfPick(pk);
     setSeen((s) => (s.has(seenId(pk)) ? s : new Set([...s, seenId(pk)])));
-    nav.walk(trailParam(next, sel), sel);
+    nav.walk(trailParam(next, sel), sel, false, true);
     // The new column comes into view, and focus moves to its first card.
     queueMicrotask(() => requestAnimationFrame(() => revealColumn(k + 1, true)));
   };
-  /** Back to crumb `i` (0: the root): the trail cut there, and what it names selected. */
+  /** Back to crumb `i` (0: the root): the trail cut there, and what it names selected, as a followed link. */
   const cut = (i: number) => {
     const t = untrack(out).trail;
     const kept = t.picks.slice(0, i);
     const sel = i === 0 ? selOfRoot(t.root) : selOfPick(kept[i - 1]!);
-    nav.walk(trailParam({ root: t.root, picks: kept }, sel), sel);
+    nav.walk(trailParam({ root: t.root, picks: kept }, sel), sel, false, true);
     queueMicrotask(() => requestAnimationFrame(() => revealColumn(i)));
   };
   /** Column `k`'s first card into view; `focus`, focus on it too. */

@@ -2,10 +2,11 @@
 // purpose or sub-purpose, a part, a line and the unclaimed parts, the panel reads as a walk
 // through the PR's purposes. A step, a boundary and a group keep their reference panels.
 //
-// - Top, everywhere: a trail back up (the PR › purpose › sub-purpose, or the part's parents), a
-//   kind line ("The whole PR · 4 purposes", "Purpose · feature", "Sub-purpose · process",
-//   "Part · 2 purposes" counting top-level purposes, "Connection") and the title, a purpose's
-//   with its dot.
+// - Top, everywhere: where the reader came from, when they followed a link here ("← ‹place›",
+//   `CameFrom`), unless the trail names it already; a trail back up (the PR › purpose, or the
+//   part's parents; the place itself isn't in it, its title names it), a kind line ("The whole
+//   PR · 4 purposes", "Purpose · feature", "Sub-purpose · process", "Part · 2 purposes" counting
+//   top-level purposes, "Connection") and the title, a purpose's with its dot.
 // - The walk: intro, journey and destination as one paragraph, its source chips at the end, one
 //   per kind (`PR`, `#N`, `code ×n`, counted from the graph's stubs before the claims arrive),
 //   then "Stated, not found in code" when a claim behind it rests only on what the description
@@ -25,57 +26,109 @@ import * as stylex from "@stylexjs/stylex";
 import { createSignal, For, Show, type Element } from "solid-js";
 import type { BuiltKind, Edge, Node, Purpose, Rule, Walk } from "../bindings/analysis";
 import { colors } from "../tokens.stylex";
-import { useLight } from "./canvas/store";
+import { useCanvas, useLight } from "./canvas/store";
 import { ClaimList, SourceBox } from "./claims";
 import { Conflicts } from "./Conflicts";
 import type { Model } from "./model";
 import { line, part, useNav } from "./nav";
 import { issueLabel, lineWalk, partWalk, purposesOf, sourcesOf, type Purposes, type Role, type Walked } from "./purposes";
 import { PurposeDot } from "./PurposeDot";
-import type { Sel } from "./state";
+import { sameSel, type Sel } from "./state";
 import { Fold, Mark, ui } from "./ui";
 
-/** A crumb of the trail: what it names and where it goes (none: here). */
+/** A crumb of the trail: what it names and where it goes (undefined: the PR). */
 interface Crumb {
   label: string;
-  to?: Sel | "pr";
+  to: Sel | undefined;
   purpose?: string;
 }
 
-/** The top of every place: the trail, the kind line and the title. */
+/** A place's name, as "← ‹place›" says it; undefined if this analysis doesn't have it. */
+function placeName(m: Model, groups: (id: string) => string | undefined, sel: Sel | undefined): string | undefined {
+  if (!sel) return "The whole PR";
+  switch (sel.kind) {
+    case "purpose": {
+      const ps = sel.ids.map((id) => m.purposes.get(id));
+      if (ps.some((x) => !x)) return undefined;
+      return ps.length === 1 ? ps[0]!.name : `${ps.length} purposes`;
+    }
+    case "part":
+      if (sel.ids.some((id) => !m.nodes.has(id))) return undefined;
+      return sel.ids.length === 1 ? m.name(sel.ids[0]!) : `${sel.ids.length} parts`;
+    case "line": {
+      const e = sel.ids.length === 1 ? m.edges.get(sel.ids[0]!) : undefined;
+      if (sel.ids.some((id) => !m.edges.has(id))) return undefined;
+      return e ? `${m.name(e.from)} → ${m.name(e.to)}` : `${sel.ids.length} connections`;
+    }
+    case "conflict":
+      return m.conflicts.get(sel.id)?.question;
+    case "step": {
+      const sc = m.scenarios.get(sel.scenario);
+      return sc && sc.steps[sel.n - 1] ? `${sc.title} · step ${sel.n}` : undefined;
+    }
+    case "group":
+      return groups(sel.id);
+    case "boundary":
+      return m.boundaries.get(sel.id)?.name;
+    case "unclaimed":
+      return "The parts that serve no purpose";
+  }
+}
+
+/** The purpose a selection names, if it names one. */
+const onePurpose = (sel: Sel | undefined) => (sel?.kind === "purpose" && sel.ids.length === 1 ? sel.ids[0] : undefined);
+
+/**
+ * "← ‹place›": where the reader came from, when they followed a link here (the panel's, Path's),
+ * and the way back there (`Nav.came`). Not when `skip` (the trail) already names it.
+ */
+export function CameFrom(props: { skip?: (Sel | undefined)[] }) {
+  const nav = useNav();
+  const c = useCanvas();
+  const came = () => {
+    const f = nav.came();
+    if (!f || props.skip?.some((x) => sameSel(x, f.sel))) return undefined;
+    const label = placeName(nav.model(), (id) => c.scene().groups.get(id)?.title, f.sel);
+    return label === undefined ? undefined : { ...f, label };
+  };
+  return (
+    <Show when={came()}>
+      {(f) => (
+        <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent, s.came)} data-perf="came-from" aria-label={`Back to ${f().label}, where you came from`} onClick={() => f().back()}>
+          {"← "}
+          <Show when={onePurpose(f().sel)}>{(id) => <PurposeDot id={id()} />}</Show>
+          {f().label}
+        </button>
+      )}
+    </Show>
+  );
+}
+
+/** The top of every place: where the reader came from, the trail, the kind line and the title. */
 function Top(props: { trail: Crumb[]; kind: string; title: Element; purpose?: string }) {
   const nav = useNav();
   return (
     <header {...stylex.attrs(s.top)} data-perf="walk-top">
-      <nav {...stylex.attrs(s.trail)} aria-label="Where you are" data-perf="walk-trail">
-        <For each={props.trail}>
-          {(t, i) => (
-            <>
-              <Show when={i() > 0}>
-                <span {...stylex.attrs(ui.muted)} aria-hidden="true">
-                  {" › "}
-                </span>
-              </Show>
-              <Show
-                when={t.to}
-                fallback={
-                  <span {...stylex.attrs(s.here)} aria-current="location">
-                    <Show when={t.purpose}>{(id) => <PurposeDot id={id()} />}</Show>
-                    {t.label}
+      <CameFrom skip={props.trail.map((t) => t.to)} />
+      <Show when={props.trail.length > 0}>
+        <nav {...stylex.attrs(s.trail)} aria-label="Where you are" data-perf="walk-trail">
+          <For each={props.trail}>
+            {(t, i) => (
+              <>
+                <Show when={i() > 0}>
+                  <span {...stylex.attrs(ui.muted)} aria-hidden="true">
+                    {" › "}
                   </span>
-                }
-              >
-                {(to) => (
-                  <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} data-perf="crumb" onClick={() => nav.select(to() === "pr" ? undefined : (to() as Sel))}>
-                    <Show when={t.purpose}>{(id) => <PurposeDot id={id()} />}</Show>
-                    {t.label}
-                  </button>
-                )}
-              </Show>
-            </>
-          )}
-        </For>
-      </nav>
+                </Show>
+                <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} data-perf="crumb" onClick={() => nav.select(t.to)}>
+                  <Show when={t.purpose}>{(id) => <PurposeDot id={id()} />}</Show>
+                  {t.label}
+                </button>
+              </>
+            )}
+          </For>
+        </nav>
+      </Show>
       <p {...stylex.attrs(ui.p, ui.muted, ui.small)} data-perf="walk-kind">
         {props.kind}
       </p>
@@ -87,8 +140,8 @@ function Top(props: { trail: Crumb[]; kind: string; title: Element; purpose?: st
   );
 }
 
-/** The PR's own crumb, first in every trail. */
-const prCrumb = (m: Model, here: boolean): Crumb => ({ label: `#${m.a.pr.number}`, to: here ? undefined : "pr" });
+/** The PR's own crumb, first in every trail but its own. */
+const prCrumb = (m: Model): Crumb => ({ label: `#${m.a.pr.number}`, to: undefined });
 
 /** A walk's paragraph, its chips, "Stated, not found in code", and the chip opened under it. */
 export function WalkText(props: { walked: Walked }) {
@@ -254,7 +307,7 @@ export function PrWalk(props: { changes: Element; rest: Element }) {
   const unclaimed = () => m().a.unclaimed.length;
   return (
     <div data-perf="walk-pr">
-      <Top trail={[prCrumb(m(), true)]} kind={n() ? `The whole PR · ${n()} ${n() === 1 ? "purpose" : "purposes"}` : "The whole PR · no purposes"} title={m().a.pr.title} />
+      <Top trail={[]} kind={n() ? `The whole PR · ${n()} ${n() === 1 ? "purpose" : "purposes"}` : "The whole PR · no purposes"} title={m().a.pr.title} />
       <Show
         when={m().a.unbacked}
         fallback={
@@ -302,9 +355,8 @@ export function PurposeWalk(props: { id: string; reference: Element }) {
   const q = () => p().byId.get(props.id)!;
   const sub = () => q().parent != null && p().byId.has(q().parent!);
   const trail = (): Crumb[] => [
-    prCrumb(m(), false),
+    prCrumb(m()),
     ...p().ancestors(props.id).map((a) => ({ label: p().byId.get(a)!.name, to: { kind: "purpose", ids: [a] } as Sel, purpose: a })),
-    { label: q().name, purpose: props.id },
   ];
   // The journey: its stops; without any written, its sub-purposes, then the parts that serve it.
   const stops = (): Next[] =>
@@ -470,7 +522,7 @@ export function PartWalk(props: { n: Node; reference: Element }) {
   const p = () => purposesOf(m());
   const n = props.n;
   const sys = () => m().system?.id;
-  const trail = (): Crumb[] => [prCrumb(m(), false), ...[...m().ancestors(n.id)].reverse().filter((x) => x !== sys()).map((x) => ({ label: m().nodes.get(x)?.name ?? x, to: part(x) })), { label: n.name }];
+  const trail = (): Crumb[] => [prCrumb(m()), ...[...m().ancestors(n.id)].reverse().filter((x) => x !== sys()).map((x) => ({ label: m().nodes.get(x)?.name ?? x, to: part(x) }))];
   const tops = () => p().servedBy(n.id).length;
   const kids = () => m().children.get(n.id) ?? [];
   return (
@@ -534,7 +586,7 @@ export function LineWalk(props: { edges: Edge[]; reference: Element }) {
   const sel = (): Sel => ({ kind: "line", ids: ids() });
   return (
     <div data-perf="walk-line">
-      <Top trail={[prCrumb(m(), false), { label: many() ? title() : e().label }]} kind={many() ? `Connection · ${props.edges.length} lines` : "Connection"} title={title()} />
+      <Top trail={[prCrumb(m())]} kind={many() ? `Connection · ${props.edges.length} lines` : "Connection"} title={title()} />
       <WalkText walked={lineWalk(m(), props.edges)} />
       <InPurposes roles={p().lineRoles(ids())} />
       <Show when={!many()}>
@@ -598,7 +650,7 @@ export function UnclaimedWalk() {
   const title = () => `${n()} changed ${n() === 1 ? "part serves" : "parts serve"} no purpose`;
   return (
     <div data-perf="unclaimed-panel">
-      <Top trail={[prCrumb(m(), false), { label: "Unclaimed" }]} kind="Changed parts no purpose names" title={title()} />
+      <Top trail={[prCrumb(m())]} kind="Changed parts no purpose names" title={title()} />
       <p {...stylex.attrs(ui.p, s.gap)}>Each changed part no purpose passes through, with why.</p>
       <ol {...stylex.attrs(s.next, s.gap)}>
         <For each={m().a.unclaimed.filter((u) => m().nodes.has(u.node))}>
@@ -653,7 +705,7 @@ export function ConflictWalk(props: { id: string }) {
       <Show when={k()} fallback={<p {...stylex.attrs(ui.p, ui.muted)}>This conflict isn't in this analysis.</p>}>
         {(x) => (
           <>
-            <Top trail={[prCrumb(m(), false), { label: "Conflict" }]} kind={`Conflict · ${x().touches.purposes.length} ${x().touches.purposes.length === 1 ? "purpose" : "purposes"}`} title={x().question} />
+            <Top trail={[prCrumb(m())]} kind={`Conflict · ${x().touches.purposes.length} ${x().touches.purposes.length === 1 ? "purpose" : "purposes"}`} title={x().question} />
             <Conflicts list={[x()]} />
             <NextList title="The purposes it touches" rows={x().touches.purposes.filter((id) => p().byId.has(id)).map((id) => purposeRow(p(), p().byId.get(id)!))} />
           </>
@@ -666,7 +718,7 @@ export function ConflictWalk(props: { id: string }) {
 const s = stylex.create({
   top: { gap: 4, display: "flex", flexDirection: "column" },
   trail: { alignItems: "baseline", columnGap: 2, display: "flex", flexWrap: "wrap", fontSize: 12, },
-  here: { color: colors.muted },
+  came: { alignSelf: "flex-start", fontSize: 12.5, fontWeight: 600 },
   walk: { marginTop: 10 },
   para: { margin: 0, fontSize: 14, lineHeight: 1.55, overflowWrap: "anywhere" },
   chip: {
