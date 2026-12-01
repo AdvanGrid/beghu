@@ -1,5 +1,6 @@
 // Diff mode (#194) in a real browser, through the server to Fake GitHub's `userContentEdits`:
-// turning it on (−1 → current, a reworded paragraph's words marked), stepping both ends by their
+// turning it on (−1 → current, a reworded paragraph's words marked), a list with an item
+// inserted (only that item and the changed words marked), stepping both ends by their
 // buttons and keys without crossing, folding unchanged runs, stepping through the changes, Edit
 // and another issue turning it off, a PR's description, a version deleted from the history, a
 // body never edited, and the history read failing in the post alone.
@@ -10,7 +11,7 @@
 // earlier versions, and every third item with three its middle one deleted. A fixture whose ids
 // change moves them. The failure test edits
 // an issue of its own on GitHub, and fails GitHub's GraphQL for everyone while it runs, so it runs
-// alone (`@alone`). The pending-edit test edits its own issue too. Runs with writes.spec.ts
+// alone (`@alone`). The pending-edit and list tests edit their own issues too. Runs with writes.spec.ts
 // (playwright.config.ts).
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -53,6 +54,13 @@ async function item(page: Page, repo: string, number: number, kind: "issue" | "p
   expect(claimId(d.id), `acme/${repo}#${number} is another test's`).toBe(true);
   return { owner: "acme", repo, number, kind, id: d.id };
 }
+
+/**
+ * An item the fixture's history seed passes over (crates/fake-github/src/history.rs, `seed`: those
+ * numbered 3, 8, 13, … up to 58), whose history is only what a test does to it. Deeper claims, as
+ * `--repeat-each` copies make, reach seeded ones.
+ */
+const unseeded = (r: Issue) => r.number % 5 !== 3 || r.number > 58;
 
 /** Opens `it` at its URL, then turns Diff on, and waits for the diff (or, with `shows`, that). */
 async function openDiff(page: Page, it: Where, shows = diff(page)): Promise<void> {
@@ -216,6 +224,15 @@ test("unchanged runs fold, one at a time or all; ↑ ↓ and n Shift+N step thro
   await expect(at).toHaveText(`2 / ${total}`);
   await page.keyboard.press("Shift+N");
   await expect(at).toHaveText(`1 / ${total}`);
+  // A step brings its change to the panel's middle, smoothly. The body scrolls on from there once
+  // it has landed: a scroll set while the step's is on its way cancels it from wherever it was,
+  // and 400 px on from the previous change is past the end of the diff.
+  await expect
+    .poll(async () => {
+      const [c, p] = [(await current.boundingBox())!, (await detail(page).boundingBox())!];
+      return Math.abs(c.y + c.height / 2 - (p.y + p.height / 2));
+    })
+    .toBeLessThanOrEqual(1);
   // The header sticks under the title bar while the body scrolls.
   await detail(page).evaluate((el) => (el.scrollTop += 400));
   await expect(page.locator('[data-perf="sticky-head"]')).toBeVisible();
@@ -271,6 +288,45 @@ test("a PR's description has Diff too, from its status row and its sticky title 
   await sticky.click();
   await expect(diff(page)).toHaveCount(0);
   await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a list with an item inserted pairs with its older version: only the new item and the reworded item's changed word are marked", async ({ page }) => {
+  // An issue of this test's own, edited on GitHub twice: the list, then the list with an item
+  // inserted before one reworded.
+  const issue: Issue = await claimBelowTheTop(page);
+  try {
+    const tag = unique("list");
+    const before = `Goals for ${tag}:\n\n- Answer every read query\n- Scale apart from the callers\n- Cache repeated queries in Valkey\n`;
+    const after = `Goals for ${tag}:\n\n- Answer every read query\n- Scale apart from the callers\n- Record what is queried and how often\n- Cache repeated queries in Redis\n`;
+    await fake("/edit", { repo: `${issue.owner}/${issue.repo}`, number: issue.number, body: before });
+    await fake("/edit", { repo: `${issue.owner}/${issue.repo}`, number: issue.number, body: after });
+    await page.goto(issueUrl(issue));
+    await expect(page.locator('[data-perf="body"]')).toContainText("Record what is queried", { timeout: SHOWS_WITHIN_MS });
+    await toggle(page).click();
+    await expect(diff(page)).toBeVisible({ timeout: SHOWS_MS });
+    await expect(label(page, "from")).toHaveText("−1");
+    // The list once on each side, paired: neither side struck or marked whole.
+    const del = page.locator('[data-perf="diff-block"][data-kind="del"]');
+    const add = page.locator('[data-perf="diff-block"][data-kind="add"]');
+    await expect(del).toHaveCount(1);
+    await expect(add).toHaveCount(1);
+    await expect(del).toHaveAttribute("data-paired", "true");
+    await expect(add).toHaveAttribute("data-paired", "true");
+    await expect(del.locator("li")).toHaveCount(3);
+    await expect(add.locator("li")).toHaveCount(4);
+    await expect(page.locator('[data-perf="diff-counts"]')).toHaveText("+1 −1 blocks");
+    // The items in both versions carry no marks.
+    for (const same of [del.locator("li").nth(0), del.locator("li").nth(1), add.locator("li").nth(0), add.locator("li").nth(1)])
+      await expect(same.locator('[data-perf="diff-word"]')).toHaveCount(0);
+    // The inserted item is marked whole, and the reworded one only in its changed word.
+    await expect(add.locator("li").nth(2).locator('ins[data-perf="diff-word"]')).toHaveText("Record what is queried and how often");
+    await expect(del.locator("li").nth(2).locator('del[data-perf="diff-word"]')).toHaveText("Valkey");
+    await expect(add.locator("li").nth(3).locator('ins[data-perf="diff-word"]')).toHaveText("Redis");
+  } finally {
+    // Closed, out of the default list again, once beghu has it.
+    devCtl(["fake", "edit", issue.ref, "--close"]);
+    await expect.poll(async () => ((await (await page.request.get(`/api/issues/${issue.id}`)).json()) as { state: string }).state, { timeout: SHOWS_WITHIN_MS }).toBe("closed");
+  }
 });
 
 test("a version deleted from the history is a greyed tick the steppers skip", async ({ page }) => {
@@ -347,7 +403,8 @@ test("Diff can't be turned on while the description's edit is on its way, and ca
 
 test("the history read failing shows why in the post, with Retry; the body changing on GitHub reads it again, the ends kept", { tag: "@alone" }, async ({ page }) => {
   // An issue of this test's own, edited on GitHub: its history isn't in the mirror for this body.
-  const issue: Issue = await claimBelowTheTop(page);
+  // One the fixture seeds no history on, so its ticks are this test's edits alone.
+  const issue: Issue = await claimBelowTheTop(page, unseeded);
   try {
     const first = unique("First rewrite of the description");
     await fake("/edit", { repo: `${issue.owner}/${issue.repo}`, number: issue.number, body: first });
