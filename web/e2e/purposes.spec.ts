@@ -109,14 +109,28 @@ test("The PR's walkthrough: its top, the walk with its chips and Stated, not fou
   await expect(text).toContainText(`${V2.walk.intro} ${V2.walk.journey} ${V2.walk.destination}`);
   const code = V2.walk.claims.flatMap((id: string) => claimOf(V2, id).evidence).filter((e: Json) => e.kind === "code").length;
   await expect(text.locator('[data-perf="source-chip"]')).toHaveText(["PR", `code ×${code}`]);
-  // A claim behind it rests on the description alone.
-  const stated = text.locator('[data-perf="stated"]');
-  await expect(stated).toHaveText("Stated, not found in code");
-  // Hidden, it takes no room.
+  // One claim behind it rests on the description alone, the others on code: a quiet count of
+  // the stated ones, not "Stated, not found in code" (the walk as a whole has code behind it).
+  const onlyStated = V2.walk.claims.filter((id: string) => claimOf(V2, id).evidence.every((e: Json) => e.kind !== "code"));
+  expect(onlyStated.length).toBe(1);
+  await expect(text.locator('[data-perf="stated"]')).toHaveCount(0);
+  const few = text.locator('[data-perf="only-stated"]');
+  await expect(few).toHaveText("1 claim only stated ›");
+  await expect(few).toHaveAttribute("aria-expanded", "false");
+  // Why, on hover: hidden, it takes no room.
   await expect(p.locator('[data-perf="stated-why"]')).toBeHidden();
   expect(await p.locator('[data-perf="stated-why"]').boundingBox()).toBeNull();
-  await stated.hover();
-  await expect(p.locator('[data-perf="stated-why"]')).toHaveText("The description or an issue says so; the analysis found no code that shows it.");
+  await few.hover();
+  await expect(p.locator('[data-perf="stated-why"]')).toHaveText("The description or an issue says these; the analysis found no code that shows them.");
+  // It opens those claims, each with what it says and its quote.
+  await few.click();
+  await expect(few).toHaveAttribute("aria-expanded", "true");
+  const box = p.locator('[data-perf="source-box"][data-kind="stated"]');
+  await expect(box.locator('[data-perf="source-claim"]')).toHaveCount(1);
+  await expect(box.locator('[data-perf="source-claim"]')).toContainText(claimOf(V2, onlyStated[0]).text);
+  await expect(box.locator('[data-perf="evidence"][data-kind="description"] blockquote')).toHaveText(claimOf(V2, onlyStated[0]).evidence[0].quote);
+  await few.click();
+  await expect(box).toHaveCount(0);
   // The PR chip opens each quote with the claim it backs; the code chip, the claims with their lines.
   await text.locator('[data-chip="description"]').click();
   const quoted = V2.walk.claims.map((id: string) => claimOf(V2, id)).find((c: Json) => c.evidence.some((e: Json) => e.kind === "description"));
@@ -339,6 +353,40 @@ test("A part's walkthrough: its purposes by top-level purpose, What it now does,
   await open(page, `?sel=part:${none.id}`);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText("Part · 0 purposes");
   await expect(p.locator('[data-perf="in-none"]')).toHaveText("None: the PR's purposes don't pass through it.");
+});
+
+test("Stated, not found in code: only when no claim behind the walk has code evidence", async ({ context }) => {
+  const page = await signIn(context);
+  const at = tops[0];
+  // The purpose's walk keeps only its claims without code.
+  const a = await serve(page, "v2", (x) => {
+    const q = x.purposes.find((y: Json) => y.id === at.id);
+    q.walk.claims = q.walk.claims.filter((id: string) => claimOf(x, id).evidence.every((e: Json) => e.kind !== "code"));
+  });
+  const kept = a.purposes.find((y: Json) => y.id === at.id).walk.claims;
+  expect(kept.length).toBeGreaterThan(0);
+  await open(page, `?sel=${at.id}`);
+  const p = panel(page);
+  const text = p.locator('[data-perf="walk-text"]');
+  await expect(text.locator('[data-perf="source-chip"]')).toHaveText(["PR"]);
+  await expect(text.locator('[data-perf="only-stated"]')).toHaveCount(0);
+  const stated = text.locator('[data-perf="stated"]');
+  await expect(stated).toHaveText("Stated, not found in code");
+  await expect(p.locator('[data-perf="stated-why"]')).toBeHidden();
+  await stated.focus();
+  await expect(p.locator('[data-perf="stated-why"]')).toHaveText("The description or an issue says so; the analysis found no code that shows it.");
+  // Every claim with code: neither.
+  await open(page, `?sel=${tops[1].id}`);
+  await expect(text).toBeVisible();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await serve(page, "v2", (x) => {
+    const q = x.purposes.find((y: Json) => y.id === tops[1].id);
+    q.walk.claims = q.walk.claims.filter((id: string) => claimOf(x, id).evidence.some((e: Json) => e.kind === "code"));
+  });
+  await open(page, `?sel=${tops[1].id}`);
+  await expect(text.locator('[data-perf="source-chip"]').first()).toBeVisible();
+  await expect(text.locator('[data-perf="stated"]')).toHaveCount(0);
+  await expect(text.locator('[data-perf="only-stated"]')).toHaveCount(0);
 });
 
 test("A link followed in the panel says where it came from: ← back there, as the browser's Back, after a reload too; a plain link once another entry is between", async ({ context }) => {
@@ -961,11 +1009,13 @@ test("Both themes: the purpose colours, the walk, conflict cards and rest blocks
     const n = await dots.count();
     expect(n).toBeGreaterThan(0);
     for (let i = 0; i < n; i++) await is(dots.nth(i), "backgroundColor", "graph", `purpose${i % 8}`);
-    // The walk: its paragraph, its chips, "Stated, not found in code".
+    // The walk: its paragraph, its chips, "Stated, not found in code" or "N claims only stated".
     await is(panel(page).locator('[data-perf="walk-text"]'), "color", "colors", "fg");
     await is(panel(page).locator('[data-perf="source-chip"]').first(), "color", "colors", "muted");
     const stated = panel(page).locator('[data-perf="stated"]');
     if (await stated.count()) await is(stated, "color", "colors", "warn");
+    const few = panel(page).locator('[data-perf="only-stated"]');
+    if (await few.count()) await is(few, "color", "colors", "muted");
     // A conflict card, and its question.
     const card = panel(page).locator('[data-perf="conflicts"] article').first();
     await is(card, "borderTopColor", "colors", "line");

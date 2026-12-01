@@ -9,10 +9,11 @@
 //   top-level purposes, "Connection") and the title, a purpose's with its dot.
 // - The walk: intro, journey and destination as one paragraph, its source chips at the end, one
 //   per kind (`PR`, `#N`, `code ×n`, counted from the graph's stubs before the claims arrive),
-//   then "Stated, not found in code" when a claim behind it rests only on what the description
-//   or an issue says (hovering or focusing it says so). A chip opens its sources under the
-//   paragraph. A part or line with no written walk gets one built from the code view's
-//   one-liners, and says so.
+//   then "Stated, not found in code" when no claim behind it has code evidence, the walk resting
+//   on what the description or an issue says; when some do and others don't, a quiet "N claims
+//   only stated ›" that opens those claims with their quotes (hovering, focusing or opening
+//   either says why). A chip opens its sources under the paragraph. A part or line with no
+//   written walk gets one built from the code view's one-liners, and says so.
 // - Then, by place: a purpose's "Rules it sets"; a part's or line's "In this PR's purposes",
 //   grouped by top-level purpose; a line's What flows, When and Needed by; a part's "How it's
 //   built" and "What it now does"; the next level, numbered ("Its purposes, in order", "The
@@ -143,7 +144,10 @@ function Top(props: { trail: Crumb[]; kind: string; title: Element; purpose?: st
 /** The PR's own crumb, first in every trail but its own. */
 const prCrumb = (m: Model): Crumb => ({ label: `#${m.a.pr.number}`, to: undefined });
 
-/** A walk's paragraph, its chips, "Stated, not found in code", and the chip opened under it. */
+/**
+ * A walk's paragraph, its chips, "Stated, not found in code" (or "N claims only stated ›"), and
+ * the chip opened under it.
+ */
 export function WalkText(props: { walked: Walked }) {
   const nav = useNav();
   const m = () => nav.model();
@@ -152,6 +156,7 @@ export function WalkText(props: { walked: Walked }) {
   const [open, setOpen] = createSignal<string>();
   const [why, setWhy] = createSignal(false);
   const toggle = (k: string) => setOpen(open() === k ? undefined : k);
+  const whyOn = { onPointerEnter: () => setWhy(true), onPointerLeave: () => setWhy(false), onFocus: () => setWhy(true), onBlur: () => setWhy(false) };
   const chip = (k: string, label: string) => (
     <button type="button" {...stylex.attrs(s.chip, open() === k && s.chipOn)} aria-expanded={open() === k ? "true" : "false"} data-perf="source-chip" data-chip={k} onClick={() => toggle(k)}>
       {label}
@@ -165,25 +170,35 @@ export function WalkText(props: { walked: Walked }) {
         <For each={src().issues}>{(x) => <>{chip(`issue:${x.ref}`, issueLabel(m(), x.ref))} </>}</For>
         <Show when={src().unnamedIssues > 0}>{chip("issue", src().unnamedIssues === 1 ? "issue" : `issue ×${src().unnamedIssues}`)} </Show>
         <Show when={src().code > 0}>{chip("code", src().code === 1 ? "code" : `code ×${src().code}`)}</Show>
-        <Show when={src().stated}>
+        <Show when={src().stated.length > 0}>
           {" "}
-          <span
-            {...stylex.attrs(s.stated)}
-            tabindex="0"
-            aria-describedby="walk-stated-why"
-            data-perf="stated"
-            onPointerEnter={() => setWhy(true)}
-            onPointerLeave={() => setWhy(false)}
-            onFocus={() => setWhy(true)}
-            onBlur={() => setWhy(false)}
+          <Show
+            when={src().coded === 0}
+            fallback={
+              <button
+                type="button"
+                {...stylex.attrs(s.onlyStated)}
+                aria-expanded={open() === "stated" ? "true" : "false"}
+                aria-describedby="walk-stated-why"
+                data-perf="only-stated"
+                onClick={() => toggle("stated")}
+                {...whyOn}
+              >
+                {src().stated.length} {src().stated.length === 1 ? "claim" : "claims"} only stated ›
+              </button>
+            }
           >
-            Stated, not found in code
-          </span>
+            <span {...stylex.attrs(s.stated)} tabindex="0" aria-describedby="walk-stated-why" data-perf="stated" {...whyOn}>
+              Stated, not found in code
+            </span>
+          </Show>
         </Show>
       </p>
-      <Show when={src().stated}>
-        <p id="walk-stated-why" {...stylex.attrs(ui.p, ui.small, ui.muted, !why() && s.hidden)} data-perf="stated-why" role="note">
-          The description or an issue says so; the analysis found no code that shows it.
+      <Show when={src().stated.length > 0}>
+        <p id="walk-stated-why" {...stylex.attrs(ui.p, ui.small, ui.muted, !why() && open() !== "stated" && s.hidden)} data-perf="stated-why" role="note">
+          {src().coded === 0
+            ? "The description or an issue says so; the analysis found no code that shows it."
+            : "The description or an issue says these; the analysis found no code that shows them."}
         </p>
       </Show>
       <Show when={props.walked.built}>
@@ -195,8 +210,8 @@ export function WalkText(props: { walked: Walked }) {
         {(k) => (
           <SourceBox
             m={m()}
-            ids={w().claims}
-            kind={k === "description" ? "description" : k === "code" ? "code" : "issue"}
+            ids={k === "stated" ? src().stated : w().claims}
+            kind={k === "description" ? "description" : k === "code" ? "code" : k === "stated" ? "stated" : "issue"}
             issue={k.startsWith("issue:") ? k.slice("issue:".length) : undefined}
           />
         )}
@@ -741,6 +756,17 @@ const s = stylex.create({
   },
   chipOn: { borderColor: colors.accent, backgroundColor: { default: colors.selected, ":hover": colors.selected }, color: colors.accent },
   stated: { color: colors.warn, cursor: "help", fontSize: 12.5, fontStyle: "italic", whiteSpace: "nowrap" },
+  onlyStated: {
+    font: "inherit",
+    padding: 0,
+    borderWidth: 0,
+    textDecoration: { default: "none", ":hover": "underline" },
+    backgroundColor: "transparent",
+    color: colors.muted,
+    cursor: "pointer",
+    fontSize: 12.5,
+    whiteSpace: "nowrap",
+  },
   hidden: { display: "none" },
   gap: { marginTop: 10 },
   note: { marginBottom: 6 },

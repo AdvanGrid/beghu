@@ -143,12 +143,16 @@ function ClaimItem(props: { m: Model; c: Claim }) {
   );
 }
 
+/** What a source box shows: one kind of source, or (`stated`) the claims only stated, with their quotes. */
+export type SourceKind = "description" | "issue" | "code" | "stated";
+
 /**
  * What a walk's source chip opens (#183), under the paragraph: for `description` or one issue
  * (`issue`, `owner/repo#N`), each quote with the claim it backs; for `code`, each claim with code
- * evidence and its lines, shown. In its own boundary, as `ClaimList`.
+ * evidence and its lines, shown; for `stated`, each claim (all only stated) with its quotes. In
+ * its own boundary, as `ClaimList`.
  */
-export function SourceBox(props: { m: Model; ids: readonly string[]; kind: "description" | "issue" | "code"; issue?: string }) {
+export function SourceBox(props: { m: Model; ids: readonly string[]; kind: SourceKind; issue?: string }) {
   return (
     <div {...stylex.attrs(s.place, s.box)} data-perf="source-box" data-kind={props.kind}>
       <Errored fallback={(err, reset) => <EvidenceFailure error={err()} reset={reset} />}>
@@ -160,17 +164,18 @@ export function SourceBox(props: { m: Model; ids: readonly string[]; kind: "desc
   );
 }
 
-function Sourced(props: { m: Model; ids: readonly string[]; kind: "description" | "issue" | "code"; issue?: string }) {
+function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; issue?: string }) {
   const read = useClaims();
   const claims = () => {
     const map = read.byId();
     return props.ids.map((id) => map.get(id)).filter((c): c is Claim => c !== undefined);
   };
-  const matches = (e: Evidence) => e.kind === props.kind && (e.kind !== "issue" || props.issue === undefined || `${e.repo}#${e.number}`.toLowerCase() === props.issue.toLowerCase());
+  const matches = (e: Evidence) =>
+    props.kind === "stated" ? e.kind !== "code" : e.kind === props.kind && (e.kind !== "issue" || props.issue === undefined || `${e.repo}#${e.number}`.toLowerCase() === props.issue.toLowerCase());
   const items = () => claims().flatMap((c) => c.evidence.filter(matches).map((e) => ({ c, e })));
   return (
     <Show
-      when={props.kind === "code"}
+      when={props.kind === "code" || props.kind === "stated"}
       fallback={
         <ul {...stylex.attrs(ui.list)}>
           <For each={items()}>
