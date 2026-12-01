@@ -151,11 +151,13 @@ export type SourceKind = "description" | "issue" | "code" | "stated";
  * What a walk's source chip opens (#183), under the paragraph: for `description` or one issue
  * (`issue`, `owner/repo#N`), each quote with the claim it backs; for `code`, each claim with code
  * evidence and its lines, shown; for `stated`, each claim (all only stated) with its quotes. In
- * its own boundary, as `ClaimList`. Quotes from one source run under one "Quoted from" line.
+ * its own boundary, as `ClaimList`. Quotes from one source run under one "Quoted from" line;
+ * `named` is a source (`description`, or an issue's `owner/repo#N`) the reader sees named already
+ * (a conflict's side), which the quotes don't name again. `flat`: no box round it.
  */
-export function SourceBox(props: { m: Model; ids: readonly string[]; kind: SourceKind; issue?: string }) {
+export function SourceBox(props: { m: Model; ids: readonly string[]; kind: SourceKind; issue?: string; named?: string; flat?: boolean }) {
   return (
-    <div {...stylex.attrs(s.place, s.box)} data-perf="source-box" data-kind={props.kind}>
+    <div {...stylex.attrs(s.place, !props.flat && s.box)} data-perf="source-box" data-kind={props.kind}>
       <Errored fallback={(err, reset) => <EvidenceFailure error={err()} reset={reset} />}>
         <Loading fallback={<Skeleton n={Math.min(props.ids.length, 3)} />}>
           <Sourced {...props} />
@@ -165,7 +167,7 @@ export function SourceBox(props: { m: Model; ids: readonly string[]; kind: Sourc
   );
 }
 
-function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; issue?: string }) {
+function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; issue?: string; named?: string }) {
   const read = useClaims();
   const claims = () => {
     const map = read.byId();
@@ -182,7 +184,7 @@ function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; is
           <For each={items()}>
             {(x, i) => (
               <li data-perf="source-quote" data-claim={x.c.id}>
-                <EvidenceItem m={props.m} e={x.e} head={heads(items().map((y) => y.e))[i()]} backs={x.c.text} />
+                <EvidenceItem m={props.m} e={x.e} head={heads(items().map((y) => y.e), props.named)[i()]} backs={x.c.text} />
                 <p {...stylex.attrs(ui.p, ui.small)}>
                   <span {...stylex.attrs(ui.muted)}>It backs: </span>
                   {x.c.text}

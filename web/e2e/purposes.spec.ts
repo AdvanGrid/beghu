@@ -572,15 +572,19 @@ test("Rules it sets, a broken rule's conflict, code outside the diff, and Outsid
   await expect(item(page, `fold-out:${outside[0]}`)).toBeVisible();
 });
 
-test("A shared cause's card comes first, its questions each with two rows; a stated row opens to its quote; hovering a card lights what it touches", async ({ context }) => {
+test("A shared cause's group comes first, its questions each with two rows; a stated row opens to its quote; hovering a group lights what it touches", async ({ context }) => {
   const page = await signIn(context);
   const a = await serve(page, "shared-cause");
   await open(page, "", { fit: true });
   const p = panel(page);
   await expect(p.locator('[data-perf="conflicts"] h3')).toHaveText(`Conflicts (${a.conflicts.length})`);
-  const card = p.locator('[data-perf="conflicts"] article').first();
+  const card = p.locator('[data-perf="conflicts"] :is([data-perf="cause-card"], [data-perf="conflict-card"])').first();
   await expect(card).toHaveAttribute("data-perf", "cause-card");
-  await expect(card.locator('[data-perf="cause"]')).toContainText(a.causes[0].text);
+  // The cause is a heading with its claims, one line each; no fold, no box round it.
+  await expect(card.locator('[data-perf="cause"] h4')).toHaveText(a.causes[0].text);
+  await expect(card.locator('[data-perf="cause"] [data-perf="claim"]')).toHaveCount(a.causes[0].claims.length);
+  await expect(card.locator("details")).toHaveCount(0);
+  expect(await card.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("none");
   await expect(card.locator('[data-perf="conflict-question"]')).toHaveText(a.conflicts.map((c: Json) => c.question));
   await expect(card.locator('[data-perf="conflict-kind"]')).toHaveText(a.conflicts.map(() => "stated vs code"));
   const issueSide = a.conflicts.flatMap((c: Json) => [c.a, c.b]).find((s: Json) => s.who === "issue");
@@ -594,6 +598,10 @@ test("A shared cause's card comes first, its questions each with two rows; a sta
   const d = card.locator('[data-perf="conflict-side"][data-who="issue"] [data-perf="conflict-detail"]');
   await expect(d.locator('[data-perf="conflict-text"]')).toHaveText(issueSide.text);
   await expect(d.locator('[data-perf="source-quote"]')).toContainText(ev.quote.trim().slice(0, 30));
+  // Flat: the quote sits in no box, and doesn't name the issue the row names.
+  expect(await d.locator('[data-perf="source-box"]').evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("none");
+  await expect(d.locator('[data-perf="quoted-from"]')).toHaveCount(0);
+  await expect(card.locator('[data-perf="conflict-side"][data-who="issue"] [data-perf="conflict-row"]')).toHaveAttribute("aria-expanded", "true");
   // Hovering it lights what it touches on the canvas, and dims the rest.
   await card.hover();
   const touched = a.conflicts.flatMap((c: Json) => c.touches.nodes);
@@ -605,6 +613,51 @@ test("A shared cause's card comes first, its questions each with two rows; a sta
   const k = a.conflicts[0];
   await open(page, `?sel=part:${k.touches.nodes[0]}`);
   await expect(p.locator('[data-perf="conflicts"] [data-perf="conflict"]')).toHaveCount(a.conflicts.filter((c: Json) => c.touches.nodes.some((n: string) => n === k.touches.nodes[0] || n.startsWith(`${k.touches.nodes[0]}.`) || k.touches.nodes[0].startsWith(`${n}.`))).length);
+});
+
+test("A conflict names each source once: two sides from the PR description under one name, their quotes unnamed; the answers line up at 320 and 600 px", async ({ context }) => {
+  const page = await signIn(context);
+  // The recorded-fixture question's code side made a second description side, with two quotes.
+  const a = await serve(page, "shared-cause", (x) => {
+    const k = x.conflicts.find((c: Json) => c.id === "conflict:recorded-fixture");
+    const quoted = x.claims.filter((c: Json) => c.evidence.some((e: Json) => e.kind === "description")).map((c: Json) => c.id as string);
+    k.b = { who: "description", says: "the recordings come later", text: "The description also says v1 and v2 are recorded later.", claims: quoted.filter((id: string) => id !== k.a.claims[0]).slice(0, 2) };
+  });
+  const k = a.conflicts.find((c: Json) => c.id === "conflict:recorded-fixture");
+  expect(k.b.claims.length).toBe(2);
+  for (const width of [320, 600]) {
+    await page.evaluate((w) => localStorage.setItem("beghu.pr-view-panel", String(w)), width);
+    await open(page);
+    const q = panel(page).locator(`[data-perf="conflict"][data-id="${k.id}"]`);
+    // Each row still says who for screen readers; the second doesn't show it again.
+    await expect(q.locator('[data-perf="conflict-who"]')).toHaveText(["PR description", "PR description"]);
+    const shown = await q.locator('[data-perf="conflict-who"] > span').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width > 1));
+    expect(shown).toEqual([true, false]);
+    // The answers line up, larger than who says them.
+    const says = q.locator('[data-perf="conflict-says"]');
+    const [x0, x1] = await says.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+    expect(x0).toBe(x1);
+    const size = (l: Locator) => l.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(await size(says.first())).toBeGreaterThan(await size(q.locator('[data-perf="conflict-who"]').first()));
+    // Nothing runs out of the panel.
+    expect(await panel(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  // Its two quotes, under no "Quoted from": the row named the description.
+  const side = panel(page).locator(`[data-perf="conflict"][data-id="${k.id}"] [data-perf="conflict-side"]`).nth(1);
+  await side.locator('[data-perf="conflict-row"]').click();
+  await expect(side.locator('[data-perf="source-quote"]')).toHaveCount(2);
+  await expect(side.locator('[data-perf="quoted-from"]')).toHaveCount(0);
+  // The walk's PR chip names the description once over its quotes.
+  await page.evaluate(() => localStorage.removeItem("beghu.pr-view-panel"));
+  await serve(page, "shared-cause", (x) => {
+    const quoted = x.claims.filter((c: Json) => c.evidence.some((e: Json) => e.kind === "description")).map((c: Json) => c.id as string);
+    x.walk.claims = quoted.slice(0, 2);
+  });
+  await open(page);
+  await panel(page).locator('[data-chip="description"]').click();
+  const box = panel(page).locator('[data-perf="source-box"][data-kind="description"]');
+  await expect(box.locator('[data-perf="source-quote"]')).toHaveCount(2);
+  await expect(box.locator('[data-perf="quoted-from"]')).toHaveCount(1);
 });
 
 test("Purpose vs purpose: both rows name a purpose with its dot", async ({ context }) => {
@@ -1016,10 +1069,13 @@ test("Both themes: the purpose colours, the walk, conflict cards and rest blocks
     if (await stated.count()) await is(stated, "color", "colors", "warn");
     const few = panel(page).locator('[data-perf="only-stated"]');
     if (await few.count()) await is(few, "color", "colors", "muted");
-    // A conflict card, and its question.
-    const card = panel(page).locator('[data-perf="conflicts"] article').first();
-    await is(card, "borderTopColor", "colors", "line");
+    // A conflict: its question, its sides' rules, who says it muted, the answer in the text's colour.
+    const card = panel(page).locator('[data-perf="conflicts"] [data-perf="cause-card"]').first();
     await is(card.locator('[data-perf="conflict-question"]').first(), "color", "colors", "fg");
+    await is(card.locator('[data-perf="conflict-side"]').first(), "borderTopColor", "colors", "line");
+    await is(card.locator('[data-perf="conflict-who"]').first(), "color", "colors", "muted");
+    await is(card.locator('[data-perf="conflict-says"]').first(), "color", "colors", "fg");
+    await is(card.locator('[data-perf="conflict-kind"]').first(), "color", "colors", "muted");
     // A rest block: muted words on its fill.
     const rest = viewport(page).locator('[data-perf="rest"]:not([hidden] *)').first();
     await is(rest, "backgroundColor", "graph", "outsideFill");
