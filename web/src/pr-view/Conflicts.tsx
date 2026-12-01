@@ -1,28 +1,32 @@
 // The panel's Conflicts section (#183): two facts about the PR that don't agree, side by side,
-// with no verdict anywhere.
+// with no verdict anywhere. Flat: no card holds another, and no box holds a quote.
 //
-// - A card: the question both sides answer, with its kind small on the right ("stated vs code",
-//   "purpose vs purpose", "purpose vs code outside the diff"); then one row per side: who says it
-//   (the purpose with its dot, "PR description", "#N", "The code", "Code outside the diff") and
-//   its few-word answer (`says`).
-// - Opening a row shows the whole fact (`text`) and its source: the quote, or the claim box. A
-//   purpose's side adds "Go to the purpose ›"; code outside the diff lists its first break sites
-//   with their evidence, then "and N more", with the search that found them.
-// - Hovering a card lights everything it touches on the canvas (its parts and lines).
-// - Conflicts with the same cause form one card: the cause and its claims, then each question
-//   with its two rows. Cause cards come first, then lone conflicts, each in reading order
+// - A question: its heading, with its kind as a small label ("stated vs code", "purpose vs
+//   purpose", "purpose vs code outside the diff"); then its sides as a two-column comparison, who
+//   says it on the left (the purpose with its dot, "PR description", "#N", "The code", "Code
+//   outside the diff"), the few-word answer (`says`) on the right, larger, the answers aligned. A
+//   source is named once per question: a second side from the same source (the same purpose,
+//   the same issue) leaves its name to the first (screen readers still hear it).
+// - Opening a side shows, flat below it, the whole fact (`text`) and its source: the quotes (not
+//   naming again the source the side names), or the claims. A purpose's side adds "Go to the
+//   purpose ›"; code outside the diff lists its first break sites with their evidence, then "and N
+//   more", with the search that found them.
+// - Hovering a question (or a shared cause) lights everything it touches on the canvas.
+// - Conflicts with the same cause form one group: the cause as a heading with its claims, then
+//   each question, flat, a level under it (h5 under the cause's h4). Cause groups come first, then lone conflicts, each in reading order
 //   (purposes.ts `cards`).
 import * as stylex from "@stylexjs/stylex";
 import { createSignal, For, Show } from "solid-js";
+import { Dynamic } from "@solidjs/web";
 import type { Conflict, ConflictKind, Side } from "../bindings/analysis";
 import { colors, fonts } from "../tokens.stylex";
 import { useLight } from "./canvas/store";
-import { ClaimList, claimCount, SourceBox } from "./claims";
+import { ClaimList, SourceBox } from "./claims";
 import type { Model } from "./model";
 import { useNav } from "./nav";
 import { issueLabel, purposesOf, type Card } from "./purposes";
 import { PurposeDot } from "./PurposeDot";
-import { Fold, ui } from "./ui";
+import { ui } from "./ui";
 
 export const CONFLICT_KIND: Record<ConflictKind, string> = {
   "stated-code": "stated vs code",
@@ -30,7 +34,7 @@ export const CONFLICT_KIND: Record<ConflictKind, string> = {
   "purpose-outside": "purpose vs code outside the diff",
 };
 
-/** "Conflicts (n)" with its cards, or nothing when there are none. */
+/** "Conflicts (n)" with its groups, or nothing when there are none. */
 export function Conflicts(props: { list: readonly Conflict[] }) {
   const nav = useNav();
   const cards = () => purposesOf(nav.model()).cards(props.list);
@@ -38,16 +42,16 @@ export function Conflicts(props: { list: readonly Conflict[] }) {
     <Show when={props.list.length > 0}>
       <section data-perf="conflicts">
         <h3 {...stylex.attrs(ui.h3)}>Conflicts ({props.list.length})</h3>
-        <div {...stylex.attrs(ui.stack)}>
-          <For each={cards()}>{(card) => <ConflictCard card={card} />}</For>
+        <div {...stylex.attrs(s.groups)}>
+          <For each={cards()}>{(card) => <ConflictGroup card={card} />}</For>
         </div>
       </section>
     </Show>
   );
 }
 
-/** One card: a lone conflict, or a cause's conflicts. */
-export function ConflictCard(props: { card: Card }) {
+/** A lone conflict, or a cause's conflicts under the cause. */
+function ConflictGroup(props: { card: Card }) {
   const nav = useNav();
   const lit = useLight();
   const m = () => nav.model();
@@ -58,8 +62,8 @@ export function ConflictCard(props: { card: Card }) {
   };
   const cause = () => (props.card.kind === "cause" ? m().a.causes.find((x) => x.id === (props.card as { cause: string }).cause) : undefined);
   return (
-    <article
-      {...stylex.attrs(s.card)}
+    <section
+      {...stylex.attrs(s.group)}
       data-perf={props.card.kind === "cause" ? "cause-card" : "conflict-card"}
       data-id={props.card.kind === "cause" ? props.card.cause : props.card.conflict.id}
       onPointerEnter={light}
@@ -69,39 +73,46 @@ export function ConflictCard(props: { card: Card }) {
     >
       <Show when={cause()}>
         {(x) => (
-          <header {...stylex.attrs(s.cause)} data-perf="cause">
-            <span {...stylex.attrs(s.causeLabel)}>Shared cause</span>
-            <span>{x().text}</span>
-            <Show when={x().claims.length > 0}>
-              <Fold nested summary={<span {...stylex.attrs(ui.muted, ui.small)}>{claimCount(m(), x().claims)}</span>}>
-                <ClaimList m={m()} ids={x().claims} />
-              </Fold>
-            </Show>
-          </header>
+          <div {...stylex.attrs(s.cause)} data-perf="cause">
+            <span {...stylex.attrs(s.label)}>Shared cause</span>
+            <h4 {...stylex.attrs(s.causeText)}>{x().text}</h4>
+            <ClaimList m={m()} ids={x().claims} />
+          </div>
         )}
       </Show>
-      <For each={conflicts()}>{(k) => <Question k={k} />}</For>
-    </article>
+      <For each={conflicts()}>{(k) => <Question k={k} sub={!!cause()} />}</For>
+    </section>
   );
 }
 
-function Question(props: { k: Conflict }) {
+/** A question; `sub`, under its shared cause's heading. */
+function Question(props: { k: Conflict; sub: boolean }) {
+  const nav = useNav();
   const [open, setOpen] = createSignal<"a" | "b">();
+  const toggle = (x: "a" | "b") => setOpen(open() === x ? undefined : x);
+  // The second side names its source only when the first didn't name the same one.
+  const same = () => source(nav.model(), props.k.a) === source(nav.model(), props.k.b);
   return (
     <div {...stylex.attrs(s.question)} data-perf="conflict" data-id={props.k.id}>
-      <div {...stylex.attrs(s.head)}>
-        <span {...stylex.attrs(s.title)} data-perf="conflict-question">
-          {props.k.question}
-        </span>
-        <span {...stylex.attrs(s.kind)} data-perf="conflict-kind">
+      <Dynamic component={props.sub ? "h5" : "h4"} {...stylex.attrs(s.asked)}>
+        <span data-perf="conflict-question">{props.k.question}</span>{" "}
+        <span {...stylex.attrs(ui.chip)} data-perf="conflict-kind">
           {CONFLICT_KIND[props.k.kind]}
         </span>
+      </Dynamic>
+      <div {...stylex.attrs(s.sides)}>
+        <Row k={props.k} side={props.k.a} named open={open() === "a"} toggle={() => toggle("a")} />
+        <Row k={props.k} side={props.k.b} named={!same()} open={open() === "b"} toggle={() => toggle("b")} />
       </div>
-      <Row k={props.k} side={props.k.a} open={open() === "a"} toggle={() => setOpen(open() === "a" ? undefined : "a")} />
-      <Row k={props.k} side={props.k.b} open={open() === "b"} toggle={() => setOpen(open() === "b" ? undefined : "b")} />
     </div>
   );
 }
+
+/** The issue an issue's side quotes, `owner/repo#N`, if the graph says. */
+const issueOf = (m: Model, side: Side) => side.claims.flatMap((id) => m.stubs.get(id)?.issues ?? [])[0];
+
+/** Which source says it: its kind, and which purpose or issue. */
+const source = (m: Model, side: Side) => `${side.who} ${side.who === "purpose" ? side.purpose : side.who === "issue" ? issueOf(m, side) : ""}`;
 
 /** Who says it, in a word or two. */
 function who(m: Model, side: Side): string {
@@ -111,7 +122,7 @@ function who(m: Model, side: Side): string {
     case "description":
       return "PR description";
     case "issue": {
-      const ref = side.claims.flatMap((id) => m.stubs.get(id)?.issues ?? [])[0];
+      const ref = issueOf(m, side);
       return ref ? issueLabel(m, ref) : "An issue";
     }
     case "code":
@@ -121,23 +132,25 @@ function who(m: Model, side: Side): string {
   }
 }
 
-function Row(props: { k: Conflict; side: Side; open: boolean; toggle: () => void }) {
+function Row(props: { k: Conflict; side: Side; named: boolean; open: boolean; toggle: () => void }) {
   const nav = useNav();
   const m = () => nav.model();
   const side = () => props.side;
   const rule = () => (props.k.rule == null ? undefined : m().a.purposes.flatMap((p) => p.rules ?? []).find((r) => r.id === props.k.rule));
   return (
-    <div data-perf="conflict-side" data-who={side().who}>
-      <button type="button" {...stylex.attrs(s.row, props.open && s.rowOpen)} aria-expanded={props.open ? "true" : "false"} data-perf="conflict-row" onClick={() => props.toggle()}>
+    <div {...stylex.attrs(s.side)} data-perf="conflict-side" data-who={side().who}>
+      <button type="button" {...stylex.attrs(s.row)} aria-expanded={props.open ? "true" : "false"} data-perf="conflict-row" onClick={() => props.toggle()}>
         <span {...stylex.attrs(s.who)} data-perf="conflict-who">
-          <Show when={side().who === "purpose" && side().purpose}>{(id) => <PurposeDot id={id()} />}</Show>
-          {who(m(), side())}
+          <span {...stylex.attrs(s.whoName, !props.named && s.unseen)}>
+            <Show when={side().who === "purpose" && side().purpose}>{(id) => <PurposeDot id={id()} />}</Show>
+            {who(m(), side())}
+          </span>
         </span>
         <span {...stylex.attrs(s.says)} data-perf="conflict-says">
           {side().says}
         </span>
-        <span {...stylex.attrs(ui.muted)} aria-hidden="true">
-          {props.open ? "▾" : "▸"}
+        <span {...stylex.attrs(s.chevron)} aria-hidden="true">
+          {props.open ? "⌄" : "›"}
         </span>
       </button>
       <Show when={props.open}>
@@ -147,14 +160,20 @@ function Row(props: { k: Conflict; side: Side; open: boolean; toggle: () => void
           </p>
           <Show when={side().who === "purpose" && side().purpose}>
             {(id) => (
-              <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent, ui.small)} data-perf="go-to-purpose" onClick={() => nav.select({ kind: "purpose", ids: [id()] })}>
+              <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent, ui.small, s.go)} data-perf="go-to-purpose" onClick={() => nav.select({ kind: "purpose", ids: [id()] })}>
                 Go to the purpose ›
               </button>
             )}
           </Show>
-          {/* Its source: what the description or the issue says, quoted; else the claim box. */}
+          {/* Its source: what the description or the issue says, quoted (the row names the
+              description, so its quotes don't again; an issue's link out); else its claims. */}
           <Show when={side().who === "description" || side().who === "issue"} fallback={<ClaimList m={m()} ids={side().claims} />}>
-            <SourceBox m={m()} ids={side().claims} kind={side().who === "issue" ? "issue" : "description"} />
+            <SourceBox
+              m={m()}
+              ids={side().claims}
+              kind={side().who === "issue" ? "issue" : "description"}
+              flat
+            />
           </Show>
           <Show when={side().sites}>
             {(sites) => (
@@ -185,59 +204,53 @@ function Row(props: { k: Conflict; side: Side; open: boolean; toggle: () => void
 }
 
 const s = stylex.create({
-  card: {
-    borderColor: colors.line,
-    borderRadius: 8,
-    borderStyle: "solid",
-    borderWidth: 1,
-    overflow: "hidden",
-    backgroundColor: { default: colors.bg, ":hover": colors.bgRaised },
+  groups: { gap: 18, display: "flex", flexDirection: "column" },
+  // A group: no box, a rule between groups.
+  group: {
+    gap: 14,
     display: "flex",
     flexDirection: "column",
-  },
-  cause: {
-    gap: 4,
-    paddingBlock: 8,
-    paddingInline: 10,
-    backgroundColor: colors.bgRaised,
-    display: "flex",
-    flexDirection: "column",
-    fontWeight: 600,
-    lineHeight: 1.4,
-    borderBottomColor: colors.line,
-    borderBottomStyle: "solid",
-    borderBottomWidth: 1,
-  },
-  causeLabel: { color: colors.muted, fontSize: 10.5, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase" },
-  question: {
     borderTopColor: colors.line,
     borderTopStyle: { default: "solid", ":first-child": "none" },
     borderTopWidth: 1,
+    paddingTop: { default: 14, ":first-child": 0 },
   },
-  head: { gap: 8, paddingBlock: 8, paddingInline: 10, alignItems: "baseline", display: "flex", justifyContent: "space-between" },
-  title: { fontWeight: 650, lineHeight: 1.35, overflowWrap: "anywhere" },
-  kind: { color: colors.muted, flexShrink: 0, fontSize: 11, whiteSpace: "nowrap" },
+  cause: { gap: 4, display: "flex", flexDirection: "column" },
+  label: { color: colors.muted, fontSize: 10.5, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase" },
+  causeText: { margin: 0, fontSize: 13.5, fontWeight: 650, lineHeight: 1.4, overflowWrap: "anywhere" },
+  question: { gap: 6, display: "flex", flexDirection: "column" },
+  asked: { margin: 0, fontSize: 13.5, fontWeight: 650, lineHeight: 1.4, overflowWrap: "anywhere" },
+  // The comparison: each side a row of the same two columns, so the answers line up.
+  sides: { display: "flex", flexDirection: "column" },
+  side: {
+    borderBottomColor: colors.line,
+    borderBottomStyle: { default: "none", ":last-child": "solid" },
+    borderBottomWidth: 1,
+    borderTopColor: colors.line,
+    borderTopStyle: "solid",
+    borderTopWidth: 1,
+  },
   row: {
     borderWidth: 0,
-    gap: 10,
-    paddingBlock: 6,
-    paddingInline: 10,
+    paddingBlock: 7,
+    paddingInline: 6,
     alignItems: "baseline",
     backgroundColor: { default: "transparent", ":hover": colors.hover },
     color: colors.fg,
+    columnGap: 12,
     cursor: "pointer",
     display: "grid",
     fontFamily: fonts.ui,
-    fontSize: 13,
-    gridTemplateColumns: "minmax(0, 0.9fr) minmax(0, 1.1fr) auto",
+    gridTemplateColumns: "minmax(0, 2fr) minmax(0, 3fr) 10px",
     textAlign: "start",
-    borderTopColor: colors.line,
-    borderTopStyle: "dashed",
-    borderTopWidth: 1,
     width: "100%",
   },
-  rowOpen: { backgroundColor: { default: colors.selected, ":hover": colors.selected } },
-  who: { alignItems: "baseline", color: colors.muted, display: "flex", overflowWrap: "anywhere" },
-  says: { fontWeight: 600, overflowWrap: "anywhere" },
-  detail: { gap: 6, paddingBlock: 8, paddingInline: 12, display: "flex", flexDirection: "column", fontSize: 12.5 },
+  who: { color: colors.muted, fontSize: 12, lineHeight: 1.35, overflowWrap: "anywhere" },
+  whoName: { alignItems: "baseline", display: "flex" },
+  // A source the side above named: still there for screen readers.
+  unseen: { overflow: "hidden", clipPath: "inset(50%)", position: "absolute", whiteSpace: "nowrap", height: 1, width: 1 },
+  says: { fontSize: 15, fontWeight: 650, lineHeight: 1.3, overflowWrap: "anywhere" },
+  chevron: { color: colors.muted },
+  detail: { gap: 8, paddingInline: 6, display: "flex", flexDirection: "column", fontSize: 12.5, paddingBottom: 10, paddingTop: 4, },
+  go: { alignSelf: "flex-start" },
 });

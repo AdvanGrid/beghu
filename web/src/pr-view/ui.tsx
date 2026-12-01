@@ -1,10 +1,14 @@
-// The PR view's shared pieces: the panel's styles, the change marks, and the fold that mounts its
+// The PR view's shared pieces: the panel's styles, the change marks, the fold that mounts its
 // content only once opened (depth is pulled, one level at a time: nothing under a fold renders,
-// or reads the claims, until the reader opens it).
+// or reads the claims, until the reader opens it), and the reveal, a row that opens what's under
+// it in place, flat, for the levels inside a fold: the panel pulls depth one level at a time
+// without nesting a fold in a fold.
 import * as stylex from "@stylexjs/stylex";
 import { createSignal, Show, type Element } from "solid-js";
 import type { Change } from "../bindings/analysis";
 import { colors, fonts } from "../tokens.stylex";
+import { useNav } from "./nav";
+import type { Sel } from "./state";
 
 /** `owner/name` for a GitHub URL, each part encoded. */
 export function repoPath(repo: string): string {
@@ -51,11 +55,11 @@ export function ChangeWord(props: { change: Change }) {
  * A fold: its summary always, its content only from the first time it's opened (and kept after,
  * so a fold closed and opened again keeps what it loaded).
  */
-export function Fold(props: { summary: Element; children: Element; open?: boolean; perf?: string; nested?: boolean }) {
+export function Fold(props: { summary: Element; children: Element; open?: boolean; perf?: string }) {
   const [opened, setOpened] = createSignal(props.open ?? false);
   return (
     <details
-      {...stylex.attrs(ui.fold, props.nested && ui.foldNested)}
+      {...stylex.attrs(ui.fold)}
       open={props.open}
       data-perf={props.perf}
       onToggle={(e) => {
@@ -69,6 +73,62 @@ export function Fold(props: { summary: Element; children: Element; open?: boolea
     </details>
   );
 }
+
+/** A pick: selects what it names (undefined: the PR), in the accent colour with `accent`. */
+export function Pick(props: { to: Sel | undefined; children: Element; accent?: boolean; perf?: string }) {
+  const nav = useNav();
+  return (
+    <button type="button" {...stylex.attrs(ui.pick, props.accent && ui.pickAccent)} data-perf={props.perf} onClick={() => nav.select(props.to)}>
+      {props.children}
+    </button>
+  );
+}
+
+/**
+ * Whether what a control opens is open, muted, as the conflict rows say it: › closed, ⌄ open;
+ * after a no-break space, so it never wraps onto a line of its own.
+ */
+export function Cue(props: { open: boolean }) {
+  return (
+    <span {...stylex.attrs(ui.muted)} aria-hidden="true">
+      {props.open ? "\u00a0⌄" : "\u00a0›"}
+    </span>
+  );
+}
+
+/**
+ * A row that opens what's under it in place: its line a button (`aria-expanded`) ending in its
+ * `Cue`, what it opens mounted only while open, flat below it. `aside` sits beside the
+ * line, outside the button (a control of its own, such as "used by"). A row it opens that opens
+ * in turn does so flush under its own line: never a step further in.
+ */
+export function Reveal(props: { line: Element; children: Element; perf?: string; aside?: Element }) {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <>
+      <div {...stylex.attrs(ui.row)}>
+        <button type="button" {...stylex.attrs(ui.pick, rv.line)} aria-expanded={open() ? "true" : "false"} data-perf={props.perf} onClick={() => setOpen(!open())}>
+          {props.line}
+          <Cue open={open()} />
+        </button>
+        {props.aside}
+      </div>
+      <Show when={open()}>
+        <div {...stylex.attrs(rv.body)}>
+          {props.children}
+        </div>
+      </Show>
+    </>
+  );
+}
+
+// The reveal's own: local, so its uses compile to class names.
+const rv = stylex.create({
+  // A pick that grows to the row's room, its aside after it.
+  line: { flexBasis: 0, flexGrow: 1, lineHeight: 1.4 },
+  // Flat: no box, no rule, no marker; under its line.
+  body: { gap: 6, paddingBlock: 4, display: "flex", flexDirection: "column", marginBottom: 4 },
+});
 
 export const ui = stylex.create({
   h2: { margin: 0, fontSize: 16, fontWeight: 650, lineHeight: 1.3, overflowWrap: "anywhere" },
@@ -125,7 +185,6 @@ export const ui = stylex.create({
     height: 24,
   },
   fold: { marginTop: 4 },
-  foldNested: { marginInlineStart: 2 },
   summary: { cursor: "pointer", lineHeight: 1.4, overflowWrap: "anywhere" },
   foldBody: {
     gap: 6,

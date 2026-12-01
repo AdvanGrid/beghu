@@ -48,11 +48,10 @@ const panel = (page: Page) => page.locator('[data-perf="view-panel"]');
 const note = (page: Page) => page.locator('[data-perf="forward-note"]');
 const selOf = (page: Page) => new URL(page.url()).searchParams.get("sel");
 /**
- * Opens a responsibility's fold by its start, its mark and words: its summary also holds the
- * "used by N parts" button (#184), which a click at the middle can land on, depending on how
- * wide the fonts set the words, and which steps to the first user instead.
+ * Opens a responsibility's claims, in place under its row (its "used by N parts" beside it is a
+ * button of its own, #184).
  */
-const openResponsibility = (summary: Locator) => summary.click({ position: { x: 4, y: 4 } });
+const openResponsibility = (responsibility: Locator) => responsibility.locator("button[aria-expanded]").click();
 
 async function signIn(context: BrowserContext, login: string): Promise<Page> {
   const page = await context.newPage();
@@ -167,12 +166,12 @@ test("The PR's panel: All changes by kind, the description, coverage, the facets
   const since = panel(page).locator('[data-perf="since-last"]');
   await since.locator("> summary").click();
   const scope = V2.carried.filter((c: Json) => c.cause === "scope");
-  await expect(since.locator('[data-perf="since-scope"] > summary')).toHaveText(`No longer drawn (${scope.length})`);
+  // Flat under the one fold: a heading per cause, each entry with its reason and claims at once.
+  await expect(since.locator('[data-perf="since-scope"] h4')).toHaveText(`No longer drawn (${scope.length})`);
   await expect(since.locator('[data-perf="since-code"]')).toHaveCount(0);
-  await since.locator('[data-perf="since-scope"] > summary').click();
+  await expect(since.locator("details")).toHaveCount(0);
   const merged = scope.find((c: Json) => c.kind === "merged");
   const entry = since.locator('[data-perf="carried"]', { hasText: merged.was }).first();
-  await entry.locator("summary").first().click();
   await expect(entry).toContainText(merged.reason);
   await expect(entry.locator('[data-perf="claim"]').first()).toBeVisible();
 });
@@ -201,15 +200,23 @@ test("A part's panel: questions to evidence, what it does and who uses it, how i
   await open(page, `?sel=part:${node.id}`);
   await reference(page);
   const p = panel(page).locator('[data-perf="part-panel"]');
-  await expect(p.locator("h2")).toHaveText(node.name);
+  // The walkthrough's title names it; its reference doesn't again.
+  await expect(panel(page).locator('[data-perf="walk-title"]')).toHaveText(node.name);
+  await expect(p.locator("h2")).toHaveCount(0);
   await expect(p).toContainText(node.summary);
 
-  // A question: its answer, then its claims, each one fold down to its evidence.
+  // No fold inside the reference's: a question shows its answer and its claims at once, each
+  // claim one line whose evidence opens in place under it (a button, no fold marker).
+  await expect(p.locator("details")).toHaveCount(0);
   const q = p.locator('[data-perf="question"]').first();
-  await q.locator("summary").first().click();
+  await expect(q.locator("strong")).toHaveText(node.questions[0].question);
   await expect(q.locator('[data-perf="answer"]')).toHaveText(node.questions[0].answer);
   const claim = q.locator('[data-perf="claim"]').first();
-  await claim.locator("summary").click();
+  const claimRow = claim.locator("button[aria-expanded]");
+  await expect(claimRow).toHaveAttribute("aria-expanded", "false");
+  await expect(claim.locator('[data-perf="evidence"]')).toHaveCount(0);
+  await claimRow.press("Enter");
+  await expect(claimRow).toHaveAttribute("aria-expanded", "true");
   const ev = claim.locator('[data-perf="evidence"][data-kind="code"]').first();
   await expect(ev.locator("pre")).toBeVisible();
   await expect(ev.locator('[data-perf="checked"]')).toHaveText("checked by the uploader's tool");
@@ -305,7 +312,7 @@ test("A line's panel: what it carries, when, mode, what it crosses, and its evid
   await expect(l).toHaveAttribute("data-id", e.id);
   await expect(l).toContainText(e.label);
   await expect(l.locator('[data-perf="carries"]')).toContainText(e.data.what);
-  await expect(l.locator('[data-perf="when"]')).toContainText(e.when === "runtime" ? "at run time" : e.when === "build" ? "at build time" : "in tests");
+  await expect(l.locator('[data-perf="when"]')).toContainText(e.when === "runtime" ? "At run time" : e.when === "build" ? "At build time" : "In tests");
   await expect(l.locator('[data-perf="crosses"]')).toContainText(V2.boundaries.find((b: Json) => b.id === e.boundaries[0]).name);
   await expect(l.locator('[data-perf="claim"]').first()).toBeVisible();
   // Its ends are picks.
@@ -426,15 +433,13 @@ test("The claims failing: every place says so and the counts stay; one Retry rea
   await open(page, `?sel=part:${node.id}`);
   await reference(page);
   const p = panel(page).locator('[data-perf="part-panel"]');
-  // Two places: a question's claims and a responsibility's.
-  await p.locator('[data-perf="question"] summary').first().click();
-  await openResponsibility(p.locator('[data-perf="responsibility"] summary').first());
+  // Two places: a question's claims (shown at once) and a responsibility's.
+  await openResponsibility(p.locator('[data-perf="responsibility"]').first());
   const failures = p.locator('[data-perf="claims-failed"]');
   await expect(failures).toHaveCount(2);
   await expect(failures.first()).toContainText("Couldn't load the evidence");
-  // The answer and the counts don't wait on the claims.
+  // The answer doesn't wait on the claims.
   await expect(p.locator('[data-perf="answer"]').first()).toHaveText(node.questions[0].answer);
-  await expect(p.locator('[data-perf="question"]').first()).toContainText(/\d+ claims?/);
   await page.waitForTimeout(1500);
   expect(reads).toBe(1);
 
@@ -456,9 +461,9 @@ test("A drill-down that beats the claims shows a skeleton until they arrive", as
     await route.continue();
   });
   await open(page, "?sel=part:crates-fake-github");
+  // The reference opened: its questions' claims show at once.
   await reference(page);
-  await panel(page).locator('[data-perf="question"] summary').first().click();
-  await expect(panel(page).locator('[data-perf="claims-loading"]')).toBeVisible();
+  await expect(panel(page).locator('[data-perf="claims-loading"]').first()).toBeVisible();
   release();
   await expect(panel(page).locator('[data-perf="claims-loading"]')).toHaveCount(0);
   await expect(panel(page).locator('[data-perf="question"] [data-perf="claim"]').first()).toBeVisible();
@@ -709,7 +714,7 @@ test("A newer analysis shows a pill, never swaps by itself, and Show it keeps th
   const p1 = panel(survives).locator('[data-perf="part-panel"]');
   await expect(p1).toContainText(kept.summary);
   // A claims place opened, so Show it must put the newer analysis's claims there.
-  await openResponsibility(p1.locator('[data-perf="responsibility"] summary').first());
+  await openResponsibility(p1.locator('[data-perf="responsibility"]').first());
   await expect(p1.locator('[data-perf="responsibility"] [data-perf="claim"]').first()).toBeVisible();
   const above = await context.newPage();
   await open(above, `?sel=purpose:${sub.was.slice("purpose:".length)}`);
@@ -734,9 +739,9 @@ test("A newer analysis shows a pill, never swaps by itself, and Show it keeps th
   await expect(page.locator('[data-perf="block"][data-id="ext-image-hosts"]')).toHaveAttribute("data-selected", "");
   await reference(page);
   const r = panel(page).locator('[data-perf="responsibility"]').first();
-  await openResponsibility(r.locator("summary").first());
+  await openResponsibility(r);
   const und = r.locator('[data-perf="claim"]', { hasText: "couldn't determine" }).first();
-  await und.locator("summary").click();
+  await und.locator("button[aria-expanded]").click();
   await expect(und).toContainText("Looked at:");
   await page.goBack();
   await reference(page);
@@ -769,7 +774,7 @@ test("A newer analysis shows a pill, never swaps by itself, and Show it keeps th
   expect(selOf(survives)).toBe(`part:${kept.id}`);
   await expect(note(survives)).toHaveCount(0);
   await expect(p1.locator('[data-perf="responsibility"]')).toHaveCount(keptNow.responsibilities.length);
-  await openResponsibility(p1.locator('[data-perf="responsibility"] summary').first());
+  await openResponsibility(p1.locator('[data-perf="responsibility"]').first());
   const claimNow = SPLIT.claims.find((c: Json) => c.id === keptNow.responsibilities[0].claims[0]);
   await expect(p1.locator('[data-perf="responsibility"] [data-perf="claim"]').first()).toContainText(claimNow.text);
 

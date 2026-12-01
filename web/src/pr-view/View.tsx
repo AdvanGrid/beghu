@@ -52,7 +52,7 @@ import { outsideBoxFacet } from "./layout/graph";
 import { buildModel, type Model } from "./model";
 import { NavContext, type Nav } from "./nav";
 import { Panel } from "./Panel";
-import { parseState, sameSel, selString, writeState, type Replacing, type Sel, type Tab } from "./state";
+import { parseSel, parseState, sameSel, selString, writeState, type Replacing, type Sel, type Tab } from "./state";
 import { ui } from "./ui";
 
 /** The phone's view (#186): its own chunk, loaded below 720 px. */
@@ -119,10 +119,13 @@ function names(where: string, repo: string, number: number): boolean {
 }
 
 /**
- * The view's history state: where its ← goes back to (the PR panel, with the list's view); on the
- * phone, the entry's step (its number, and how many steps it is from where the view opened).
+ * The view's history state: where its ← goes back to (the PR panel, with the list's view); the
+ * entry's step (its number, and how many steps it is from where the view opened); and, when the
+ * reader followed a link to it, where from (`sel` as the URL writes it, "" for the PR) and that
+ * entry's depth. A step that keeps the selection (an open on the phone, a tab switch) keeps it;
+ * a replace that moves the selection drops it.
  */
-type Back = { back?: string; step?: number; depth?: number };
+type Back = { back?: string; step?: number; depth?: number; from?: { sel: string; depth: number } };
 
 export function PrView(props: RouteSectionProps) {
   /** The body's moves, once it's there: the tabs switch through them. */
@@ -447,10 +450,13 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   const [depth, setDepth] = createSignal(entry.depth ?? 0);
   /** What the entry being left showed, for Back (or Forward) to it. */
   const keep = () => kept.set(entry.step ?? 0, { canvas: untrack(() => canvas.snapshot()), map: keeper?.snap() });
-  /** A new entry for a step: kept what the one being left showed; its state, carrying the view's ←. */
+  /**
+   * A new entry for a step: kept what the one being left showed; its state, carrying the view's ←
+   * and where the reader came from (`go` drops or replaces it when the selection moves).
+   */
   const stepState = (): Back => {
     keep();
-    entry = { back: untrack(() => location.state)?.back, step: ++seq, depth: (entry.depth ?? 0) + 1 };
+    entry = { back: untrack(() => location.state)?.back, step: ++seq, depth: (entry.depth ?? 0) + 1, from: entry.from };
     setDepth(entry.depth!);
     return entry;
   };
@@ -472,18 +478,29 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     },
   );
 
-  const go = (next: ReturnType<typeof parseState>, replace: boolean) => {
+  const go = (next: ReturnType<typeof parseState>, replace: boolean, follow = false) => {
     const url = location.pathname + writeState(next, untrack(outside));
+    const was = untrack(sel);
+    /** Where a new entry came from, given the one it's pushed after: a followed link's start, if it moved the selection. */
+    const from = (before: Back): Back["from"] => (sameSel(next.sel, was) ? before.from : follow ? { sel: was ? selString(was) : "", depth: before.depth ?? 0 } : undefined);
     // On the phone, a step begun this tick pushes its entry with the URL's change.
     if (untrack(props.phone) && pending) {
       const st = pending;
       pending = undefined;
+      st.from = from({ from: st.from, depth: (st.depth ?? 1) - 1 });
       return navigate(url, { scroll: false, state: st });
     }
     if (url === location.pathname + location.search) return;
     // A push is a step at any width, numbered, so Back's count holds when the width changes.
-    if (!replace) return navigate(url, { scroll: false, state: stepState() });
-    navigate(url, { replace, scroll: false, state: location.state });
+    if (!replace) {
+      const f = from(entry);
+      const st = stepState();
+      st.from = f;
+      return navigate(url, { scroll: false, state: st });
+    }
+    // A replace that moves the selection leaves where a link was followed from behind: every
+    // entry that keeps `from` showed the place it was followed to (`came`'s Back relies on it).
+    navigate(url, { replace, scroll: false, state: sameSel(next.sel, was) ? location.state : { ...location.state, from: undefined } });
   };
   const steps: PhoneSteps = {
     step: () => {
@@ -508,10 +525,10 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     state: st,
     sel,
     model,
-    select: (to: Sel | undefined) => {
+    select: (to: Sel | undefined, follow = false) => {
       setNote(undefined);
       if (sameSel(to, sel())) return;
-      go({ ...st(), sel: to }, false);
+      go({ ...st(), sel: to }, false, follow);
     },
     tab: (tab: Tab) => {
       const now = st();
@@ -520,14 +537,26 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
       // trail doesn't show (path/Path.tsx).
       go({ ...now, tab }, false);
     },
-    walk: (path, to, replace = false) => {
+    walk: (path, to, replace = false, follow = false) => {
       setNote(undefined);
-      go({ ...st(), path, sel: to }, replace);
+      go({ ...st(), path, sel: to }, replace, follow);
     },
     set: (key: Replacing, value: string | undefined) => go({ ...st(), [key]: value }, true),
     setAll: (values, push = false) => {
       if ("sel" in values) setNote(undefined);
       go({ ...st(), ...values }, !push);
+    },
+    came: () => {
+      const f = location.state?.from;
+      if (!f) return undefined;
+      // Forwarded as the URL's selection is (an old link, Show it), so it names where it lands.
+      const to = forward(parseSel(f.sel), model()).sel;
+      const d = location.state?.depth ?? 0;
+      // On the phone, the top bar's Back goes to the entry before: the panel doesn't offer it twice.
+      if (sameSel(to, sel()) || (d - f.depth === 1 && props.phone())) return undefined;
+      // Every entry since that one kept the selection (`go`), so it's the browser's Back, however
+      // many entries are between; a plain pick, recording no way back, if the count is off.
+      return { sel: to, back: () => (f.depth < d ? history.go(f.depth - d) : nav.select(to)) };
     },
   };
   onSettled(() => {

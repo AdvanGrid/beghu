@@ -17,21 +17,35 @@
 //   member's values with theirs).
 // - A boundary: what it is, its claims, and every line crossing it.
 //
-// Every claim sits in its own boundary (claims.tsx). Answers are short; depth is a fold away.
+// Every claim sits in its own boundary (claims.tsx). Answers are short; depth is pulled one level
+// at a time, without a fold in a fold: inside the walkthrough's folded reference, a question's
+// answer and its claims show at once, each claim one line opening its evidence in place, and a
+// responsibility, facet or how-it's-built row opens its claims in place, one step in.
 import * as stylex from "@stylexjs/stylex";
 import { createMemo, Errored, For, Loading, Show, type Element } from "solid-js";
 import type { Carried, CarriedCause, Edge, FacetAssignment, Node, Question } from "../bindings/analysis";
 import { claimCount, ClaimList, useEvidencePaths } from "./claims";
 import type { Model } from "./model";
-import { line, part, selOf, useNav } from "./nav";
+import { line, NavContext, part, selOf, useNav, type Nav } from "./nav";
 import { hiddenBy, parseLines, type Sel } from "./state";
-import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, ui } from "./ui";
+import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, Pick, Reveal, ui } from "./ui";
 import { colors } from "../tokens.stylex";
 import { touched } from "./canvas/look";
 import { useCanvas, useLight, type Stepping } from "./canvas/store";
-import { ConflictWalk, LineWalk, PartWalk, PrWalk, PurposeWalk, UnclaimedWalk } from "./Walk";
+import { ConflictWalk, DIRECTION, LineWalk, WHEN, PartWalk, PrWalk, PurposeWalk, UnclaimedWalk } from "./Walk";
 
 export function Panel(props: { note?: string; dismiss: () => void }) {
+  const outer = useNav();
+  // Every pick in the panel follows a link: the place it lands on offers the way back (`CameFrom`).
+  const nav: Nav = { ...outer, select: (to) => outer.select(to, true) };
+  return (
+    <NavContext value={nav}>
+      <PanelBody note={props.note} dismiss={props.dismiss} />
+    </NavContext>
+  );
+}
+
+function PanelBody(props: { note?: string; dismiss: () => void }) {
   const nav = useNav();
   const c = useCanvas();
   return (
@@ -123,16 +137,6 @@ function Place(props: { sel: Sel }) {
     case "boundary":
       return <BoundaryPanel id={sel.id} />;
   }
-}
-
-/** A pick: selects what it names. */
-function Pick(props: { to: Sel; children: Element; accent?: boolean; perf?: string }) {
-  const nav = useNav();
-  return (
-    <button type="button" {...stylex.attrs(ui.pick, props.accent && ui.pickAccent)} data-perf={props.perf} onClick={() => nav.select(props.to)}>
-      {props.children}
-    </button>
-  );
 }
 
 function H3(props: { children: Element }) {
@@ -290,8 +294,8 @@ const CAUSES: { cause: CarriedCause; title: string }[] = [
 ];
 
 /**
- * The upload's `carried`, folded, by cause: each entry with its reason and claims. An empty one:
- * every ID of the last analysis is still here.
+ * The upload's `carried`, folded, by cause: each entry with its reason and claims, flat under the
+ * one fold. An empty one: every ID of the last analysis is still here.
  */
 function SinceLast() {
   const nav = useNav();
@@ -311,11 +315,14 @@ function SinceLast() {
           const entries = () => m().a.carried.filter((x) => x.cause === c.cause);
           return (
             <Show when={entries().length > 0}>
-              <Fold nested summary={`${c.title} (${entries().length})`} perf={`since-${c.cause}`}>
+              <section data-perf={`since-${c.cause}`}>
+                <h4 {...stylex.attrs(ui.h3)}>
+                  {c.title} ({entries().length})
+                </h4>
                 <ul {...stylex.attrs(ui.list)}>
                   <For each={entries()}>{(x) => <CarriedItem x={x} />}</For>
                 </ul>
-              </Fold>
+              </section>
             </Show>
           );
         }}
@@ -329,31 +336,25 @@ function CarriedItem(props: { x: Carried }) {
   const nav = useNav();
   const m = () => nav.model();
   return (
-    <li data-perf="carried">
-      <Fold
-        nested
-        summary={
-          <>
-            <span {...stylex.attrs(ui.mono)}>{props.x.was}</span> <span {...stylex.attrs(ui.muted)}>{props.x.kind}</span>
-            <Show when={props.x.now.length > 0}>
-              {" → "}
-              <For each={props.x.now}>
-                {(id, i) => (
-                  <>
-                    {i() > 0 ? ", " : ""}
-                    <Pick to={selOf(m(), [id])} accent>
-                      {m().name(id)}
-                    </Pick>
-                  </>
-                )}
-              </For>
-            </Show>
-          </>
-        }
-      >
-        <p {...stylex.attrs(ui.p)}>{props.x.reason}</p>
-        <ClaimList m={m()} ids={props.x.claims} />
-      </Fold>
+    <li {...stylex.attrs(ui.stack)} data-perf="carried">
+      <p {...stylex.attrs(ui.p)}>
+        <span {...stylex.attrs(ui.mono)}>{props.x.was}</span> <span {...stylex.attrs(ui.muted)}>{props.x.kind}</span>
+        <Show when={props.x.now.length > 0}>
+          {" → "}
+          <For each={props.x.now}>
+            {(id, i) => (
+              <>
+                {i() > 0 ? ", " : ""}
+                <Pick to={selOf(m(), [id])} accent>
+                  {m().name(id)}
+                </Pick>
+              </>
+            )}
+          </For>
+        </Show>
+      </p>
+      <p {...stylex.attrs(ui.p, ui.muted)}>{props.x.reason}</p>
+      <ClaimList m={m()} ids={props.x.claims} />
     </li>
   );
 }
@@ -487,7 +488,7 @@ function PartPanel(props: { n: Node }) {
           )}
         </Show>
       </p>
-      <h2 {...stylex.attrs(ui.h2)}>{n.name}</h2>
+      {/* The walkthrough's title above names it already. */}
       <p {...stylex.attrs(ui.p, s.gap)}>{n.summary}</p>
       <Show when={n.drawn}>
         <p {...stylex.attrs(ui.p, ui.muted, ui.small, s.gap)} data-perf="partly-drawn">
@@ -537,27 +538,25 @@ function PartPanel(props: { n: Node }) {
               };
               return (
                 <li data-perf="responsibility" onPointerEnter={light} onPointerLeave={() => lit.off()} onFocusIn={light} onFocusOut={() => lit.off()}>
-                  <Fold
-                    nested
-                    summary={
+                  <Reveal
+                    line={
                       <>
-                        <Mark change={r.change} /> {r.text}{" "}
-                        <Show when={users().length > 0}>
-                          <button
-                            type="button"
-                            {...stylex.attrs(ui.pick, ui.muted, ui.small)}
-                            aria-label={`Used by ${users().length} ${users().length === 1 ? "part" : "parts"}: select the first, then step through them`}
-                            data-perf="used-by"
-                            onClick={(e) => {
-                              // Not the fold's toggle as well.
-                              e.preventDefault();
-                              c.step({ owner: n.id, resp: r.id, users: users(), at: 0 });
-                            }}
-                          >
-                            · used by {users().length} {users().length === 1 ? "part" : "parts"}
-                          </button>
-                        </Show>
+                        <Mark change={r.change} /> {r.text}
                       </>
+                    }
+                    aside={
+                      <Show when={users().length > 0}>
+                        {/* Records no came-from on purpose: the stepper offers its own way back. */}
+                        <button
+                          type="button"
+                          {...stylex.attrs(ui.pick, ui.muted, ui.small)}
+                          aria-label={`Used by ${users().length} ${users().length === 1 ? "part" : "parts"}: select the first, then step through them`}
+                          data-perf="used-by"
+                          onClick={() => c.step({ owner: n.id, resp: r.id, users: users(), at: 0 })}
+                        >
+                          used by {users().length} {users().length === 1 ? "part" : "parts"}
+                        </button>
+                      </Show>
                     }
                   >
                     <Show when={users().length > 0}>
@@ -576,7 +575,7 @@ function PartPanel(props: { n: Node }) {
                       </p>
                     </Show>
                     <ClaimList m={m()} ids={r.claims} />
-                  </Fold>
+                  </Reveal>
                 </li>
               );
             }}
@@ -587,21 +586,24 @@ function PartPanel(props: { n: Node }) {
       <Show when={n.facets.length > 0 || (n.built ?? []).length > 0}>
         <H3>How it's built</H3>
         <Facets m={m()} list={n.facets} />
-        <For each={n.built ?? []}>
-          {(b) => (
-            <Fold
-              nested
-              summary={
-                <>
-                  <span {...stylex.attrs(ui.muted)}>{b.kind}: </span>
-                  {b.text}
-                </>
-              }
-            >
-              <ClaimList m={m()} ids={b.claims} />
-            </Fold>
-          )}
-        </For>
+        <ul {...stylex.attrs(ui.list)} data-perf="built-ref">
+          <For each={n.built ?? []}>
+            {(b) => (
+              <li>
+                <Reveal
+                  line={
+                    <>
+                      <span {...stylex.attrs(ui.muted)}>{b.kind}: </span>
+                      {b.text}
+                    </>
+                  }
+                >
+                  <ClaimList m={m()} ids={b.claims} />
+                </Reveal>
+              </li>
+            )}
+          </For>
+        </ul>
       </Show>
 
       <Show when={conn().out.length + conn().into.length > 0}>
@@ -687,16 +689,12 @@ function Questions(props: { m: Model; qs: Question[] }) {
       <ul {...stylex.attrs(ui.list)} data-perf="questions">
         <For each={props.qs}>
           {(q) => (
-            <li data-perf="question">
-              <Fold nested summary={q.question}>
-                <p {...stylex.attrs(ui.p)} data-perf="answer">
-                  {q.answer}
-                </p>
-                <Show when={q.claims.length > 0}>
-                  <span {...stylex.attrs(ui.muted, ui.small)}>{claimCount(props.m, q.claims)}</span>
-                </Show>
-                <ClaimList m={props.m} ids={q.claims} />
-              </Fold>
+            <li {...stylex.attrs(ui.stack)} data-perf="question">
+              <strong>{q.question}</strong>
+              <p {...stylex.attrs(ui.p)} data-perf="answer">
+                {q.answer}
+              </p>
+              <ClaimList m={props.m} ids={q.claims} />
             </li>
           )}
         </For>
@@ -715,9 +713,8 @@ function Facets(props: { m: Model; list: FacetAssignment[] }) {
           const label = (v: string) => def?.values.find((x) => x.id === v)?.label ?? v;
           return (
             <li>
-              <Fold
-                nested
-                summary={
+              <Reveal
+                line={
                   <>
                     <span {...stylex.attrs(ui.muted)}>{def?.name ?? f.facet}: </span>
                     {f.values.map((v) => label(v.value)).join(", ")}
@@ -733,7 +730,7 @@ function Facets(props: { m: Model; list: FacetAssignment[] }) {
                     </div>
                   )}
                 </For>
-              </Fold>
+              </Reveal>
             </li>
           );
         }}
@@ -744,8 +741,6 @@ function Facets(props: { m: Model; list: FacetAssignment[] }) {
 
 // ---- A line ------------------------------------------------------------------------------------
 
-const DIRECTION = { forward: "from the caller to the callee", back: "back to the caller", both: "both ways" } as const;
-const WHEN = { runtime: "at run time", build: "at build time", test: "in tests" } as const;
 
 function LinePanel(props: { edges: Edge[] }) {
   return (
@@ -776,7 +771,7 @@ function LineDetail(props: { e: Edge }) {
   return (
     <section {...stylex.attrs(s.connection)} data-perf="line" data-id={e.id}>
       <p {...stylex.attrs(ui.p, ui.muted)}>
-        {e.kind} · {WHEN[e.when]} · {e.mode}
+        {e.kind} · {WHEN[e.when].toLowerCase()} · {e.mode}
         <Show when={hidden()}>{(h) => <> · {h()}</>}</Show>
       </p>
       <h2 {...stylex.attrs(ui.h2)}>
@@ -930,25 +925,18 @@ function PurposePanel(props: { id: string }) {
   const p = () => m().purposes.get(props.id)!;
   return (
     <div data-perf="purpose-panel">
-      <ClaimList m={m()} ids={p().walk.claims} />
       <H3>Parts that serve it ({p().serves.length})</H3>
       <ul {...stylex.attrs(ui.list)}>
         <For each={p().serves}>
           {(x) => (
-            <li>
-              <Fold
-                nested
-                summary={
-                  <>
-                    <Pick to={part(x.node)} accent>
-                      {m().name(x.node)}
-                    </Pick>
-                    : {x.role}
-                  </>
-                }
-              >
-                <ClaimList m={m()} ids={x.claims} />
-              </Fold>
+            <li {...stylex.attrs(ui.stack)}>
+              <p {...stylex.attrs(ui.p)}>
+                <Pick to={part(x.node)} accent>
+                  {m().name(x.node)}
+                </Pick>
+                : {x.role}
+              </p>
+              <ClaimList m={m()} ids={x.claims} />
             </li>
           )}
         </For>

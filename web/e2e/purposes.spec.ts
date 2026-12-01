@@ -1,6 +1,7 @@
 // The purpose view (#183) in a real browser: the panel's walkthrough at the PR, a purpose, a
-// sub-purpose, a part and a line, with its source chips (an issue's `#N` too) and "Stated, not
-// found in code"; Rules it sets; conflict cards, opening a row, a shared cause's card and hovering
+// sub-purpose, a part and a line, with its source chips (an issue's `#N` too), "Stated, not
+// found in code" and "N couldn't be determined"; the way back to where a link was followed
+// from, across Show it too; Rules it sets; conflict cards, opening a row, a shared cause's card and hovering
 // one, and nothing left lit once the selection moves; the canvas's fold plan for the PR and a
 // purpose (dots, "N of M parts serve it", the purpose's own lines strong in its colour, rest
 // blocks, groups, Back and Start over over the plan, the same plan after a reload), within 16
@@ -43,6 +44,18 @@ const settled = (page: Page) => expect(page.locator('[data-perf="canvas-lines"]'
 const tops = V2.purposes.filter((p: Json) => !p.parent);
 const claimOf = (a: Json, id: string): Json => a.claims.find((c: Json) => c.id === id);
 const nodeOf = (a: Json, id: string): Json => a.nodes.find((n: Json) => n.id === id);
+/** Renames ID `from` to `to` everywhere in `a`. */
+function rename(a: Json, from: string, to: string): void {
+  const walk = (x: unknown): unknown => {
+    if (Array.isArray(x)) return x.map(walk);
+    if (x && typeof x === "object") {
+      for (const [k, v] of Object.entries(x)) (x as Json)[k] = k === "kind" ? v : walk(v);
+      return x;
+    }
+    return x === from ? to : x;
+  };
+  walk(a);
+}
 
 async function signIn(context: BrowserContext, login = "tomsj"): Promise<Page> {
   const page = await context.newPage();
@@ -100,7 +113,8 @@ test("The PR's walkthrough: its top, the walk with its chips and Stated, not fou
   const page = await signIn(context);
   await open(page);
   const p = panel(page);
-  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText(`#${V2.pr.number}`);
+  // No trail at the top: the title names the place, and nothing is above it.
+  await expect(p.locator('[data-perf="walk-trail"]')).toHaveCount(0);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText(`The whole PR · ${tops.length} purposes`);
   await expect(p.locator('[data-perf="walk-title"]')).toHaveText(V2.pr.title);
   // One paragraph: intro, journey, destination; then the chips, one per kind of source.
@@ -108,14 +122,29 @@ test("The PR's walkthrough: its top, the walk with its chips and Stated, not fou
   await expect(text).toContainText(`${V2.walk.intro} ${V2.walk.journey} ${V2.walk.destination}`);
   const code = V2.walk.claims.flatMap((id: string) => claimOf(V2, id).evidence).filter((e: Json) => e.kind === "code").length;
   await expect(text.locator('[data-perf="source-chip"]')).toHaveText(["PR", `code ×${code}`]);
-  // A claim behind it rests on the description alone.
-  const stated = text.locator('[data-perf="stated"]');
-  await expect(stated).toHaveText("Stated, not found in code");
-  // Hidden, it takes no room.
+  // One claim behind it rests on the description alone, the others on code: a quiet count of
+  // the stated ones, not "Stated, not found in code" (the walk as a whole has code behind it).
+  const onlyStated = V2.walk.claims.filter((id: string) => claimOf(V2, id).evidence.every((e: Json) => e.kind !== "code"));
+  expect(onlyStated.length).toBe(1);
+  await expect(text.locator('[data-perf="stated"]')).toHaveCount(0);
+  const few = text.locator('[data-perf="only-stated"]');
+  await expect(few).toHaveText("1 claim only stated ›");
+  await expect(few).toHaveAttribute("aria-expanded", "false");
+  // Why, on hover: hidden, it takes no room.
   await expect(p.locator('[data-perf="stated-why"]')).toBeHidden();
   expect(await p.locator('[data-perf="stated-why"]').boundingBox()).toBeNull();
-  await stated.hover();
-  await expect(p.locator('[data-perf="stated-why"]')).toHaveText("The description or an issue says so; the analysis found no code that shows it.");
+  await few.hover();
+  await expect(p.locator('[data-perf="stated-why"]')).toHaveText("The description or an issue says these; the analysis found no code that shows them.");
+  // It opens those claims, each with what it says and its quote; its cue says it's open.
+  await few.click();
+  await expect(few).toHaveAttribute("aria-expanded", "true");
+  await expect(few).toHaveText("1 claim only stated ⌄");
+  const box = p.locator('[data-perf="source-box"][data-kind="stated"]');
+  await expect(box.locator('[data-perf="source-claim"]')).toHaveCount(1);
+  await expect(box.locator('[data-perf="source-claim"]')).toContainText(claimOf(V2, onlyStated[0]).text);
+  await expect(box.locator('[data-perf="evidence"][data-kind="description"] blockquote')).toHaveText(claimOf(V2, onlyStated[0]).evidence[0].quote);
+  await few.click();
+  await expect(box).toHaveCount(0);
   // The PR chip opens each quote with the claim it backs; the code chip, the claims with their lines.
   await text.locator('[data-chip="description"]').click();
   const quoted = V2.walk.claims.map((id: string) => claimOf(V2, id)).find((c: Json) => c.evidence.some((e: Json) => e.kind === "description"));
@@ -295,7 +324,9 @@ test("A part's walkthrough: its purposes by top-level purpose, What it now does,
   await open(page, `?sel=part:${n.id}`);
   const p = panel(page);
   const served = tops.filter((t: Json) => V2.purposes.filter((q: Json) => q.id === t.id || q.parent === t.id).some((q: Json) => q.serves.some((s: Json) => s.node === n.id || s.node.startsWith(`${n.id}.`))));
-  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText(`#191 › ${n.name}`);
+  // The trail is the part's parents, never the part itself: its title names it.
+  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText("#191");
+  await expect(p.locator('[data-perf="walk-title"]')).toHaveText(n.name);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText(`Part · ${served.length} purposes`);
   await expect(p.locator('[data-perf="walk-text"]')).toContainText(`${n.walk.intro} ${n.walk.journey} ${n.walk.destination}`);
   await expect(p.locator('[data-perf="walk-built"]')).toHaveCount(0);
@@ -336,6 +367,173 @@ test("A part's walkthrough: its purposes by top-level purpose, What it now does,
   await open(page, `?sel=part:${none.id}`);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText("Part · 0 purposes");
   await expect(p.locator('[data-perf="in-none"]')).toHaveText("None: the PR's purposes don't pass through it.");
+});
+
+test("Stated, not found in code: only when no claim behind the walk has code evidence", async ({ context }) => {
+  const page = await signIn(context);
+  const at = tops[0];
+  // The purpose's walk keeps only its claims without code.
+  const a = await serve(page, "v2", (x) => {
+    const q = x.purposes.find((y: Json) => y.id === at.id);
+    q.walk.claims = q.walk.claims.filter((id: string) => claimOf(x, id).evidence.every((e: Json) => e.kind !== "code"));
+  });
+  const kept = a.purposes.find((y: Json) => y.id === at.id).walk.claims;
+  expect(kept.length).toBeGreaterThan(0);
+  await open(page, `?sel=${at.id}`);
+  const p = panel(page);
+  const text = p.locator('[data-perf="walk-text"]');
+  await expect(text.locator('[data-perf="source-chip"]')).toHaveText(["PR"]);
+  await expect(text.locator('[data-perf="only-stated"]')).toHaveCount(0);
+  const stated = text.locator('[data-perf="stated"]');
+  await expect(stated).toHaveText("Stated, not found in code ›");
+  await expect(p.locator('[data-perf="stated-why"]')).toBeHidden();
+  await stated.focus();
+  await expect(p.locator('[data-perf="stated-why"]')).toHaveText("The description or an issue says so; the analysis found no code that shows it.");
+  // Every claim with code: neither.
+  await open(page, `?sel=${tops[1].id}`);
+  await expect(text).toBeVisible();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await serve(page, "v2", (x) => {
+    const q = x.purposes.find((y: Json) => y.id === tops[1].id);
+    q.walk.claims = q.walk.claims.filter((id: string) => claimOf(x, id).evidence.some((e: Json) => e.kind === "code"));
+  });
+  await open(page, `?sel=${tops[1].id}`);
+  await expect(text.locator('[data-perf="source-chip"]').first()).toBeVisible();
+  await expect(text.locator('[data-perf="stated"]')).toHaveCount(0);
+  await expect(text.locator('[data-perf="only-stated"]')).toHaveCount(0);
+});
+
+test("A link followed in the panel says where it came from: ← back there, as the browser's Back, after a reload too, and past entries that kept the selection", async ({ context }) => {
+  const page = await signIn(context);
+  const at = tops[1];
+  await open(page, `?sel=${at.id}`);
+  const p = panel(page);
+  const came = p.locator('[data-perf="came-from"]');
+  // Opened from a URL: nowhere to go back to.
+  await expect(came).toHaveCount(0);
+  // A journey row lands on a part: the code path's trail stays, and the way back is above it.
+  const row = p.locator('[data-perf="walk-next"] [data-perf="next-row"]').first();
+  await row.click();
+  await expect.poll(() => selOf(page)).toMatch(/^part:/);
+  const landed = selOf(page);
+  await expect(came).toHaveText(`← ${at.name}`);
+  await expect(came).toHaveAttribute("aria-label", `Back to ${at.name}`);
+  await expect(p.locator('[data-perf="walk-trail"]')).toHaveAttribute("aria-label", "Up from here");
+  await expect(p.locator('[data-perf="walk-trail"] [data-perf="crumb"]').first()).toHaveText("#191");
+  // It's kept in the history entry: a reload keeps it.
+  await page.reload();
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await expect(came).toHaveText(`← ${at.name}`);
+  // The entry before is the purpose: ← is the browser's Back, so Forward returns to the part.
+  await came.click();
+  await expect.poll(() => selOf(page)).toBe(at.id);
+  await expect(came).toHaveCount(0);
+  await page.goForward();
+  await expect.poll(() => selOf(page)).toBe(landed);
+  await expect(came).toHaveText(`← ${at.name}`);
+  // Entries between that keep the selection (to Path and back: the panel and its way back stay):
+  // ← is still the browser's Back, to the purpose's own entry, which offers no ← to the part.
+  const tabOf = () => new URL(page.url()).searchParams.get("tab");
+  await page.locator('[data-perf="tab-path"]').click();
+  await expect.poll(tabOf).toBe("path");
+  await expect(came).toHaveText(`← ${at.name}`);
+  await page.locator('[data-perf="tab-canvas"]').click();
+  await expect.poll(tabOf).toBeNull();
+  await came.click();
+  await expect.poll(() => selOf(page)).toBe(at.id);
+  await expect(came).toHaveCount(0);
+  // Forward walks the same entries again: the part, on Path, back on the canvas.
+  await page.goForward();
+  await expect.poll(() => selOf(page)).toBe(landed);
+  await page.goForward();
+  await expect.poll(tabOf).toBe("path");
+  await page.goForward();
+  await expect.poll(tabOf).toBeNull();
+  await expect(came).toHaveText(`← ${at.name}`);
+
+  // The trail already names where a link came from: no ← (the PR's purposes, from the PR).
+  await open(page);
+  await p.locator('[data-perf="walk-next"] [data-perf="next-row"]').first().click();
+  await expect.poll(() => selOf(page)).toBe(tops[0].id);
+  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText("#191");
+  await expect(came).toHaveCount(0);
+  // Up the trail to the PR: it says where it came from, as the PR has no trail.
+  await p.locator('[data-perf="crumb"]').first().click();
+  await expect.poll(() => selOf(page)).toBeNull();
+  await expect(came).toHaveText(`← ${tops[0].name}`);
+
+  // From several lines selected: ← names them as their title does.
+  const two = at.carries.slice(0, 2).map((x: Json) => x.edge as string);
+  expect(two.length).toBe(2);
+  await open(page, `?sel=line:${two.join(",")}`);
+  await expect(p.locator('[data-perf="walk-title"]')).toHaveText("2 connections");
+  await p.locator('[data-perf="walk-next"] [data-perf="next-row"]').first().click();
+  await expect.poll(() => selOf(page)).toBe(`line:${two[0]}`);
+  await expect(came).toHaveText("← 2 connections");
+  await expect(came).toHaveAttribute("aria-label", "Back to 2 connections");
+
+  // A pick on the canvas isn't a link followed in the panel: no ←.
+  await open(page, `?sel=${at.id}`, { fit: true });
+  await viewport(page).locator('[data-perf="block"]:not([hidden] *)').first().click();
+  await expect.poll(() => selOf(page)).toMatch(/^part:/);
+  await expect(came).toHaveCount(0);
+});
+
+test("← names and goes back to where Show it forwarded the place it came from", async ({ context }) => {
+  const page = await signIn(context);
+  const at = tops[1];
+  const to = "purpose:e2e-renamed";
+  await serveNewer(page, "v2", (x) => {
+    rename(x, at.id, to);
+    x.purposes.find((q: Json) => q.id === to).name = "Renamed purpose";
+    x.carried.push({ kind: "renamed", was: at.id, now: [to], cause: "correction", reason: "test rename", claims: [] });
+  });
+  await open(page, `?sel=${at.id}`);
+  const came = panel(page).locator('[data-perf="came-from"]');
+  await panel(page).locator('[data-perf="walk-next"] [data-perf="next-row"]').first().click();
+  await expect.poll(() => selOf(page)).toMatch(/^part:/);
+  const landed = selOf(page);
+  await expect(came).toHaveText(`← ${at.name}`);
+  const pill = page.locator('[data-perf="newer"]');
+  await expect(pill).toBeVisible({ timeout: 20_000 });
+  await pill.getByRole("button", { name: "Show it" }).click();
+  await expect(page.locator('[data-perf="view-body"]')).toHaveAttribute("data-analysis", "e2e-newer-v2");
+  expect(selOf(page)).toBe(landed);
+  await expect(came).toHaveText("← Renamed purpose");
+  await came.click();
+  await expect.poll(() => selOf(page)).toBe(to);
+  await expect(panel(page).locator('[data-perf="walk-title"]')).toHaveText("Renamed purpose");
+});
+
+test("A walk's claims with no evidence: N couldn't be determined ›, each with where it looked; an undetermined claim in a source box says where it looked too", async ({ context }) => {
+  const page = await signIn(context);
+  const at = tops[0];
+  const quoted = V2.claims.find((c: Json) => c.evidence.length > 0 && c.evidence.every((e: Json) => e.kind === "description"));
+  await serve(page, "v2", (x) => {
+    x.claims.push({ id: "c-e2e-none", text: "Whether the run retries on its own", status: "undetermined", evidence: [], lookedAt: "the run's loop and its callers" });
+    x.claims.push({ ...structuredClone(quoted), id: "c-e2e-stated", text: "Whether the description's plan holds", status: "undetermined", lookedAt: "the description's plan" });
+    const q = x.purposes.find((y: Json) => y.id === at.id);
+    q.walk.claims = [...q.walk.claims.filter((id: string) => claimOf(x, id).evidence.some((e: Json) => e.kind === "code")), "c-e2e-none", "c-e2e-stated"];
+  });
+  await open(page, `?sel=${at.id}`);
+  const p = panel(page);
+  const text = p.locator('[data-perf="walk-text"]');
+  const none = text.locator('[data-perf="undetermined"]');
+  await expect(none).toHaveText("1 couldn't be determined ›");
+  await expect(none).toHaveAttribute("aria-expanded", "false");
+  await none.click();
+  await expect(none).toHaveText("1 couldn't be determined ⌄");
+  await expect(none).toHaveAttribute("aria-expanded", "true");
+  const claim = p.locator('[data-perf="source-box"][data-kind="none"] [data-perf="source-claim"]');
+  await expect(claim).toHaveCount(1);
+  await expect(claim).toContainText("couldn't determine: Whether the run retries on its own");
+  await expect(claim).toContainText("Looked at: the run's loop and its callers");
+  // The one quoted only: under "1 claim only stated", with where it looked.
+  await text.locator('[data-perf="only-stated"]').click();
+  await expect(p.locator('[data-perf="source-box"][data-kind="none"]')).toHaveCount(0);
+  const stated = p.locator('[data-perf="source-box"][data-kind="stated"] [data-perf="source-claim"][data-claim="c-e2e-stated"]');
+  await expect(stated).toContainText("couldn't determine: Whether the description's plan holds");
+  await expect(stated).toContainText("Looked at: the description's plan");
 });
 
 test("A line's walkthrough: What flows, When, its purposes; a written walk with Needed by", async ({ context }) => {
@@ -382,7 +580,8 @@ test("v1's walkthrough: How it's built, the journey's stops, a sub-purpose's tra
   const sub = v1.purposes.find((x: Json) => x.parent);
   const parent = v1.purposes.find((x: Json) => x.id === sub.parent);
   await open(page, `?sel=${sub.id}`);
-  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText(`#191 › ${parent.name} › ${sub.name}`);
+  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText(`#191 › ${parent.name}`);
+  await expect(p.locator('[data-perf="walk-title"]')).toHaveText(sub.name);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText(`Sub-purpose · ${sub.kind}`);
   // A sub-purpose takes its parent's colour.
   const colour = String(v1.purposes.filter((x: Json) => !x.parent).indexOf(parent));
@@ -410,7 +609,7 @@ test("Rules it sets, a broken rule's conflict, code outside the diff, and Outsid
   const c = rule.checked;
   await expect(row.locator('[data-perf="rule-result"]')).toHaveText(`Checked ${c.found} sites: ${c.holds} hold, ${c.breaks} break ›${c.undetermined ? ` · ${c.undetermined} not determined` : ""}`);
   await expect(row.locator('[data-perf="rule-searched"]')).toHaveCount(0);
-  await row.locator('[data-perf="rule-how"] summary').click();
+  await row.locator('[data-perf="rule-how"]').click();
   await expect(row.locator('[data-perf="rule-searched"]')).toHaveText(c.searched);
   // A rule that holds gets its row too.
   const parent = a.purposes.find((x: Json) => x.id === sub.parent);
@@ -465,16 +664,28 @@ test("Rules it sets, a broken rule's conflict, code outside the diff, and Outsid
   await expect(item(page, `fold-out:${outside[0]}`)).toBeVisible();
 });
 
-test("A shared cause's card comes first, its questions each with two rows; a stated row opens to its quote; hovering a card lights what it touches", async ({ context }) => {
+test("A shared cause's group comes first, its questions each with two rows; a stated row opens to its quote; hovering a group lights what it touches", async ({ context }) => {
   const page = await signIn(context);
   const a = await serve(page, "shared-cause");
   await open(page, "", { fit: true });
   const p = panel(page);
   await expect(p.locator('[data-perf="conflicts"] h3')).toHaveText(`Conflicts (${a.conflicts.length})`);
-  const card = p.locator('[data-perf="conflicts"] article').first();
+  const card = p.locator('[data-perf="conflicts"] :is([data-perf="cause-card"], [data-perf="conflict-card"])').first();
   await expect(card).toHaveAttribute("data-perf", "cause-card");
-  await expect(card.locator('[data-perf="cause"]')).toContainText(a.causes[0].text);
+  // The cause is a heading with its claims, one line each; no fold, no box round it.
+  await expect(card.locator('[data-perf="cause"] h4')).toHaveText(a.causes[0].text);
+  await expect(card.locator('[data-perf="cause"] [data-perf="claim"]')).toHaveCount(a.causes[0].claims.length);
+  await expect(card.locator("details")).toHaveCount(0);
+  expect(await card.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("none");
   await expect(card.locator('[data-perf="conflict-question"]')).toHaveText(a.conflicts.map((c: Json) => c.question));
+  // Its questions are a level under the cause's heading.
+  await expect(card.locator('[data-perf="conflict"] > h5 [data-perf="conflict-question"]')).toHaveCount(a.conflicts.length);
+  // A cause's claim opens in place, its cue turning.
+  const line = card.locator('[data-perf="cause"] [data-perf="claim"] button').first();
+  await expect(line).toHaveText(/›$/);
+  await line.click();
+  await expect(line).toHaveText(/⌄$/);
+  await line.click();
   await expect(card.locator('[data-perf="conflict-kind"]')).toHaveText(a.conflicts.map(() => "stated vs code"));
   const issueSide = a.conflicts.flatMap((c: Json) => [c.a, c.b]).find((s: Json) => s.who === "issue");
   const ev = claimOf(a, issueSide.claims[0]).evidence.find((e: Json) => e.kind === "issue");
@@ -487,6 +698,10 @@ test("A shared cause's card comes first, its questions each with two rows; a sta
   const d = card.locator('[data-perf="conflict-side"][data-who="issue"] [data-perf="conflict-detail"]');
   await expect(d.locator('[data-perf="conflict-text"]')).toHaveText(issueSide.text);
   await expect(d.locator('[data-perf="source-quote"]')).toContainText(ev.quote.trim().slice(0, 30));
+  // Flat: the quote sits in no box; it links out to the issue.
+  expect(await d.locator('[data-perf="source-box"]').evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("none");
+  await expect(d.getByRole("link", { name: /^Quoted from|#\d+/ }).first()).toHaveAttribute("href", `https://github.com/${ev.repo}/issues/${ev.number}`);
+  await expect(card.locator('[data-perf="conflict-side"][data-who="issue"] [data-perf="conflict-row"]')).toHaveAttribute("aria-expanded", "true");
   // Hovering it lights what it touches on the canvas, and dims the rest.
   await card.hover();
   const touched = a.conflicts.flatMap((c: Json) => c.touches.nodes);
@@ -500,6 +715,51 @@ test("A shared cause's card comes first, its questions each with two rows; a sta
   await expect(p.locator('[data-perf="conflicts"] [data-perf="conflict"]')).toHaveCount(a.conflicts.filter((c: Json) => c.touches.nodes.some((n: string) => n === k.touches.nodes[0] || n.startsWith(`${k.touches.nodes[0]}.`) || k.touches.nodes[0].startsWith(`${n}.`))).length);
 });
 
+test("A conflict names each source once: two sides from the PR description under one name, their quotes unnamed; the answers line up at 320 and 600 px", async ({ context }) => {
+  const page = await signIn(context);
+  // The recorded-fixture question's code side made a second description side, with two quotes.
+  const a = await serve(page, "shared-cause", (x) => {
+    const k = x.conflicts.find((c: Json) => c.id === "conflict:recorded-fixture");
+    const quoted = x.claims.filter((c: Json) => c.evidence.some((e: Json) => e.kind === "description")).map((c: Json) => c.id as string);
+    k.b = { who: "description", says: "the recordings come later", text: "The description also says v1 and v2 are recorded later.", claims: quoted.filter((id: string) => id !== k.a.claims[0]).slice(0, 2) };
+  });
+  const k = a.conflicts.find((c: Json) => c.id === "conflict:recorded-fixture");
+  expect(k.b.claims.length).toBe(2);
+  for (const width of [320, 600]) {
+    await page.evaluate((w) => localStorage.setItem("beghu.pr-view-panel", String(w)), width);
+    await open(page);
+    const q = panel(page).locator(`[data-perf="conflict"][data-id="${k.id}"]`);
+    // Each row still says who for screen readers; the second doesn't show it again.
+    await expect(q.locator('[data-perf="conflict-who"]')).toHaveText(["PR description", "PR description"]);
+    const shown = await q.locator('[data-perf="conflict-who"] > span').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width > 1));
+    expect(shown).toEqual([true, false]);
+    // The answers line up, larger than who says them.
+    const says = q.locator('[data-perf="conflict-says"]');
+    const [x0, x1] = await says.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+    expect(x0).toBe(x1);
+    const size = (l: Locator) => l.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(await size(says.first())).toBeGreaterThan(await size(q.locator('[data-perf="conflict-who"]').first()));
+    // Nothing runs out of the panel.
+    expect(await panel(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  // Its two quotes, under no "Quoted from": the row named the description.
+  const side = panel(page).locator(`[data-perf="conflict"][data-id="${k.id}"] [data-perf="conflict-side"]`).nth(1);
+  await side.locator('[data-perf="conflict-row"]').click();
+  await expect(side.locator('[data-perf="source-quote"]')).toHaveCount(2);
+  await expect(side.getByText("Quoted from")).toHaveCount(0);
+  // The walk's PR chip names the description: its quotes don't again.
+  await page.evaluate(() => localStorage.removeItem("beghu.pr-view-panel"));
+  await serve(page, "shared-cause", (x) => {
+    const quoted = x.claims.filter((c: Json) => c.evidence.some((e: Json) => e.kind === "description")).map((c: Json) => c.id as string);
+    x.walk.claims = quoted.slice(0, 2);
+  });
+  await open(page);
+  await panel(page).locator('[data-chip="description"]').click();
+  const box = panel(page).locator('[data-perf="source-box"][data-kind="description"]');
+  await expect(box.locator('[data-perf="source-quote"]')).toHaveCount(2);
+  await expect(box.getByText("Quoted from")).toHaveCount(0);
+});
+
 test("Purpose vs purpose: both rows name a purpose with its dot", async ({ context }) => {
   const page = await signIn(context);
   const a = await serve(page, "conflict-purpose-purpose");
@@ -510,6 +770,17 @@ test("Purpose vs purpose: both rows name a purpose with its dot", async ({ conte
   const name = (id: string) => a.purposes.find((q: Json) => q.id === id).name;
   await expect(card.locator('[data-perf="conflict-who"]')).toHaveText([name(k.a.purpose), name(k.b.purpose)]);
   await expect(card.locator('[data-perf="conflict-who"] [data-perf="purpose-dot"]')).toHaveCount(2);
+  // A lone conflict's question is a heading of its own level.
+  await expect(card.locator('[data-perf="conflict"] > h4 [data-perf="conflict-question"]')).toHaveCount(1);
+  // Two purposes with the same name: each still names its own.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await serve(page, "conflict-purpose-purpose", (x) => {
+    const c = x.conflicts.find((y: Json) => y.id === k.id);
+    x.purposes.find((q: Json) => q.id === c.b.purpose).name = x.purposes.find((q: Json) => q.id === c.a.purpose).name;
+  });
+  await open(page);
+  const shown = await card.locator('[data-perf="conflict-who"] > span').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width > 1));
+  expect(shown).toEqual([true, true]);
 });
 
 test("A line between two closed blocks that serve the place is drawn, though only parts inside them that serve nothing meet", async ({ context }) => {
@@ -902,15 +1173,20 @@ test("Both themes: the purpose colours, the walk, conflict cards and rest blocks
     const n = await dots.count();
     expect(n).toBeGreaterThan(0);
     for (let i = 0; i < n; i++) await is(dots.nth(i), "backgroundColor", "graph", `purpose${i % 8}`);
-    // The walk: its paragraph, its chips, "Stated, not found in code".
+    // The walk: its paragraph, its chips, "Stated, not found in code" or "N claims only stated".
     await is(panel(page).locator('[data-perf="walk-text"]'), "color", "colors", "fg");
     await is(panel(page).locator('[data-perf="source-chip"]').first(), "color", "colors", "muted");
     const stated = panel(page).locator('[data-perf="stated"]');
     if (await stated.count()) await is(stated, "color", "colors", "warn");
-    // A conflict card, and its question.
-    const card = panel(page).locator('[data-perf="conflicts"] article').first();
-    await is(card, "borderTopColor", "colors", "line");
+    const few = panel(page).locator('[data-perf="only-stated"]');
+    if (await few.count()) await is(few, "color", "colors", "muted");
+    // A conflict: its question, its sides' rules, who says it muted, the answer in the text's colour.
+    const card = panel(page).locator('[data-perf="conflicts"] [data-perf="cause-card"]').first();
     await is(card.locator('[data-perf="conflict-question"]').first(), "color", "colors", "fg");
+    await is(card.locator('[data-perf="conflict-side"]').first(), "borderTopColor", "colors", "line");
+    await is(card.locator('[data-perf="conflict-who"]').first(), "color", "colors", "muted");
+    await is(card.locator('[data-perf="conflict-says"]').first(), "color", "colors", "fg");
+    await is(card.locator('[data-perf="conflict-kind"]').first(), "color", "colors", "muted");
     // A rest block: muted words on its fill.
     const rest = viewport(page).locator('[data-perf="rest"]:not([hidden] *)').first();
     await is(rest, "backgroundColor", "graph", "outsideFill");

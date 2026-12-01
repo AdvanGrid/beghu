@@ -7,7 +7,8 @@
 // the whole key; Drawn as at the end of Details; the order of actions with time running across,
 // its bar inside the screen, its key folded behind Key and saying "double-tap", and the map
 // fitted again on leaving it; the map at its fit from its first frame on a load, with no glide;
-// Start over under View wherever there's something to start over from; no app header or key-hint
+// Start over under View wherever there's something to start over from; a link followed in Details
+// offering one way back; no app header or key-hint
 // bar, and a way out to the PR while the view loads, fails or has no analysis; and at 720 px the
 // desktop view, unchanged, a block opened on either side of it staying open.
 //
@@ -597,6 +598,31 @@ test("Back restores each step in turn: opens, picks, Open inside, Up, a jump to 
     else await page.goBack();
   }
   expect(await seen()).toEqual(trail[0]);
+  await expect(page.locator('[data-perf="phone-back"]')).toHaveCount(0);
+});
+
+test("a link followed in Details: Back alone leads back while the entry before is where it came from; ← too once a step that keeps the selection is between", async ({ page }) => {
+  const at = tops[1]!;
+  await open(page, `?sel=purpose:${encodeURIComponent(at.id.replace(/^purpose:/, ""))}`);
+  await page.locator('[data-perf="phone-tab-details"]').tap();
+  const came = panel(page).locator('[data-perf="came-from"]');
+  await panel(page).locator('[data-perf="walk-next"] [data-perf="next-row"]').first().tap();
+  await expect.poll(() => selOf(page)).toMatch(/^part:/);
+  const landed = selOf(page);
+  // The top bar's Back goes where ← would: one way back, not two.
+  await expect(page.locator('[data-perf="phone-back"]')).toBeVisible();
+  await expect(panel(page)).toBeVisible();
+  await expect(came).toHaveCount(0);
+  // A jump to Details is a step of its own that keeps the selection: Back now goes to the part's
+  // Elements, so ← offers the purpose, past it.
+  await page.locator('[data-perf="phone-tab-elements"]').tap();
+  await elements(page).locator('[data-perf="phone-details"]').tap();
+  await expect(page.locator('[data-perf="phone-tab-details"]')).toHaveAttribute("aria-selected", "true");
+  expect(selOf(page)).toBe(landed);
+  await expect(came).toHaveText(`← ${at.name}`);
+  await came.tap();
+  await expect.poll(() => selOf(page)).toBe(`purpose:${at.id.replace(/^purpose:/, "")}`);
+  await expect(title(page)).toHaveText(at.name);
   await expect(page.locator('[data-perf="phone-back"]')).toHaveCount(0);
 });
 

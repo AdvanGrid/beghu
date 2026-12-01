@@ -11,7 +11,7 @@ import type { Claims } from "../analysis";
 import type { Claim, Evidence } from "../bindings/analysis";
 import { Failure } from "../Root";
 import type { Model } from "./model";
-import { Fold, githubBlob, repoPath, ui } from "./ui";
+import { githubBlob, Reveal, repoPath, ui } from "./ui";
 import { colors, fonts } from "../tokens.stylex";
 
 /** The claims read, shared by every place that shows them. */
@@ -87,9 +87,9 @@ export function claimCount(m: Model, ids: readonly string[]): string {
 }
 
 /**
- * A place's claims: each claim's text, its evidence one fold down. In its own boundary: a
- * skeleton while the claims are on their way, "Couldn't load the evidence" with Retry if they
- * failed.
+ * A place's claims: each claim's text, one line, its evidence opening in place. In its own
+ * boundary: a skeleton while the claims are on their way, "Couldn't load the evidence" with Retry
+ * if they failed.
  */
 export function ClaimList(props: { m: Model; ids: readonly string[] }) {
   return (
@@ -118,39 +118,48 @@ function Claimed(props: { m: Model; ids: readonly string[] }) {
   );
 }
 
+/** A claim, one line: a click or Enter opens its evidence in place below it. */
 function ClaimItem(props: { m: Model; c: Claim }) {
   const undetermined = () => props.c.status === "undetermined";
   return (
     <li data-perf="claim" data-claim={props.c.id}>
-      <Fold
-        nested
-        summary={
+      <Reveal
+        line={
           <>
             <Show when={undetermined()}>
               <span {...stylex.attrs(s.undetermined)}>couldn't determine: </span>
             </Show>
             {props.c.text}{" "}
             <span {...stylex.attrs(ui.muted, ui.small)}>
-              ({props.c.evidence.length} {props.c.evidence.length === 1 ? "source" : "sources"})
+              · {props.c.evidence.length} {props.c.evidence.length === 1 ? "source" : "sources"}
             </span>
           </>
         }
       >
         <Show when={props.c.lookedAt}>{(l) => <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>Looked at: {l()}</p>}</Show>
-        <For each={props.c.evidence}>{(e) => <EvidenceItem m={props.m} e={e} />}</For>
-      </Fold>
+        <For each={props.c.evidence}>{(e) => <EvidenceItem m={props.m} e={e} backs={props.c.text} />}</For>
+      </Reveal>
     </li>
   );
 }
 
 /**
+ * What a source box shows: one kind of source; (`stated`) the claims only stated, with their
+ * quotes; or (`none`) the claims with no evidence, with where each looked.
+ */
+export type SourceKind = "description" | "issue" | "code" | "stated" | "none";
+
+/**
  * What a walk's source chip opens (#183), under the paragraph: for `description` or one issue
  * (`issue`, `owner/repo#N`), each quote with the claim it backs; for `code`, each claim with code
- * evidence and its lines, shown. In its own boundary, as `ClaimList`.
+ * evidence and its lines, shown; for `stated`, each claim (all only stated) with its quotes; for
+ * `none`, each claim with no evidence. An undetermined claim says where it looked. In
+ * its own boundary, as `ClaimList`. What opened it names the description, so its quotes don't
+ * again; an issue's quote says which, with its link. `flat`: no box round it.
  */
-export function SourceBox(props: { m: Model; ids: readonly string[]; kind: "description" | "issue" | "code"; issue?: string }) {
+export function SourceBox(props: { m: Model; ids: readonly string[]; kind: SourceKind; issue?: string; flat?: boolean }) {
   return (
-    <div {...stylex.attrs(s.place, s.box)} data-perf="source-box" data-kind={props.kind}>
+    <div {...stylex.attrs(s.place, !props.flat && s.box)} data-perf="source-box" data-kind={props.kind}>
       <Errored fallback={(err, reset) => <EvidenceFailure error={err()} reset={reset} />}>
         <Loading fallback={<Skeleton n={Math.min(props.ids.length, 3)} />}>
           <Sourced {...props} />
@@ -160,23 +169,24 @@ export function SourceBox(props: { m: Model; ids: readonly string[]; kind: "desc
   );
 }
 
-function Sourced(props: { m: Model; ids: readonly string[]; kind: "description" | "issue" | "code"; issue?: string }) {
+function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; issue?: string }) {
   const read = useClaims();
   const claims = () => {
     const map = read.byId();
     return props.ids.map((id) => map.get(id)).filter((c): c is Claim => c !== undefined);
   };
-  const matches = (e: Evidence) => e.kind === props.kind && (e.kind !== "issue" || props.issue === undefined || `${e.repo}#${e.number}`.toLowerCase() === props.issue.toLowerCase());
+  const matches = (e: Evidence) =>
+    props.kind === "stated" ? e.kind !== "code" : e.kind === props.kind && (e.kind !== "issue" || props.issue === undefined || `${e.repo}#${e.number}`.toLowerCase() === props.issue.toLowerCase());
   const items = () => claims().flatMap((c) => c.evidence.filter(matches).map((e) => ({ c, e })));
   return (
     <Show
-      when={props.kind === "code"}
+      when={props.kind === "code" || props.kind === "stated" || props.kind === "none"}
       fallback={
         <ul {...stylex.attrs(ui.list)}>
           <For each={items()}>
             {(x) => (
               <li data-perf="source-quote" data-claim={x.c.id}>
-                <EvidenceItem m={props.m} e={x.e} />
+                <EvidenceItem m={props.m} e={x.e} head={x.e.kind === "issue"} backs={x.c.text} />
                 <p {...stylex.attrs(ui.p, ui.small)}>
                   <span {...stylex.attrs(ui.muted)}>It backs: </span>
                   {x.c.text}
@@ -188,7 +198,7 @@ function Sourced(props: { m: Model; ids: readonly string[]; kind: "description" 
       }
     >
       <ul {...stylex.attrs(ui.list)}>
-        <For each={claims().filter((c) => c.evidence.some(matches))}>
+        <For each={claims().filter((c) => (props.kind === "none" ? !c.evidence.length : c.evidence.some(matches)))}>
           {(c) => (
             <li {...stylex.attrs(ui.stack)} data-perf="source-claim" data-claim={c.id}>
               <p {...stylex.attrs(ui.p)}>
@@ -197,7 +207,8 @@ function Sourced(props: { m: Model; ids: readonly string[]; kind: "description" 
                 </Show>
                 {c.text}
               </p>
-              <For each={c.evidence.filter(matches)}>{(e) => <EvidenceItem m={props.m} e={e} />}</For>
+              <Show when={c.status === "undetermined" && c.lookedAt}>{(l) => <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>Looked at: {l()}</p>}</Show>
+              <For each={c.evidence.filter(matches)}>{(e) => <EvidenceItem m={props.m} e={e} backs={c.text} />}</For>
             </li>
           )}
         </For>
@@ -206,12 +217,15 @@ function Sourced(props: { m: Model; ids: readonly string[]; kind: "description" 
   );
 }
 
-/** One piece of evidence: code at its exact SHA, or a quote with its source. */
-function EvidenceItem(props: { m: Model; e: Evidence }) {
+/**
+ * One piece of evidence: code at its exact SHA, or a quote with its source (`head`: named above
+ * it; else a quote under the one before's). Its note, unless it's just `backs`, the claim's text.
+ */
+function EvidenceItem(props: { m: Model; e: Evidence; head?: boolean; backs?: string }) {
   const g = props.m.g;
   return (
     <div {...stylex.attrs(s.evidence)} data-perf="evidence" data-kind={props.e.kind}>
-      <Show when={props.e.kind === "code" && props.e} fallback={<Quote m={props.m} e={props.e} />}>
+      <Show when={props.e.kind === "code" && props.e} fallback={<Quote m={props.m} e={props.e} head={props.head ?? true} backs={props.backs} />}>
         {(code) => {
           const sha = () => (code().side === "base" ? g.mergeBase : g.headSha);
           const lines = () => code().snippet.split("\n");
@@ -233,7 +247,7 @@ function EvidenceItem(props: { m: Model; e: Evidence }) {
                   {g.snippets === "checked" ? "checked by the uploader's tool" : "not checked"}
                 </span>
               </div>
-              <Show when={code().note}>
+              <Show when={code().note !== props.backs && code().note}>
                 <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>{code().note}</p>
               </Show>
               <pre {...stylex.attrs(s.pre)}>
@@ -256,7 +270,7 @@ function EvidenceItem(props: { m: Model; e: Evidence }) {
   );
 }
 
-function Quote(props: { m: Model; e: Evidence }) {
+function Quote(props: { m: Model; e: Evidence; head: boolean; backs?: string }) {
   const source = () => {
     const e = props.e;
     if (e.kind === "issue") return { text: `${e.repo}#${e.number}`, href: `https://github.com/${repoPath(e.repo)}/issues/${e.number}` };
@@ -265,18 +279,20 @@ function Quote(props: { m: Model; e: Evidence }) {
   const quote = () => (props.e.kind === "code" ? "" : props.e.quote);
   return (
     <>
-      <div {...stylex.attrs(ui.row, ui.small)}>
-        <span {...stylex.attrs(ui.muted)}>Quoted from</span>
-        <Show when={source().href} fallback={<span>{source().text}</span>}>
-          {(href) => (
-            <a href={href()} target="_blank" rel="noreferrer external" {...stylex.attrs(ui.link)}>
-              {source().text} ↗
-            </a>
-          )}
-        </Show>
-      </div>
+      <Show when={props.head}>
+        <div {...stylex.attrs(ui.row, ui.small)}>
+          <span {...stylex.attrs(ui.muted)}>Quoted from</span>
+          <Show when={source().href} fallback={<span>{source().text}</span>}>
+            {(href) => (
+              <a href={href()} target="_blank" rel="noreferrer external" {...stylex.attrs(ui.link)}>
+                {source().text} ↗
+              </a>
+            )}
+          </Show>
+        </div>
+      </Show>
       <blockquote {...stylex.attrs(s.quote)}>{quote()}</blockquote>
-      <Show when={props.e.note}>
+      <Show when={props.e.note !== props.backs && props.e.note}>
         <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>{props.e.note}</p>
       </Show>
     </>
