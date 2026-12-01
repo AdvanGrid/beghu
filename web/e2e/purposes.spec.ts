@@ -43,6 +43,18 @@ const settled = (page: Page) => expect(page.locator('[data-perf="canvas-lines"]'
 const tops = V2.purposes.filter((p: Json) => !p.parent);
 const claimOf = (a: Json, id: string): Json => a.claims.find((c: Json) => c.id === id);
 const nodeOf = (a: Json, id: string): Json => a.nodes.find((n: Json) => n.id === id);
+/** Renames ID `from` to `to` everywhere in `a`. */
+function rename(a: Json, from: string, to: string): void {
+  const walk = (x: unknown): unknown => {
+    if (Array.isArray(x)) return x.map(walk);
+    if (x && typeof x === "object") {
+      for (const [k, v] of Object.entries(x)) (x as Json)[k] = k === "kind" ? v : walk(v);
+      return x;
+    }
+    return x === from ? to : x;
+  };
+  walk(a);
+}
 
 async function signIn(context: BrowserContext, login = "tomsj"): Promise<Page> {
   const page = await context.newPage();
@@ -389,7 +401,7 @@ test("Stated, not found in code: only when no claim behind the walk has code evi
   await expect(text.locator('[data-perf="only-stated"]')).toHaveCount(0);
 });
 
-test("A link followed in the panel says where it came from: ← back there, as the browser's Back, after a reload too; a plain link once another entry is between", async ({ context }) => {
+test("A link followed in the panel says where it came from: ← back there, as the browser's Back, after a reload too, and past entries that kept the selection", async ({ context }) => {
   const page = await signIn(context);
   const at = tops[1];
   await open(page, `?sel=${at.id}`);
@@ -403,6 +415,8 @@ test("A link followed in the panel says where it came from: ← back there, as t
   await expect.poll(() => selOf(page)).toMatch(/^part:/);
   const landed = selOf(page);
   await expect(came).toHaveText(`← ${at.name}`);
+  await expect(came).toHaveAttribute("aria-label", `Back to ${at.name}`);
+  await expect(p.locator('[data-perf="walk-trail"]')).toHaveAttribute("aria-label", "Up from here");
   await expect(p.locator('[data-perf="walk-trail"] [data-perf="crumb"]').first()).toHaveText("#191");
   // It's kept in the history entry: a reload keeps it.
   await page.reload();
@@ -415,15 +429,25 @@ test("A link followed in the panel says where it came from: ← back there, as t
   await page.goForward();
   await expect.poll(() => selOf(page)).toBe(landed);
   await expect(came).toHaveText(`← ${at.name}`);
-  // Another entry between (a tab switch keeps the panel and its way back): ← is a link to the
-  // purpose, a new entry, so Back returns to the part on Path.
+  // Entries between that keep the selection (to Path and back: the panel and its way back stay):
+  // ← is still the browser's Back, to the purpose's own entry, which offers no ← to the part.
+  const tabOf = () => new URL(page.url()).searchParams.get("tab");
   await page.locator('[data-perf="tab-path"]').click();
-  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("path");
+  await expect.poll(tabOf).toBe("path");
+  await expect(came).toHaveText(`← ${at.name}`);
+  await page.locator('[data-perf="tab-canvas"]').click();
+  await expect.poll(tabOf).toBeNull();
   await came.click();
   await expect.poll(() => selOf(page)).toBe(at.id);
-  await page.goBack();
+  await expect(came).toHaveCount(0);
+  // Forward walks the same entries again: the part, on Path, back on the canvas.
+  await page.goForward();
   await expect.poll(() => selOf(page)).toBe(landed);
-  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("path");
+  await page.goForward();
+  await expect.poll(tabOf).toBe("path");
+  await page.goForward();
+  await expect.poll(tabOf).toBeNull();
+  await expect(came).toHaveText(`← ${at.name}`);
 
   // The trail already names where a link came from: no ← (the PR's purposes, from the PR).
   await open(page);
@@ -436,11 +460,47 @@ test("A link followed in the panel says where it came from: ← back there, as t
   await expect.poll(() => selOf(page)).toBeNull();
   await expect(came).toHaveText(`← ${tops[0].name}`);
 
+  // From several lines selected: ← names them as their title does.
+  const two = at.carries.slice(0, 2).map((x: Json) => x.edge as string);
+  expect(two.length).toBe(2);
+  await open(page, `?sel=line:${two.join(",")}`);
+  await expect(p.locator('[data-perf="walk-title"]')).toHaveText("2 connections");
+  await p.locator('[data-perf="walk-next"] [data-perf="next-row"]').first().click();
+  await expect.poll(() => selOf(page)).toBe(`line:${two[0]}`);
+  await expect(came).toHaveText("← 2 connections");
+  await expect(came).toHaveAttribute("aria-label", "Back to 2 connections");
+
   // A pick on the canvas isn't a link followed in the panel: no ←.
   await open(page, `?sel=${at.id}`, { fit: true });
   await viewport(page).locator('[data-perf="block"]:not([hidden] *)').first().click();
   await expect.poll(() => selOf(page)).toMatch(/^part:/);
   await expect(came).toHaveCount(0);
+});
+
+test("← names and goes back to where Show it forwarded the place it came from", async ({ context }) => {
+  const page = await signIn(context);
+  const at = tops[1];
+  const to = "purpose:e2e-renamed";
+  await serveNewer(page, "v2", (x) => {
+    rename(x, at.id, to);
+    x.purposes.find((q: Json) => q.id === to).name = "Renamed purpose";
+    x.carried.push({ kind: "renamed", was: at.id, now: [to], cause: "correction", reason: "test rename", claims: [] });
+  });
+  await open(page, `?sel=${at.id}`);
+  const came = panel(page).locator('[data-perf="came-from"]');
+  await panel(page).locator('[data-perf="walk-next"] [data-perf="next-row"]').first().click();
+  await expect.poll(() => selOf(page)).toMatch(/^part:/);
+  const landed = selOf(page);
+  await expect(came).toHaveText(`← ${at.name}`);
+  const pill = page.locator('[data-perf="newer"]');
+  await expect(pill).toBeVisible({ timeout: 20_000 });
+  await pill.getByRole("button", { name: "Show it" }).click();
+  await expect(page.locator('[data-perf="view-body"]')).toHaveAttribute("data-analysis", "e2e-newer-v2");
+  expect(selOf(page)).toBe(landed);
+  await expect(came).toHaveText("← Renamed purpose");
+  await came.click();
+  await expect.poll(() => selOf(page)).toBe(to);
+  await expect(panel(page).locator('[data-perf="walk-title"]')).toHaveText("Renamed purpose");
 });
 
 test("A line's walkthrough: What flows, When, its purposes; a written walk with Needed by", async ({ context }) => {

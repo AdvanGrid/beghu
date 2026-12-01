@@ -546,6 +546,7 @@ function PartPanel(props: { n: Node }) {
                     }
                     aside={
                       <Show when={users().length > 0}>
+                        {/* Records no came-from on purpose: the stepper offers its own way back. */}
                         <button
                           type="button"
                           {...stylex.attrs(ui.pick, ui.muted, ui.small)}

@@ -131,6 +131,9 @@ test("Picks add columns beside each other, each starting level with the card it 
   await expect.poll(() => param(page, "path")).toBe("pr,purpose:analysis-run,part:crates-analysis-db.src");
   expect(param(page, "sel")).toBe("part:crates-analysis-db.src");
   expect(await columns(page)).toBe(3);
+  // A pick follows a link: the panel offers the way back to the purpose it came from.
+  const came = panel(page).locator('[data-perf="came-from"]');
+  await expect(came).toHaveText(`← ${run.name}`);
   await expect(src).toHaveAttribute("data-picked", "");
   await expect(src.locator('[data-perf="path-seen"]')).toHaveText("✓");
   const first = cards(page, 2).first();
@@ -176,6 +179,9 @@ test("Picks add columns beside each other, each starting level with the card it 
   await page.locator('[data-perf="path-crumb"][data-crumb="0"]').click();
   await expect.poll(() => param(page, "path")).toBeNull();
   expect(param(page, "sel")).toBeNull();
+  // A crumb followed too: the PR's panel offers the way back to the part.
+  await expect(came).toHaveText(/^← /);
+  await expect(came).toContainText(nodeOf(V2, "crates-server.src.analyses.runs").name);
   expect(await columns(page)).toBe(1);
   await expect(purposeCard(page, 0, "purpose:analysis-run")).toHaveAttribute("data-seen", "");
   // Back walks the picks, as the panel's trail does.

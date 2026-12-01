@@ -122,7 +122,8 @@ function names(where: string, repo: string, number: number): boolean {
  * The view's history state: where its ← goes back to (the PR panel, with the list's view); the
  * entry's step (its number, and how many steps it is from where the view opened); and, when the
  * reader followed a link to it, where from (`sel` as the URL writes it, "" for the PR) and that
- * entry's depth. A step that keeps the selection (an open on the phone, a tab switch) keeps it.
+ * entry's depth. A step that keeps the selection (an open on the phone, a tab switch) keeps it;
+ * a replace that moves the selection drops it.
  */
 type Back = { back?: string; step?: number; depth?: number; from?: { sel: string; depth: number } };
 
@@ -497,7 +498,9 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
       st.from = f;
       return navigate(url, { scroll: false, state: st });
     }
-    navigate(url, { replace, scroll: false, state: location.state });
+    // A replace that moves the selection leaves where a link was followed from behind: every
+    // entry that keeps `from` showed the place it was followed to (`came`'s Back relies on it).
+    navigate(url, { replace, scroll: false, state: sameSel(next.sel, was) ? location.state : { ...location.state, from: undefined } });
   };
   const steps: PhoneSteps = {
     step: () => {
@@ -545,11 +548,15 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     },
     came: () => {
       const f = location.state?.from;
-      const to = parseSel(f?.sel);
-      if (!f || sameSel(to, sel())) return undefined;
-      // The entry before this one is where the link was followed from: Back, as the browser's.
-      const previous = (location.state?.depth ?? 0) - f.depth === 1;
-      return { sel: to, back: () => (previous ? history.back() : nav.select(to, true)) };
+      if (!f) return undefined;
+      // Forwarded as the URL's selection is (an old link, Show it), so it names where it lands.
+      const to = forward(parseSel(f.sel), model()).sel;
+      const d = location.state?.depth ?? 0;
+      // On the phone, the top bar's Back goes to the entry before: the panel doesn't offer it twice.
+      if (sameSel(to, sel()) || (d - f.depth === 1 && props.phone())) return undefined;
+      // Every entry since that one kept the selection (`go`), so it's the browser's Back, however
+      // many entries are between; a plain pick, recording no way back, if the count is off.
+      return { sel: to, back: () => (f.depth < d ? history.go(f.depth - d) : nav.select(to)) };
     },
   };
   onSettled(() => {

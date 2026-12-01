@@ -35,8 +35,9 @@ export interface Nav {
   model: () => Model;
   /**
    * Where the reader came from to this entry by following a link (`select`'s `follow`), if they
-   * did: that place (undefined: the PR), and the way back there, the browser's Back when the
-   * entry before this one is that place, else a pick of it.
+   * did and it isn't where they are: that place (undefined: the PR), forwarded to this analysis,
+   * and the way back there, the browser's Back to its entry (the entries since kept the
+   * selection). None on the phone when that's the entry before: its top bar's Back goes there.
    */
   came: () => Came | undefined;
 }

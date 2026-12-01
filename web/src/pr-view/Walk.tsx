@@ -2,9 +2,10 @@
 // purpose or sub-purpose, a part, a line and the unclaimed parts, the panel reads as a walk
 // through the PR's purposes. A step, a boundary and a group keep their reference panels.
 //
-// - Top, everywhere: where the reader came from, when they followed a link here ("← ‹place›"),
-//   unless the trail names it already; a trail back up (the PR › purpose, or the
-//   part's parents; the place itself isn't in it, its title names it), a kind line ("The whole
+// - Top, everywhere: where the reader came from, when they followed a link here ("← ‹place›",
+//   "Back to ‹place›" to screen readers), unless the trail names it already; a trail back up
+//   ("Up from here": the PR › purpose, or the part's parents; the place itself isn't in it, its
+//   title names it), a kind line ("The whole
 //   PR · 4 purposes", "Purpose · feature", "Sub-purpose · process", "Part · 2 purposes" counting
 //   top-level purposes, "Connection") and the title, a purpose's with its dot.
 // - The walk: intro, journey and destination as one paragraph, its source chips at the end, one
@@ -45,17 +46,20 @@ interface Crumb {
 }
 
 /**
- * A place's name, as "← ‹place›" says it: the PR, a purpose, a part, a line, the unclaimed parts;
- * anything else (a conflict, several selected, a place this analysis doesn't have), "Back".
+ * A place's name, as "← ‹place›" says it: the PR, a purpose, a part, a line or several (as
+ * `LineWalk`'s title), the unclaimed parts; anything else (a conflict, several parts, a place
+ * this analysis doesn't have), "Back".
  */
 function placeName(m: Model, sel: Sel | undefined): string {
   if (!sel) return "The whole PR";
-  const one = "ids" in sel && sel.ids.length === 1 ? sel.ids[0]! : "";
+  const ids = "ids" in sel ? sel.ids : [];
+  const one = ids.length === 1 ? ids[0]! : "";
   const e = sel.kind === "line" ? m.edges.get(one) : undefined;
   const name =
     sel.kind === "purpose" ? m.purposes.get(one)?.name
     : sel.kind === "part" ? m.nodes.get(one) && m.name(one)
     : e ? `${m.name(e.from)} → ${m.name(e.to)}`
+    : sel.kind === "line" && ids.length > 1 ? `${ids.length} connections`
     : sel.kind === "unclaimed" ? "Unclaimed parts"
     : undefined;
   return name || "Back";
@@ -76,13 +80,13 @@ function Top(props: { trail: Crumb[]; kind: string; title: Element; purpose?: st
     <header {...stylex.attrs(s.top)} data-perf="walk-top">
       <Show when={came()}>
         {(f) => (
-          <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} data-perf="came-from" onClick={() => f().back()}>
+          <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} aria-label={`Back to ${placeName(nav.model(), f().sel)}`} data-perf="came-from" onClick={() => f().back()}>
             ← {placeName(nav.model(), f().sel)}
           </button>
         )}
       </Show>
       <Show when={props.trail.length > 0}>
-        <nav {...stylex.attrs(s.trail)} aria-label="Where you are" data-perf="walk-trail">
+        <nav {...stylex.attrs(s.trail)} aria-label="Up from here" data-perf="walk-trail">
           <For each={props.trail}>
             {(t, i) => (
               <>
