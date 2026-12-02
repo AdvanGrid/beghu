@@ -190,7 +190,7 @@ function Row(props: { k: Conflict; side: Side; named: boolean; open: boolean; to
                 <Show when={rule()}>
                   {(r) => (
                     <p {...stylex.attrs(ui.p, ui.small, ui.muted)} data-perf="conflict-search">
-                      Found by: {r().checked.searched}
+                      Found by: <Ticks text={r().checked.searched} />
                     </p>
                   )}
                 </Show>

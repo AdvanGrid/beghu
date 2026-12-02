@@ -50,6 +50,7 @@ import type { changeKey, ChangeKey, kindWord, sizeLine } from "../canvas/look";
 import type { CanvasStore } from "../canvas/store";
 import type { Nav } from "../nav";
 import type { Sel } from "../state";
+import type { Ticks } from "../ui";
 import { chaptersParam, LEVELS, parseChapters, scenarioParam } from "./params";
 import { chaptersOf, CHAR, DOWN, ACROSS, LINE, placeOf, sequence, type Row, type SeqInput, type Sequence } from "./sequence";
 import type { scenarioOf, stepWhen } from "./state";
@@ -71,6 +72,7 @@ export interface Kit {
   sizeLine: typeof sizeLine;
   scenarioOf: typeof scenarioOf;
   stepWhen: typeof stepWhen;
+  Ticks: typeof Ticks;
 }
 
 /** A change in words (ui.tsx's `CHANGE`, canvas/look.ts's `CHANGE_WORD`). */
@@ -867,7 +869,7 @@ function StepCard(props: { ctx: Ctx; i: number; rows: KeyRow[] }) {
       <Show when={line()}>
         {(e) => (
           <div {...stylex.attrs(card.small)} data-perf="card-line">
-            its line: {m().name(e().from)} → {m().name(e().to)}: {e().label} ({e().kind})
+            its line: {m().name(e().from)} → {m().name(e().to)}: <props.ctx.kit.Ticks text={e().label} /> ({e().kind})
           </div>
         )}
       </Show>
@@ -901,9 +903,15 @@ function LaneCard(props: { ctx: Ctx; id: string; rows: KeyRow[] }) {
       <Show when={n()}>
         {(x) => (
           <>
-            <p {...stylex.attrs(card.p)}>{x().summary}</p>
+            <p {...stylex.attrs(card.p)}>
+              <props.ctx.kit.Ticks text={x().summary} />
+            </p>
             <Show when={x().changeSummary}>
-              <p {...stylex.attrs(card.p, card.changeLine, bar[key()])}>{x().changeSummary}</p>
+              {(t) => (
+                <p {...stylex.attrs(card.p, card.changeLine, bar[key()])}>
+                  <props.ctx.kit.Ticks text={t()} />
+                </p>
+              )}
             </Show>
             <Show when={props.ctx.kit.sizeLine(m(), x().id)}>{(t) => <div {...stylex.attrs(card.small)}>{t()}</div>}</Show>
           </>

@@ -44,6 +44,7 @@ import { PART_H, PART_W } from "../layout/graph";
 import type { P } from "../layout/types";
 import { useNav } from "../nav";
 import { drawnFolders } from "../Panel";
+import { Ticks, unticked } from "../ui";
 import { purposesOf } from "../purposes";
 import { PurposeDot } from "../PurposeDot";
 import type { Sel } from "../state";
@@ -715,13 +716,15 @@ function Placed(props: {
                       data-perf="path-resp"
                       data-resp={x.id}
                       data-users={users()}
-                      title={x.text}
+                      title={unticked(x.text)}
                       onClick={() => {
                         const n = node();
                         if (n !== undefined) props.onPick({ kind: "uses", node: n, resp: x.id });
                       }}
                     >
-                      <span {...stylex.attrs(s.respText)}>{x.text}</span>
+                      <span {...stylex.attrs(s.respText)}>
+                        <Ticks text={x.text} />
+                      </span>
                       <span {...stylex.attrs(s.respUsers)}>
                         {users() + count().hidden === 0 ? "no users" : `${users()} ${users() === 1 ? "user" : "users"}${count().hidden ? ` · ${count().hidden} hidden` : ""} ›`}
                       </span>

@@ -29,7 +29,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
-import { asShown, serve } from "./analyses";
+import { bare, committed, serve } from "./analyses";
 import { devCtl, status } from "./stack";
 
 test.describe.configure({ mode: "serial" });
@@ -210,8 +210,8 @@ test("A part's panel: questions to evidence, what it does and who uses it, how i
   // claim one line whose evidence opens in place under it (a button, no fold marker).
   await expect(p.locator("details")).toHaveCount(0);
   const q = p.locator('[data-perf="question"]').first();
-  await expect(q.locator('h4[data-perf="question-text"]')).toHaveText(asShown(node.questions[0].question));
-  await expect(q.locator('[data-perf="answer"]')).toHaveText(asShown(node.questions[0].answer));
+  await expect(q.locator('h4[data-perf="question-text"]')).toHaveText(bare(node.questions[0].question));
+  await expect(q.locator('[data-perf="answer"]')).toHaveText(bare(node.questions[0].answer));
   const claim = q.locator('[data-perf="claim"]').first();
   const claimRow = claim.locator("button[aria-expanded]");
   await expect(claimRow).toHaveAttribute("aria-expanded", "false");
@@ -440,7 +440,7 @@ test("The claims failing: every place says so and the counts stay; one Retry rea
   await expect(failures).toHaveCount(2);
   await expect(failures.first()).toContainText("Couldn't load the evidence");
   // The answer doesn't wait on the claims.
-  await expect(p.locator('[data-perf="answer"]').first()).toHaveText(asShown(node.questions[0].answer));
+  await expect(p.locator('[data-perf="answer"]').first()).toHaveText(bare(node.questions[0].answer));
   await page.waitForTimeout(1500);
   expect(reads).toBe(1);
 
@@ -475,7 +475,7 @@ test("Evidence is coloured in its file's language, loaded only once a snippet sh
 
   // The claim's text without its backticks, each backticked span a `code`.
   const claim = panel(page).locator(`[data-perf="question"] [data-perf="claim"][data-claim="${ticked.id}"]`).first();
-  await expect(claim).toContainText(asShown(ticked.text));
+  await expect(claim).toContainText(bare(ticked.text));
   await expect(claim).not.toContainText("`");
   await expect(claim.locator("code").first()).toHaveText(ticked.text.split("`")[1]);
 
@@ -539,6 +539,53 @@ test("Evidence stays plain lines when its language fails to load, or its file's 
   expect(loads.slice(before)).toEqual([]);
 });
 
+test("An agent's code spans: CommonMark's rule, each walk field on its own, a stray or empty run as written", async ({ context }) => {
+  // The recordings hold only plain one-backtick spans (\`bare\` relies on it).
+  const texts = (x: unknown, skip = false): string[] =>
+    typeof x === "string" ? (skip ? [] : [x]) : x && typeof x === "object" ? Object.entries(x).flatMap(([k, v]) => texts(v, k === "snippet" || k === "quote")) : [];
+  for (const t of [...texts(committed("v1")), ...texts(V2)].filter((t) => t.includes("`"))) expect(t).toMatch(/^(?:[^`]|`[^`\s](?:[^`]*[^`\s])?`)*$/);
+
+  const page = await signIn(context, "tomsj");
+  const crafted = await serve(page, "v1", (a) => {
+    const n = a.nodes.find((x: Json) => x.id === "crates-server");
+    n.walk = { ...n.walk, intro: "It starts at `main", journey: "and goes through `run`,", destination: "ending ` here." };
+    n.questions[0].question = "Does ``a`b`` still match?";
+    n.questions[0].answer = "An empty `` pair stays as written.";
+    n.questions[1].question = "Is `config.toml read first?";
+    n.questions[1].answer = "a ` b `c`";
+    n.questions[2].answer = "Run ```npm ci``` first, then ` x ` and `  `.";
+  });
+  const node = crafted.nodes.find((x: Json) => x.id === "crates-server");
+  await open(page, `?sel=part:${node.id}`);
+  const p = panel(page);
+  // Each walk field ticked on its own: the stray backticks in the intro and the destination
+  // don't pair across the journey's span.
+  const walk = p.locator('[data-perf="walk-text"]');
+  await expect(walk).toContainText("It starts at `main and goes through run, ending ` here.");
+  await expect(walk.locator("code")).toHaveText(["run"]);
+
+  await reference(page);
+  const qs = p.locator('[data-perf="part-panel"] [data-perf="question"]');
+  const q = (i: number) => qs.nth(i).locator('[data-perf="question-text"]');
+  const a = (i: number) => qs.nth(i).locator('[data-perf="answer"]');
+  // A double-backtick span holds a single backtick.
+  await expect(q(0)).toHaveText("Does a`b still match?");
+  await expect(q(0).locator("code")).toHaveText(["a`b"]);
+  // An empty pair is a run of two with no partner: as written.
+  await expect(a(0)).toHaveText("An empty `` pair stays as written.");
+  await expect(a(0).locator("code")).toHaveCount(0);
+  // A lone backtick: as written.
+  await expect(q(1)).toHaveText("Is `config.toml read first?");
+  await expect(q(1).locator("code")).toHaveCount(0);
+  // The first backtick pairs with the next one, one space off each end; the last has no partner.
+  await expect(a(1)).toHaveText("a bc`");
+  await expect(a(1).locator("code")).toHaveText(["b"]);
+  // A fence's runs pair with each other; spaces come off both ends only when both have one and
+  // the span isn't all spaces.
+  await expect(a(2)).toHaveText("Run npm ci first, then x and  .");
+  await expect(a(2).locator("code")).toHaveText(["npm ci", "x", "  "]);
+});
+
 test("Facets found names each value by its label alone; \"Couldn't tell from the code\" shows only for a facet some part or line has it for", async ({ context }) => {
   const page = await signIn(context, "tomsj");
   await open(page);
@@ -580,7 +627,7 @@ test("A question stands apart: a heading on a band of its own, its answer and cl
   await reference(page);
   const qs = panel(page).locator('[data-perf="part-panel"] [data-perf="question"]');
   await expect(qs).toHaveCount(node.questions.length);
-  await expect(qs.locator('h4[data-perf="question-text"]')).toHaveText(node.questions.map((q: Json) => asShown(q.question)));
+  await expect(qs.locator('h4[data-perf="question-text"]')).toHaveText(node.questions.map((q: Json) => bare(q.question)));
   await expect(qs.locator('[data-perf="claim"]').first()).toBeVisible();
   for (const i of [1, 2]) {
     const before = (await qs.nth(i - 1).boundingBox())!;

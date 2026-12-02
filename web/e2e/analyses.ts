@@ -99,11 +99,12 @@ export async function serveNewer(page: Page, name: string, edit?: (a: Json) => v
 }
 
 /**
- * An agent's text as the PR view shows it: each backticked span as inline code, without its
- * backticks; a backtick with no partner as written (pr-view/ui.tsx, `Ticks`).
+ * A recorded text's words without their backticks. Every backtick in the recordings opens or
+ * closes a one-backtick code span around words with no space at either end (pr-view.spec.ts
+ * checks the recordings for it), so that is what the PR view shows of them. The rules themselves, a stray
+ * backtick, an empty pair, a double-backtick span, are held by crafted texts, by hand
+ * (pr-view.spec.ts, "An agent's code spans").
  */
-export function asShown(text: string): string {
-  const parts = text.split("`");
-  if (parts.length % 2 === 0) parts.splice(-2, 2, `${parts.at(-2)}\`${parts.at(-1)}`);
-  return parts.map((t, i) => (i % 2 === 1 && !t ? "``" : t)).join("");
+export function bare(text: string): string {
+  return text.replaceAll("`", "");
 }

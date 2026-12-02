@@ -47,19 +47,63 @@ export function Mark(props: { change: Change }) {
 }
 
 /**
- * An agent's text (a claim, an answer, a walk), its backticked spans (`nightlyPolicy`) shown as
- * inline code without the backticks. A backtick with no partner stays as written.
+ * An agent's text (a claim, an answer, a walk), its code spans (`nightlyPolicy`) shown as inline
+ * code without their backticks, by CommonMark's rule (`tickSpans`).
  */
 export function Ticks(props: { text: string }) {
-  return <>{ticked(props.text)}</>;
+  return <>{tickSpans(props.text).map((t) => (typeof t === "string" ? t : <code {...stylex.attrs(ui.code)}>{t.code}</code>))}</>;
 }
 
-function ticked(text: string): Element {
-  if (!text.includes("`")) return text;
-  const parts = text.split("`");
-  // An odd backtick out: the last one, kept with the text around it.
-  if (parts.length % 2 === 0) parts.splice(-2, 2, `${parts.at(-2)}\`${parts.at(-1)}`);
-  return parts.map((t, i) => (i % 2 === 0 ? t : t ? <code {...stylex.attrs(ui.code)}>{t}</code> : "``"));
+/** An agent's text with its code spans' backticks taken off, for an attribute (a tooltip, a label). */
+export function unticked(text: string): string {
+  return tickSpans(text)
+    .map((t) => (typeof t === "string" ? t : t.code))
+    .join("");
+}
+
+/**
+ * An agent's text cut into plain text and code spans, by CommonMark's code span rule: a run of N
+ * backticks opens one, and the next run of exactly N closes it (so ``a`b`` is the code a`b, and a
+ * fence's ``` pairs with the next ```); a run with no closing partner stays as written, and the
+ * scan goes on after it. A line ending inside becomes a space, and one space comes off each end
+ * when both ends have one and the code isn't all spaces.
+ */
+export function tickSpans(text: string): (string | { code: string })[] {
+  if (!text.includes("`")) return [text];
+  const out: (string | { code: string })[] = [];
+  const run = (at: number) => {
+    let end = at;
+    while (text[end] === "`") end++;
+    return end;
+  };
+  // `plain`: where the text not yet out began.
+  let plain = 0;
+  let i = text.indexOf("`");
+  while (i !== -1) {
+    const open = run(i);
+    const n = open - i;
+    let close = -1;
+    for (let k = text.indexOf("`", open); k !== -1; ) {
+      const end = run(k);
+      if (end - k === n) {
+        close = k;
+        break;
+      }
+      k = text.indexOf("`", end);
+    }
+    if (close === -1) {
+      i = text.indexOf("`", open);
+      continue;
+    }
+    if (i > plain) out.push(text.slice(plain, i));
+    let code = text.slice(open, close).replace(/\r\n|\r|\n/g, " ");
+    if (code.length > 1 && code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code)) code = code.slice(1, -1);
+    out.push({ code });
+    plain = close + n;
+    i = text.indexOf("`", plain);
+  }
+  if (plain < text.length) out.push(text.slice(plain));
+  return out;
 }
 
 /** A change in words, coloured. */
@@ -161,11 +205,14 @@ export const ui = stylex.create({
   muted: { color: colors.muted },
   small: { fontSize: 12 },
   mono: { fontFamily: fonts.mono, fontSize: 11.5 },
-  // Inline code in an agent's text (`Ticks`).
+  // Inline code in an agent's text (`Ticks`): its own fill and text colour, so it shows on every
+  // surface it lands on (bg, bgRaised, a hovered or selected row, a hover card) and a muted or
+  // accent line around it never puts its colour on the fill.
   code: {
     borderRadius: 4,
     paddingInline: 4,
-    backgroundColor: colors.hover,
+    backgroundColor: colors.inlineCode,
+    color: colors.inlineCodeFg,
     fontFamily: fonts.mono,
     fontSize: "0.88em",
     overflowWrap: "anywhere",

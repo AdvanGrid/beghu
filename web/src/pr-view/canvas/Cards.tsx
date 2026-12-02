@@ -15,7 +15,7 @@ import type { Edge } from "../../bindings/analysis";
 import { colors, fonts } from "../../tokens.stylex";
 import type { Model } from "../model";
 import { useNav } from "../nav";
-import { CHANGE } from "../ui";
+import { CHANGE, Ticks } from "../ui";
 import { drawnAs, type KeyRow } from "./key";
 import { SampleView } from "./Legend";
 import { changeKey, CHANGE_WORD, colourOf, kindWord, restLine, serveLine, sizeLine, valueLabel, valuesOf } from "./look";
@@ -300,11 +300,15 @@ export function ItemCard(props: { it: Item }) {
         </Show>
       </div>
       <div {...stylex.attrs(s.name)}>{m().name(n.id)}</div>
-      <p {...stylex.attrs(s.p)}>{n.summary}</p>
+      <p {...stylex.attrs(s.p)}>
+        <Ticks text={n.summary} />
+      </p>
       <Show when={n.changeSummary}>
-        <p {...stylex.attrs(s.p, s.changeLine, changeBar[key])} data-perf="change-line">
-          {n.changeSummary}
-        </p>
+        {(t) => (
+          <p {...stylex.attrs(s.p, s.changeLine, changeBar[key])} data-perf="change-line">
+            <Ticks text={t()} />
+          </p>
+        )}
       </Show>
       <div {...stylex.attrs(s.small)}>
         {[sizeLine(m(), n.id), inside ? `${inside} inside` : undefined].filter(Boolean).join(" · ")}
@@ -312,7 +316,7 @@ export function ItemCard(props: { it: Item }) {
       <Show when={it.fold?.kind === "out" && it.fold}>
         {(f) => (
           <p {...stylex.attrs(s.p)} data-perf="card-conflict">
-            Only through a conflict: ⚠ {f().question}
+            Only through a conflict: ⚠ <Ticks text={f().question} />
           </p>
         )}
       </Show>
@@ -322,7 +326,7 @@ export function ItemCard(props: { it: Item }) {
         {(u) => (
           <p {...stylex.attrs(s.p)} data-perf="card-reason">
             {u.node === n.id ? "" : `${m().nodes.get(u.node)?.name ?? u.node}: `}
-            {u.reason}
+            <Ticks text={u.reason} />
           </p>
         )}
       </For>
@@ -409,7 +413,9 @@ export function LineCard(props: { l: DLine }) {
                 </span>{" "}
                 <span {...stylex.attrs(s.badge, changeBadge[e.change === "modified" ? "modified" : e.change])}>{CHANGE[e.change]}</span>
               </div>
-              <div>{e.label}</div>
+              <div>
+                <Ticks text={e.label} />
+              </div>
               <div {...stylex.attrs(s.small)}>
                 {e.kind} · {WHEN[e.when]} · {MODE[e.mode]}
               </div>
@@ -419,15 +425,15 @@ export function LineCard(props: { l: DLine }) {
                     when={d().direction === "both"}
                     fallback={
                       <div {...stylex.attrs(s.small)} data-perf="carries">
-                        carries {d().what}, {d().direction === "back" ? `${m().name(e.to)} → ${m().name(e.from)}` : `${m().name(e.from)} → ${m().name(e.to)}`}
+                        carries <Ticks text={d().what} />, {d().direction === "back" ? `${m().name(e.to)} → ${m().name(e.from)}` : `${m().name(e.from)} → ${m().name(e.to)}`}
                       </div>
                     }
                   >
                     <div {...stylex.attrs(s.small)} data-perf="carries">
-                      → {m().name(e.from)} to {m().name(e.to)}: {d().what}
+                      → {m().name(e.from)} to {m().name(e.to)}: <Ticks text={d().what} />
                     </div>
                     <div {...stylex.attrs(s.small)} data-perf="carries">
-                      ← {m().name(e.to)} to {m().name(e.from)}: {d().what}
+                      ← {m().name(e.to)} to {m().name(e.from)}: <Ticks text={d().what} />
                     </div>
                   </Show>
                 )}
@@ -478,12 +484,17 @@ function TrunkCard(props: { lines: string[]; rowLine: (id: string | undefined) =
 function TrunkRows(props: { lines: string[]; rowLine: (id: string | undefined) => void }) {
   const nav = useNav();
   const c = useCanvas();
-  const label = (id: string) => {
+  const label = (id: string): Element => {
     const sc = c.scene();
     const l = sc.lines.get(id);
     if (!l) return id;
     const e = l.count === 1 ? nav.model().edges.get(l.members[0]!) : undefined;
-    if (e) return `${nav.model().name(e.from)} → ${nav.model().name(e.to)}: ${e.label}`;
+    if (e)
+      return (
+        <>
+          {nav.model().name(e.from)} → {nav.model().name(e.to)}: <Ticks text={e.label} />
+        </>
+      );
     const end = (x: string | undefined) => (x === undefined ? "the frame's edge" : (sc.items.get(x)?.group?.title ?? nav.model().name(x)));
     return `${end(l.from)} → ${end(l.to)} · ${l.count} connections`;
   };

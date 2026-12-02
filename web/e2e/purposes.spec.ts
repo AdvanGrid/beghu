@@ -22,7 +22,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
-import { asShown, committed, serve, serveNewer, stub } from "./analyses";
+import { bare, committed, serve, serveNewer, stub } from "./analyses";
 import { devCtl } from "./stack";
 
 type Json = Record<string, any>;
@@ -119,7 +119,7 @@ test("The PR's walkthrough: its top, the walk with its chips and Stated, not fou
   await expect(p.locator('[data-perf="walk-title"]')).toHaveText(V2.pr.title);
   // One paragraph: intro, journey, destination; then the chips, one per kind of source.
   const text = p.locator('[data-perf="walk-text"]');
-  await expect(text).toContainText(asShown(`${V2.walk.intro} ${V2.walk.journey} ${V2.walk.destination}`));
+  await expect(text).toContainText(bare(`${V2.walk.intro} ${V2.walk.journey} ${V2.walk.destination}`));
   const code = V2.walk.claims.flatMap((id: string) => claimOf(V2, id).evidence).filter((e: Json) => e.kind === "code").length;
   await expect(text.locator('[data-perf="source-chip"]')).toHaveText(["PR", `code ×${code}`]);
   // One claim behind it rests on the description alone, the others on code: a quiet count of
@@ -141,7 +141,7 @@ test("The PR's walkthrough: its top, the walk with its chips and Stated, not fou
   await expect(few).toHaveText("1 claim only stated ⌄");
   const box = p.locator('[data-perf="source-box"][data-kind="stated"]');
   await expect(box.locator('[data-perf="source-claim"]')).toHaveCount(1);
-  await expect(box.locator('[data-perf="source-claim"]')).toContainText(asShown(claimOf(V2, onlyStated[0]).text));
+  await expect(box.locator('[data-perf="source-claim"]')).toContainText(bare(claimOf(V2, onlyStated[0]).text));
   await expect(box.locator('[data-perf="evidence"][data-kind="description"] blockquote')).toHaveText(claimOf(V2, onlyStated[0]).evidence[0].quote);
   await few.click();
   await expect(box).toHaveCount(0);
@@ -150,7 +150,7 @@ test("The PR's walkthrough: its top, the walk with its chips and Stated, not fou
   const quoted = V2.walk.claims.map((id: string) => claimOf(V2, id)).find((c: Json) => c.evidence.some((e: Json) => e.kind === "description"));
   const quote = p.locator('[data-perf="source-box"][data-kind="description"] [data-perf="source-quote"]');
   await expect(quote).toHaveCount(1);
-  await expect(quote).toContainText(asShown(`It backs: ${quoted.text}`));
+  await expect(quote).toContainText(bare(`It backs: ${quoted.text}`));
   await text.locator('[data-chip="code"]').click();
   await expect(p.locator('[data-perf="source-box"][data-kind="description"]')).toHaveCount(0);
   await expect(p.locator('[data-perf="source-box"][data-kind="code"] [data-perf="source-claim"]')).toHaveCount(code);
@@ -328,7 +328,7 @@ test("A part's walkthrough: its purposes by top-level purpose, What it now does,
   await expect(p.locator('[data-perf="walk-trail"]')).toHaveText("#191");
   await expect(p.locator('[data-perf="walk-title"]')).toHaveText(n.name);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText(`Part · ${served.length} purposes`);
-  await expect(p.locator('[data-perf="walk-text"]')).toContainText(asShown(`${n.walk.intro} ${n.walk.journey} ${n.walk.destination}`));
+  await expect(p.locator('[data-perf="walk-text"]')).toContainText(bare(`${n.walk.intro} ${n.walk.journey} ${n.walk.destination}`));
   await expect(p.locator('[data-perf="walk-built"]')).toHaveCount(0);
   // In this PR's purposes: one per top-level purpose, a dot and its name, its role through the part inside.
   const groups = p.locator('[data-perf="in-purpose"]');
@@ -337,7 +337,7 @@ test("A part's walkthrough: its purposes by top-level purpose, What it now does,
     await expect(groups.nth(i)).toHaveAttribute("data-id", served[i].id);
     await expect(groups.nth(i).locator('[data-perf="purpose-dot"]')).toHaveAttribute("data-colour", String(tops.indexOf(served[i])));
     const role = served[i].serves.find((s: Json) => s.node.startsWith(`${n.id}.`));
-    await expect(groups.nth(i).locator('[data-perf="role"]').first()).toContainText(asShown(`${role.role} (through ${nodeOf(V2, role.node).name})`));
+    await expect(groups.nth(i).locator('[data-perf="role"]').first()).toContainText(bare(`${role.role} (through ${nodeOf(V2, role.node).name})`));
   }
   // A row lit while hovered, then gone with its place: nothing stays lit.
   await groups.first().hover();
@@ -553,7 +553,7 @@ test("A line's walkthrough: What flows, When, its purposes; a written walk with 
   const v1 = await serve(page, "v1");
   const w = v1.edges.find((x: Json) => x.walk && x.neededBy?.some((d: Json) => d.purpose));
   await open(page, `?sel=line:${w.id}`);
-  await expect(p.locator('[data-perf="walk-text"]')).toContainText(asShown(`${w.walk.intro} ${w.walk.journey} ${w.walk.destination}`));
+  await expect(p.locator('[data-perf="walk-text"]')).toContainText(bare(`${w.walk.intro} ${w.walk.journey} ${w.walk.destination}`));
   await expect(p.locator('[data-perf="walk-built"]')).toHaveCount(0);
   const need = w.neededBy.find((d: Json) => d.purpose);
   await p.locator('[data-perf="line-needed"] button', { hasText: need.text }).click();
@@ -569,13 +569,13 @@ test("v1's walkthrough: How it's built, the journey's stops, a sub-purpose's tra
   const rows = p.locator('[data-perf="built"] [data-perf="built-row"]');
   await expect(rows).toHaveCount(n.built.length);
   const label = { decision: "Decision", constraint: "Constraint", assumption: "Assumption" } as Record<string, string>;
-  for (let i = 0; i < n.built.length; i++) await expect(rows.nth(i)).toHaveText(asShown(`${label[n.built[i].kind]}${n.built[i].text}`));
+  for (let i = 0; i < n.built.length; i++) await expect(rows.nth(i)).toHaveText(bare(`${label[n.built[i].kind]}${n.built[i].text}`));
 
   const q = v1.purposes.find((x: Json) => !x.parent && x.stops.length);
   await open(page, `?sel=${q.id}`);
   await expect(p.locator('[data-perf="walk-next"] h3')).toHaveText("The journey");
   await expect(p.locator('[data-perf="walk-next"] [data-perf="next-row"]')).toHaveCount(q.stops.length);
-  for (let i = 0; i < q.stops.length; i++) await expect(p.locator('[data-perf="walk-next"] [data-perf="next-row"]').nth(i)).toContainText(asShown(q.stops[i].line));
+  for (let i = 0; i < q.stops.length; i++) await expect(p.locator('[data-perf="walk-next"] [data-perf="next-row"]').nth(i)).toContainText(bare(q.stops[i].line));
 
   const sub = v1.purposes.find((x: Json) => x.parent);
   const parent = v1.purposes.find((x: Json) => x.id === sub.parent);
@@ -590,7 +590,7 @@ test("v1's walkthrough: How it's built, the journey's stops, a sub-purpose's tra
   // A part a sub-purpose serves lists it under its top-level purpose.
   const s = sub.serves[0];
   await open(page, `?sel=part:${s.node}`);
-  await expect(p.locator(`[data-perf="in-purpose"][data-id="${parent.id}"] [data-perf="sub-role"][data-id="${sub.id}"]`)).toContainText(asShown(s.role));
+  await expect(p.locator(`[data-perf="in-purpose"][data-id="${parent.id}"] [data-perf="sub-role"][data-id="${sub.id}"]`)).toContainText(bare(s.role));
 });
 
 test("Rules it sets, a broken rule's conflict, code outside the diff, and Outside the diff on the canvas", async ({ context }) => {
@@ -605,12 +605,12 @@ test("Rules it sets, a broken rule's conflict, code outside the diff, and Outsid
   await open(page, `?sel=${sub.id}`);
   const p = panel(page);
   const row = p.locator(`[data-perf="rule"][data-id="${rule.id}"]`);
-  await expect(row).toContainText(asShown(`${rule.text} · ${rule.scope}`));
+  await expect(row).toContainText(bare(`${rule.text} · ${rule.scope}`));
   const c = rule.checked;
   await expect(row.locator('[data-perf="rule-result"]')).toHaveText(`Checked ${c.found} sites: ${c.holds} hold, ${c.breaks} break ›${c.undetermined ? ` · ${c.undetermined} not determined` : ""}`);
   await expect(row.locator('[data-perf="rule-searched"]')).toHaveCount(0);
   await row.locator('[data-perf="rule-how"]').click();
-  await expect(row.locator('[data-perf="rule-searched"]')).toHaveText(asShown(c.searched));
+  await expect(row.locator('[data-perf="rule-searched"]')).toHaveText(bare(c.searched));
   // A rule that holds gets its row too.
   const parent = a.purposes.find((x: Json) => x.id === sub.parent);
   const held = parent.rules.find((r: Json) => r.checked.breaks === 0 && r.checked.holds === r.checked.found);
@@ -634,26 +634,26 @@ test("Rules it sets, a broken rule's conflict, code outside the diff, and Outsid
   await row.locator('[data-perf="rule-breaks"]').click();
   await expect.poll(() => selOf(page)).toBe(k.id);
   const card = p.locator('[data-perf="conflict-card"]');
-  await expect(card.locator('[data-perf="conflict-question"]')).toHaveText(asShown(k.question));
+  await expect(card.locator('[data-perf="conflict-question"]')).toHaveText(bare(k.question));
   await expect(card.locator('[data-perf="conflict-kind"]')).toHaveText("purpose vs code outside the diff");
   const outsideSide = k.a.who === "outside" ? k.a : k.b;
   const purposeSide = k.a.who === "purpose" ? k.a : k.b;
   await expect(card.locator('[data-perf="conflict-who"]')).toHaveText([k.a, k.b].map((s: Json) => (s.who === "purpose" ? sub.name : "Code outside the diff")));
-  await expect(card.locator('[data-perf="conflict-says"]')).toHaveText([asShown(k.a.says), asShown(k.b.says)]);
+  await expect(card.locator('[data-perf="conflict-says"]')).toHaveText([bare(k.a.says), bare(k.b.says)]);
   // Opening the outside row: the fact, its first sites with their evidence, how many more, the search.
   await card.locator('[data-perf="conflict-side"][data-who="outside"] [data-perf="conflict-row"]').click();
   const detail = card.locator('[data-perf="conflict-side"][data-who="outside"] [data-perf="conflict-detail"]');
-  await expect(detail.locator('[data-perf="conflict-text"]')).toHaveText(asShown(outsideSide.text));
+  await expect(detail.locator('[data-perf="conflict-text"]')).toHaveText(bare(outsideSide.text));
   if (outsideSide.sites) {
     await expect(detail.locator('[data-perf="conflict-sites"] [data-perf="claim"]')).toHaveCount(outsideSide.sites.claims.length);
     // The header counts every site, not just those listed.
     await expect(detail.locator('[data-perf="conflict-sites-count"]')).toHaveText(`${outsideSide.sites.claims.length + 37} sites where it breaks: the first ${outsideSide.sites.claims.length}`);
     if (outsideSide.sites.more) await expect(detail.locator('[data-perf="conflict-more"]')).toHaveText(`and ${outsideSide.sites.more} more`);
-    await expect(detail.locator('[data-perf="conflict-search"]')).toHaveText(`Found by: ${c.searched}`);
+    await expect(detail.locator('[data-perf="conflict-search"]')).toHaveText(`Found by: ${bare(c.searched)}`);
   }
   // The purpose's row goes to the purpose.
   await card.locator('[data-perf="conflict-side"][data-who="purpose"] [data-perf="conflict-row"]').click();
-  await expect(card.locator('[data-perf="conflict-side"][data-who="purpose"] [data-perf="conflict-text"]')).toHaveText(asShown(purposeSide.text));
+  await expect(card.locator('[data-perf="conflict-side"][data-who="purpose"] [data-perf="conflict-text"]')).toHaveText(bare(purposeSide.text));
   await card.locator('[data-perf="go-to-purpose"]').click();
   await expect.poll(() => selOf(page)).toBe(sub.id);
   await p.locator('[data-perf="walk-trail"] [data-perf="crumb"]', { hasText: parent.name }).click();
@@ -673,11 +673,11 @@ test("A shared cause's group comes first, its questions each with two rows; a st
   const card = p.locator('[data-perf="conflicts"] :is([data-perf="cause-card"], [data-perf="conflict-card"])').first();
   await expect(card).toHaveAttribute("data-perf", "cause-card");
   // The cause is a heading with its claims, one line each; no fold, no box round it.
-  await expect(card.locator('[data-perf="cause"] h4')).toHaveText(asShown(a.causes[0].text));
+  await expect(card.locator('[data-perf="cause"] h4')).toHaveText(bare(a.causes[0].text));
   await expect(card.locator('[data-perf="cause"] [data-perf="claim"]')).toHaveCount(a.causes[0].claims.length);
   await expect(card.locator("details")).toHaveCount(0);
   expect(await card.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("none");
-  await expect(card.locator('[data-perf="conflict-question"]')).toHaveText(a.conflicts.map((c: Json) => asShown(c.question)));
+  await expect(card.locator('[data-perf="conflict-question"]')).toHaveText(a.conflicts.map((c: Json) => bare(c.question)));
   // Its questions are a level under the cause's heading.
   await expect(card.locator('[data-perf="conflict"] > h5 [data-perf="conflict-question"]')).toHaveCount(a.conflicts.length);
   // A cause's claim opens in place, its cue turning.
@@ -696,7 +696,7 @@ test("A shared cause's group comes first, its questions each with two rows; a st
   // The issue's row: the whole fact, and the quote.
   await card.locator('[data-perf="conflict-side"][data-who="issue"] [data-perf="conflict-row"]').click();
   const d = card.locator('[data-perf="conflict-side"][data-who="issue"] [data-perf="conflict-detail"]');
-  await expect(d.locator('[data-perf="conflict-text"]')).toHaveText(asShown(issueSide.text));
+  await expect(d.locator('[data-perf="conflict-text"]')).toHaveText(bare(issueSide.text));
   await expect(d.locator('[data-perf="source-quote"]')).toContainText(ev.quote.trim().slice(0, 30));
   // Flat: the quote sits in no box; it links out to the issue.
   expect(await d.locator('[data-perf="source-box"]').evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("none");

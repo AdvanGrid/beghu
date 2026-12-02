@@ -206,7 +206,7 @@ function PrRest() {
               <For each={a().coverage.skipped}>
                 {(k) => (
                   <li>
-                    {k.what} ({k.files} {k.files === 1 ? "file" : "files"}): <span {...stylex.attrs(ui.muted)}>{k.reason}</span>
+                    <Ticks text={k.what} /> ({k.files} {k.files === 1 ? "file" : "files"}): <span {...stylex.attrs(ui.muted)}><Ticks text={k.reason} /></span>
                   </li>
                 )}
               </For>
@@ -262,12 +262,12 @@ function PrRest() {
                 </>
               }
             >
-              <p {...stylex.attrs(ui.p, ui.muted)}>{f.question}</p>
+              <p {...stylex.attrs(ui.p, ui.muted)}><Ticks text={f.question} /></p>
               <ul {...stylex.attrs(ui.list)}>
                 <For each={f.values.filter((v) => v.id !== UNKNOWN)}>
                   {(v) => (
                     <li data-perf="facet-value">
-                      {v.label}: <span {...stylex.attrs(ui.muted)}>{v.description}</span>
+                      {v.label}: <span {...stylex.attrs(ui.muted)}><Ticks text={v.description} /></span>
                     </li>
                   )}
                 </For>
@@ -399,7 +399,7 @@ function CarriedItem(props: { x: Carried }) {
           </For>
         </Show>
       </p>
-      <p {...stylex.attrs(ui.p, ui.muted)}>{props.x.reason}</p>
+      <p {...stylex.attrs(ui.p, ui.muted)}><Ticks text={props.x.reason} /></p>
       <ClaimList m={m()} ids={props.x.claims} />
     </li>
   );
@@ -866,7 +866,7 @@ function LineDetail(props: { e: Edge }) {
         <dt {...stylex.attrs(s.key)}>When</dt>
         <dd {...stylex.attrs(s.value)} data-perf="when">
           {WHEN[e.when]}
-          {e.occurs ? `: ${e.occurs}` : ""}
+          <Show when={e.occurs}>{(o) => <>: <Ticks text={o()} /></>}</Show>
         </dd>
         <dt {...stylex.attrs(s.key)}>Mode</dt>
         <dd {...stylex.attrs(s.value)}>{e.mode === "n/a" ? "not a call" : e.mode === "sync" ? "synchronous" : "asynchronous"}</dd>
