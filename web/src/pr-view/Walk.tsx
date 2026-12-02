@@ -38,7 +38,7 @@ import { line, part, useNav } from "./nav";
 import { issueLabel, lineWalk, partWalk, purposesOf, sourcesOf, type Purposes, type Role, type Walked } from "./purposes";
 import { PurposeDot } from "./PurposeDot";
 import { sameSel, type Sel } from "./state";
-import { Cue, Fold, Mark, Pick, Reveal, ui } from "./ui";
+import { Cue, Fold, Mark, Pick, Reveal, Ticks, ui } from "./ui";
 
 /** A crumb of the trail: what it names and where it goes (undefined: the PR). */
 interface Crumb {
@@ -140,7 +140,7 @@ export function WalkText(props: { walked: Walked }) {
   return (
     <div {...stylex.attrs(s.walk)} data-perf="walk">
       <p {...stylex.attrs(s.para)} data-perf="walk-text">
-        {w().intro} {w().journey} {w().destination}{" "}
+        <Ticks text={w().intro} /> <Ticks text={w().journey} /> <Ticks text={w().destination} />{" "}
         <Show when={src().description > 0}>{chip("description", "PR")} </Show>
         <For each={src().issues}>{(x) => <>{chip(`issue:${x.ref}`, issueLabel(m(), x.ref))} </>}</For>
         <Show when={src().unnamedIssues > 0}>{chip("issue", src().unnamedIssues === 1 ? "issue" : `issue ×${src().unnamedIssues}`)} </Show>
@@ -248,7 +248,7 @@ function NextRow(props: { r: Next; n: number }) {
             <Show when={r.purpose}>{(id) => <PurposeDot id={id()} />}</Show>
             {r.name}
           </span>
-          <span {...stylex.attrs(ui.muted, ui.small)}>{r.line}</span>
+          <span {...stylex.attrs(ui.muted, ui.small)}><Ticks text={r.line} /></span>
         </span>
         <span {...stylex.attrs(ui.muted)} aria-hidden="true">
           ›
@@ -322,7 +322,7 @@ export function PrWalk(props: { changes: Element; rest: Element }) {
         {(why) => (
           <>
             <p {...stylex.attrs(ui.note, s.gap)} data-perf="unbacked">
-              {why()}
+              <Ticks text={why()} />
             </p>
             <Reference title="All changes, by kind" open>
               {props.changes}
@@ -391,7 +391,7 @@ function RuleRow(props: { r: Rule }) {
   return (
     <li {...stylex.attrs(s.rule)} data-perf="rule" data-id={props.r.id}>
       <p {...stylex.attrs(ui.p)}>
-        {props.r.text} <span {...stylex.attrs(ui.muted, ui.small)}>· {props.r.scope}</span>
+        <Ticks text={props.r.text} /> <span {...stylex.attrs(ui.muted, ui.small)}>· {props.r.scope}</span>
       </p>
       <p {...stylex.attrs(ui.p, ui.small)} data-perf="rule-result">
         <Show
@@ -419,7 +419,7 @@ function RuleRow(props: { r: Rule }) {
       </p>
       <Reveal line={<span {...stylex.attrs(ui.muted, ui.small)}>How it was checked</span>} perf="rule-how">
         <p {...stylex.attrs(ui.p, ui.small)} data-perf="rule-searched">
-          {ck().searched}
+          <Ticks text={ck().searched} />
         </p>
         <ClaimList m={m()} ids={props.r.sources} />
       </Reveal>
@@ -470,7 +470,7 @@ function InPurposes(props: { roles: Role[] }) {
                   <For each={g.roles.filter((r) => r.purpose === g.top)}>
                     {(r) => (
                       <p {...stylex.attrs(ui.p, s.roleLine)} data-perf="role">
-                        {r.role}
+                        <Ticks text={r.role} />
                         {via(r)}
                       </p>
                     )}
@@ -484,7 +484,7 @@ function InPurposes(props: { roles: Role[] }) {
                               {p().byId.get(r.purpose)?.name ?? r.purpose}
                             </Pick>
                             <p {...stylex.attrs(ui.p, s.roleLine)} data-perf="role">
-                              {r.role}
+                              <Ticks text={r.role} />
                               {via(r)}
                             </p>
                           </li>
@@ -528,7 +528,7 @@ export function PartWalk(props: { n: Node; reference: Element }) {
               {(b) => (
                 <li {...stylex.attrs(s.fact)} data-perf="built-row" data-kind={b.kind}>
                   <span {...stylex.attrs(s.factKey)}>{BUILT[b.kind]}</span>
-                  <span>{b.text}</span>
+                  <span><Ticks text={b.text} /></span>
                 </li>
               )}
             </For>
@@ -539,7 +539,7 @@ export function PartWalk(props: { n: Node; reference: Element }) {
         {(t) => (
           <section data-perf="now-does">
             <H3>What it now does</H3>
-            <p {...stylex.attrs(ui.p)}>{t()}</p>
+            <p {...stylex.attrs(ui.p)}><Ticks text={t()} /></p>
           </section>
         )}
       </Show>
@@ -583,12 +583,18 @@ export function LineWalk(props: { edges: Edge[]; reference: Element }) {
         <dl {...stylex.attrs(s.facts)} data-perf="line-facts">
           <dt {...stylex.attrs(s.factKey)}>What flows</dt>
           <dd {...stylex.attrs(s.factValue)} data-perf="line-flows">
-            {e().data ? `${e().data!.what}, ${DIRECTION[e().data!.direction]}` : `Nothing crosses it as data: ${e().label}`}
+            <Show when={e().data} fallback={<>Nothing crosses it as data: <Ticks text={e().label} /></>}>
+              {(d) => (
+                <>
+                  <Ticks text={d().what} />, {DIRECTION[d().direction]}
+                </>
+              )}
+            </Show>
           </dd>
           <dt {...stylex.attrs(s.factKey)}>When</dt>
           <dd {...stylex.attrs(s.factValue)} data-perf="line-when">
             {WHEN[e().when]}
-            {e().occurs ? `: ${e().occurs}` : ""}
+            <Show when={e().occurs}>{(o) => <>: <Ticks text={o()} /></>}</Show>
           </dd>
           <Show when={(e().neededBy ?? []).length > 0}>
             <dt {...stylex.attrs(s.factKey)}>Needed by</dt>
@@ -600,10 +606,10 @@ export function LineWalk(props: { edges: Edge[]; reference: Element }) {
                     <Show
                       when={d.purpose != null && p().byId.has(d.purpose) ? d.purpose : undefined}
                       fallback={
-                        <Show when={d.node != null && m().nodes.has(d.node) ? d.node : undefined} fallback={d.text}>
+                        <Show when={d.node != null && m().nodes.has(d.node) ? d.node : undefined} fallback={<Ticks text={d.text} />}>
                           {(id) => (
                             <Pick to={part(id())} accent>
-                              {d.text}
+                              <Ticks text={d.text} />
                             </Pick>
                           )}
                         </Show>
@@ -612,7 +618,7 @@ export function LineWalk(props: { edges: Edge[]; reference: Element }) {
                       {(id) => (
                         <Pick to={{ kind: "purpose", ids: [id()] }} accent>
                           <PurposeDot id={id()} />
-                          {d.text}
+                          <Ticks text={d.text} />
                         </Pick>
                       )}
                     </Show>
@@ -666,7 +672,7 @@ export function UnclaimedWalk() {
                       <Mark change={m().nodes.get(u.node)!.change} /> {m().name(u.node)}
                     </span>
                     <span {...stylex.attrs(ui.muted, ui.small)} data-perf="unclaimed-reason">
-                      {u.reason}
+                      <Ticks text={u.reason} />
                     </span>
                   </span>
                   <span {...stylex.attrs(ui.muted)} aria-hidden="true">
@@ -695,7 +701,7 @@ export function ConflictWalk(props: { id: string }) {
       <Show when={k()} fallback={<p {...stylex.attrs(ui.p, ui.muted)}>This conflict isn't in this analysis.</p>}>
         {(x) => (
           <>
-            <Top trail={[prCrumb(m())]} kind={`Conflict · ${x().touches.purposes.length} ${x().touches.purposes.length === 1 ? "purpose" : "purposes"}`} title={x().question} />
+            <Top trail={[prCrumb(m())]} kind={`Conflict · ${x().touches.purposes.length} ${x().touches.purposes.length === 1 ? "purpose" : "purposes"}`} title={<Ticks text={x().question} />} />
             <Conflicts list={[x()]} />
             <NextList title="The purposes it touches" rows={x().touches.purposes.filter((id) => p().byId.has(id)).map((id) => purposeRow(p(), p().byId.get(id)!))} />
           </>

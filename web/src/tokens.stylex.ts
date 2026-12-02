@@ -34,6 +34,12 @@ export const colors = stylex.defineVars({
   // The detail's held changes (HeldDetail.tsx): the tint under a part that will change, and on
   // what just arrived, fading out: accent at 8% (light) and 14% (dark).
   cueTint: "light-dark(rgb(37 99 235 / 0.08), rgb(59 130 246 / 0.14))",
+  // Inline code in an agent's text in the PR view (pr-view/ui.tsx, `Ticks`): a fill that shows on
+  // bg, bgRaised, hover, selected and pop (1.22-1.36:1 light, 1.20-1.52:1 dark), with text of its
+  // own at 10.9:1 light and 10.3:1 dark on it, whatever colour the line around it has (muted
+  // and accent text would fall under 4.5:1 on any fill that shows on bgRaised).
+  inlineCode: "light-dark(#dcdce3, #303038)",
+  inlineCodeFg: "light-dark(#27272a, #e4e4e7)",
   // A search's matched words in the detail.
   mark: "light-dark(#fff1a8, #5c4a00)",
   // Hover cards, over the list.
@@ -119,7 +125,7 @@ export const graph = stylex.defineVars({
   groupEdge: "light-dark(#d4d4d8, #3f3f46)",
   boxFill: "light-dark(rgb(113 113 122 / 0.06), rgb(161 161 170 / 0.07))",
   boxEdge: "light-dark(#a1a1aa, #52525b)",
-  // A facet's "no value found".
+  // A facet's grey: a part its code doesn't settle, or one given no value (pr-view/facets.ts).
   noValue: "light-dark(#d4d4d8, #3f3f46)",
   noValueFill: "light-dark(rgb(161 161 170 / 0.14), rgb(113 113 122 / 0.22))",
   facet0: "light-dark(#2563eb, #60a5fa)",

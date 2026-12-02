@@ -11,7 +11,7 @@ import type { Claims } from "../analysis";
 import type { Claim, Evidence } from "../bindings/analysis";
 import { Failure } from "../Root";
 import type { Model } from "./model";
-import { githubBlob, Reveal, repoPath, ui } from "./ui";
+import { githubBlob, Reveal, repoPath, Ticks, ui } from "./ui";
 import { colors, fonts } from "../tokens.stylex";
 
 /** The claims read, shared by every place that shows them. */
@@ -129,14 +129,14 @@ function ClaimItem(props: { m: Model; c: Claim }) {
             <Show when={undetermined()}>
               <span {...stylex.attrs(s.undetermined)}>couldn't determine: </span>
             </Show>
-            {props.c.text}{" "}
+            <Ticks text={props.c.text} />{" "}
             <span {...stylex.attrs(ui.muted, ui.small)}>
               · {props.c.evidence.length} {props.c.evidence.length === 1 ? "source" : "sources"}
             </span>
           </>
         }
       >
-        <Show when={props.c.lookedAt}>{(l) => <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>Looked at: {l()}</p>}</Show>
+        <Show when={props.c.lookedAt}>{(l) => <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>Looked at: <Ticks text={l()} /></p>}</Show>
         <For each={props.c.evidence}>{(e) => <EvidenceItem m={props.m} e={e} backs={props.c.text} />}</For>
       </Reveal>
     </li>
@@ -189,7 +189,7 @@ function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; is
                 <EvidenceItem m={props.m} e={x.e} head={x.e.kind === "issue"} backs={x.c.text} />
                 <p {...stylex.attrs(ui.p, ui.small)}>
                   <span {...stylex.attrs(ui.muted)}>It backs: </span>
-                  {x.c.text}
+                  <Ticks text={x.c.text} />
                 </p>
               </li>
             )}
@@ -205,9 +205,9 @@ function Sourced(props: { m: Model; ids: readonly string[]; kind: SourceKind; is
                 <Show when={c.status === "undetermined"}>
                   <span {...stylex.attrs(s.undetermined)}>couldn't determine: </span>
                 </Show>
-                {c.text}
+                <Ticks text={c.text} />
               </p>
-              <Show when={c.status === "undetermined" && c.lookedAt}>{(l) => <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>Looked at: {l()}</p>}</Show>
+              <Show when={c.status === "undetermined" && c.lookedAt}>{(l) => <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>Looked at: <Ticks text={l()} /></p>}</Show>
               <For each={c.evidence.filter(matches)}>{(e) => <EvidenceItem m={props.m} e={e} backs={c.text} />}</For>
             </li>
           )}
@@ -228,7 +228,6 @@ function EvidenceItem(props: { m: Model; e: Evidence; head?: boolean; backs?: st
       <Show when={props.e.kind === "code" && props.e} fallback={<Quote m={props.m} e={props.e} head={props.head ?? true} backs={props.backs} />}>
         {(code) => {
           const sha = () => (code().side === "base" ? g.mergeBase : g.headSha);
-          const lines = () => code().snippet.split("\n");
           return (
             <>
               <div {...stylex.attrs(ui.row, ui.small)}>
@@ -248,25 +247,48 @@ function EvidenceItem(props: { m: Model; e: Evidence; head?: boolean; backs?: st
                 </span>
               </div>
               <Show when={code().note !== props.backs && code().note}>
-                <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>{code().note}</p>
+                <p {...stylex.attrs(ui.p, ui.muted, ui.small)}><Ticks text={code().note} /></p>
               </Show>
-              <pre {...stylex.attrs(s.pre)}>
-                <For each={lines()}>
-                  {(line, i) => (
-                    <div {...stylex.attrs(s.line)}>
-                      <span {...stylex.attrs(s.lineNo)} aria-hidden="true">
-                        {code().start + i()}
-                      </span>
-                      {line}
-                    </div>
-                  )}
-                </For>
-              </pre>
+              <Snippet text={code().snippet} path={code().path} start={code().start} />
             </>
           );
         }}
       </Show>
     </div>
+  );
+}
+
+/**
+ * A snippet's lines, each with its number, plain until highlight.js and the file's language (by
+ * its extension) have loaded: md/code.ts's chunks, the same Markdown loads, fetched the first
+ * time a snippet shows, so the view's own chunk carries none of it. Then each line takes its
+ * colours in place: same text, nothing moves. A language outside highlight.js's common set, or
+ * one that fails to load, leaves the lines plain. The snippet is coloured on its own, out of its
+ * file's context: one that starts inside a block comment or a multi-line string is coloured as
+ * if that were code.
+ */
+function Snippet(props: { text: string; path: string; start: number }) {
+  const lines = props.text.split("\n");
+  const [coloured, setColoured] = createSignal<Node[][]>();
+  import("../md/code")
+    .then((c) => c.highlightLines(props.text, props.path))
+    .then(
+      (l) => l && setColoured(() => l),
+      () => {},
+    );
+  return (
+    <pre {...stylex.attrs(s.pre)} data-perf="snippet" data-coloured={coloured() ? "" : undefined}>
+      <For each={lines}>
+        {(line, i) => (
+          <div {...stylex.attrs(s.line)}>
+            <span {...stylex.attrs(s.lineNo)} aria-hidden="true">
+              {props.start + i()}
+            </span>
+            {coloured()?.[i()] ?? line}
+          </div>
+        )}
+      </For>
+    </pre>
   );
 }
 
@@ -293,7 +315,7 @@ function Quote(props: { m: Model; e: Evidence; head: boolean; backs?: string }) 
       </Show>
       <blockquote {...stylex.attrs(s.quote)}>{quote()}</blockquote>
       <Show when={props.e.note !== props.backs && props.e.note}>
-        <p {...stylex.attrs(ui.p, ui.muted, ui.small)}>{props.e.note}</p>
+        <p {...stylex.attrs(ui.p, ui.muted, ui.small)}><Ticks text={props.e.note} /></p>
       </Show>
     </>
   );
@@ -356,7 +378,10 @@ const s = stylex.create({
     borderStyle: "solid",
     borderWidth: 1,
     paddingBlock: 6,
-    backgroundColor: colors.bgRaised,
+    // The page's background, the one highlight.js's colours are tuned for (md/tokens.stylex.ts,
+    // `hl`): every token clears 4.5:1 on it in both themes, the comment colour only just (4.55:1
+    // light), so never bgRaised (4.29:1).
+    backgroundColor: colors.bg,
     fontFamily: fonts.mono,
     fontSize: 11.5,
     lineHeight: 1.5,

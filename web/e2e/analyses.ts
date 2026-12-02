@@ -97,3 +97,14 @@ export async function serveNewer(page: Page, name: string, edit?: (a: Json) => v
   await page.route(`**/api/AdvanGrid/beghu/pulls/191/analysis/*/v*/claims-${name}`, (route: Route) => route.fulfill({ json: { id, version: a.version, claims } }));
   return a;
 }
+
+/**
+ * A recorded text's words without their backticks. Every backtick in the recordings opens or
+ * closes a one-backtick code span around words with no space at either end (pr-view.spec.ts
+ * checks the recordings for it), so that is what the PR view shows of them. The rules themselves, a stray
+ * backtick, an empty pair, a double-backtick span, are held by crafted texts, by hand
+ * (pr-view.spec.ts, "An agent's code spans").
+ */
+export function bare(text: string): string {
+  return text.replaceAll("`", "");
+}

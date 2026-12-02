@@ -29,6 +29,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
+import { bare, committed, serve } from "./analyses";
 import { devCtl, status } from "./stack";
 
 test.describe.configure({ mode: "serial" });
@@ -209,8 +210,8 @@ test("A part's panel: questions to evidence, what it does and who uses it, how i
   // claim one line whose evidence opens in place under it (a button, no fold marker).
   await expect(p.locator("details")).toHaveCount(0);
   const q = p.locator('[data-perf="question"]').first();
-  await expect(q.locator("strong")).toHaveText(node.questions[0].question);
-  await expect(q.locator('[data-perf="answer"]')).toHaveText(node.questions[0].answer);
+  await expect(q.locator('h4[data-perf="question-text"]')).toHaveText(bare(node.questions[0].question));
+  await expect(q.locator('[data-perf="answer"]')).toHaveText(bare(node.questions[0].answer));
   const claim = q.locator('[data-perf="claim"]').first();
   const claimRow = claim.locator("button[aria-expanded]");
   await expect(claimRow).toHaveAttribute("aria-expanded", "false");
@@ -439,7 +440,7 @@ test("The claims failing: every place says so and the counts stay; one Retry rea
   await expect(failures).toHaveCount(2);
   await expect(failures.first()).toContainText("Couldn't load the evidence");
   // The answer doesn't wait on the claims.
-  await expect(p.locator('[data-perf="answer"]').first()).toHaveText(node.questions[0].answer);
+  await expect(p.locator('[data-perf="answer"]').first()).toHaveText(bare(node.questions[0].answer));
   await page.waitForTimeout(1500);
   expect(reads).toBe(1);
 
@@ -450,6 +451,229 @@ test("The claims failing: every place says so and the counts stay; one Retry rea
   await expect(p.locator('[data-perf="responsibility"] [data-perf="claim"]').first()).toBeVisible();
   await page.waitForTimeout(500);
   expect(reads).toBe(2);
+});
+
+/** The highlight.js modules a page loads from now on: `core`, or a language's name (Vite's pre-bundled deps). */
+function highlightLoads(page: Page): string[] {
+  const seen: string[] = [];
+  page.on("request", (r) => {
+    const m = /highlight__js_lib_(?:languages_)?([\w-]+?)\.js/.exec(new URL(r.url()).pathname);
+    if (m) seen.push(m[1]!);
+  });
+  return seen;
+}
+
+test("Evidence is coloured in its file's language, loaded only once a snippet shows; an agent's backticked words are inline code", async ({ context }) => {
+  const page = await signIn(context, "tomsj");
+  const loads = highlightLoads(page);
+  const node = V2.nodes.find((n: Json) => n.id === "web.src.Analyse");
+  const ticked = V2.claims.find((c: Json) => node.questions[0].claims.includes(c.id) && c.text.includes("`") && c.evidence.some((e: Json) => e.kind === "code"));
+  const ev = ticked.evidence.find((e: Json) => e.kind === "code");
+  expect(ev.path).toMatch(/\.tsx$/);
+  await open(page, `?sel=part:${node.id}`);
+  await reference(page);
+
+  // The claim's text without its backticks, each backticked span a `code`.
+  const claim = panel(page).locator(`[data-perf="question"] [data-perf="claim"][data-claim="${ticked.id}"]`).first();
+  await expect(claim).toContainText(bare(ticked.text));
+  await expect(claim).not.toContainText("`");
+  await expect(claim.locator("code").first()).toHaveText(ticked.text.split("`")[1]);
+
+  // No snippet shows yet: nothing of highlight.js has loaded.
+  await page.waitForTimeout(500);
+  expect(loads).toEqual([]);
+
+  await claim.locator("button[aria-expanded]").click();
+  const pre = claim.locator('[data-perf="snippet"]').first();
+  await expect(pre).toHaveAttribute("data-coloured", "");
+  // The same lines, each after its number; a token in a colour of its own.
+  const lines = (ev.snippet as string).split("\n");
+  await expect(pre.locator(":scope > div")).toHaveText(lines.map((l, i) => `${ev.start + i}${l}`));
+  const token = pre.locator("span:not([aria-hidden])").first();
+  await expect(token).toBeAttached();
+  expect(await token.evaluate((e) => getComputedStyle(e).color)).not.toBe(await pre.evaluate((e) => getComputedStyle(e).color));
+  expect(loads.toSorted()).toEqual(["core", "typescript"]);
+});
+
+test("Evidence stays plain lines when its language fails to load, or its file's extension names none", async ({ context }) => {
+  const page = await signIn(context, "tomsj");
+  const node = V2.nodes.find((n: Json) => n.id === "web.src.Analyse");
+  const coded = (a: Json) => a.claims.filter((c: Json) => node.questions[0].claims.includes(c.id) && c.evidence.some((e: Json) => e.kind === "code"));
+  const [first, second] = coded(V2);
+  expect(second).toBeDefined();
+  // The second claim's snippet as if from a file of no language highlight.js knows.
+  const served = await serve(page, "v2", (a) => {
+    for (const e of coded(a)[1].evidence) if (e.kind === "code") e.path = "web/src/analyse.unknownext";
+  });
+  const loads = highlightLoads(page);
+  // The language's chunk fails; highlight.js's core still loads.
+  let refused = 0;
+  await page.route(/highlight__js_lib_languages_/, (route) => {
+    refused++;
+    return route.abort();
+  });
+  await open(page, `?sel=part:${node.id}`);
+  await reference(page);
+  const shows = async (c: Json) => {
+    const claim = panel(page).locator(`[data-perf="question"] [data-perf="claim"][data-claim="${c.id}"]`).first();
+    await claim.locator("button[aria-expanded]").click();
+    const ev = c.evidence.find((e: Json) => e.kind === "code");
+    const pre = claim.locator('[data-perf="snippet"]').first();
+    // The same lines, each after its number, with no colour of their own.
+    await expect(pre.locator(":scope > div")).toHaveText((ev.snippet as string).split("\n").map((l, i) => `${ev.start + i}${l}`));
+    return pre;
+  };
+  const failed = await shows(first);
+  await expect.poll(() => refused).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  await expect(failed).not.toHaveAttribute("data-coloured");
+  await expect(failed.locator("span:not([aria-hidden])")).toHaveCount(0);
+
+  await page.unroute(/highlight__js_lib_languages_/);
+  const before = loads.length;
+  const unknown = await shows(served.claims.find((c: Json) => c.id === second.id));
+  await page.waitForTimeout(500);
+  await expect(unknown).not.toHaveAttribute("data-coloured");
+  await expect(unknown.locator("span:not([aria-hidden])")).toHaveCount(0);
+  // An extension with no language loads none.
+  expect(loads.slice(before)).toEqual([]);
+});
+
+test("An agent's code spans: CommonMark's rule, each walk field on its own, a stray or empty run as written", async ({ context }) => {
+  // The recordings hold only plain one-backtick spans (\`bare\` relies on it).
+  const texts = (x: unknown, skip = false): string[] =>
+    typeof x === "string" ? (skip ? [] : [x]) : x && typeof x === "object" ? Object.entries(x).flatMap(([k, v]) => texts(v, k === "snippet" || k === "quote")) : [];
+  for (const t of [...texts(committed("v1")), ...texts(V2)].filter((t) => t.includes("`"))) expect(t).toMatch(/^(?:[^`]|`[^`\s](?:[^`]*[^`\s])?`)*$/);
+
+  const page = await signIn(context, "tomsj");
+  const crafted = await serve(page, "v1", (a) => {
+    const n = a.nodes.find((x: Json) => x.id === "crates-server");
+    n.walk = { ...n.walk, intro: "It starts at `main", journey: "and goes through `run`,", destination: "ending ` here." };
+    n.questions[0].question = "Does ``a`b`` still match?";
+    n.questions[0].answer = "An empty `` pair stays as written.";
+    n.questions[1].question = "Is `config.toml read first?";
+    n.questions[1].answer = "a ` b `c`";
+    n.questions[2].answer = "Run ```npm ci``` first, then ` x ` and `  `.";
+  });
+  const node = crafted.nodes.find((x: Json) => x.id === "crates-server");
+  await open(page, `?sel=part:${node.id}`);
+  const p = panel(page);
+  // Each walk field ticked on its own: the stray backticks in the intro and the destination
+  // don't pair across the journey's span.
+  const walk = p.locator('[data-perf="walk-text"]');
+  await expect(walk).toContainText("It starts at `main and goes through run, ending ` here.");
+  await expect(walk.locator("code")).toHaveText(["run"]);
+
+  await reference(page);
+  const qs = p.locator('[data-perf="part-panel"] [data-perf="question"]');
+  const q = (i: number) => qs.nth(i).locator('[data-perf="question-text"]');
+  const a = (i: number) => qs.nth(i).locator('[data-perf="answer"]');
+  // A double-backtick span holds a single backtick.
+  await expect(q(0)).toHaveText("Does a`b still match?");
+  await expect(q(0).locator("code")).toHaveText(["a`b"]);
+  // An empty pair is a run of two with no partner: as written.
+  await expect(a(0)).toHaveText("An empty `` pair stays as written.");
+  await expect(a(0).locator("code")).toHaveCount(0);
+  // A lone backtick: as written.
+  await expect(q(1)).toHaveText("Is `config.toml read first?");
+  await expect(q(1).locator("code")).toHaveCount(0);
+  // The first backtick pairs with the next one, one space off each end; the last has no partner.
+  await expect(a(1)).toHaveText("a bc`");
+  await expect(a(1).locator("code")).toHaveText(["b"]);
+  // A fence's runs pair with each other; spaces come off both ends only when both have one and
+  // the span isn't all spaces.
+  await expect(a(2)).toHaveText("Run npm ci first, then x and  .");
+  await expect(a(2).locator("code")).toHaveText(["npm ci", "x", "  "]);
+});
+
+test("Facets found names each value by its label alone, then the grey ones: \"Couldn't tell from the code\" and \"No value given\", each only where it applies, the first 8 named", async ({ context }) => {
+  const page = await signIn(context, "tomsj");
+  await open(page);
+  await reference(page);
+  const found = panel(page).locator('[data-perf="facets-found"]');
+  const listOf = (f: Json): Json[] => (f.appliesTo === "node" ? V2.nodes.filter((n: Json) => n.kind !== "system") : V2.edges);
+  const valuesOf = (x: Json, f: Json): Json[] => x.facets.find((a: Json) => a.facet === f.id)?.values ?? [];
+  const unknownOf = (f: Json): Json[] => listOf(f).filter((x) => valuesOf(x, f).length > 0 && valuesOf(x, f).every((v: Json) => v.value === "unknown"));
+  const unassignedOf = (f: Json): Json[] => listOf(f).filter((x) => valuesOf(x, f).length === 0);
+  // The recording has both kinds of unknown (Language's parts, Transport's lines), facets with
+  // none, and parts given no value: under 8 for Language, over 8 for the outside facets.
+  expect(V2.facets.filter((f: Json) => unknownOf(f).length > 0).map((f: Json) => f.id).toSorted()).toEqual(["lang", "transport"]);
+  expect(V2.facets.filter((f: Json) => unassignedOf(f).length > 9).length).toBeGreaterThan(0);
+  expect(V2.facets.filter((f: Json) => unassignedOf(f).length > 0 && unassignedOf(f).length <= 9).length).toBeGreaterThan(0);
+  for (const [i, f] of (V2.facets as Json[]).entries()) {
+    const fold = found.locator(":scope > details").nth(i);
+    await fold.locator("> summary").click();
+    const known = f.values.filter((v: Json) => v.id !== "unknown");
+    // The label and what it means: no short tag before it.
+    await expect(fold.locator('[data-perf="facet-value"]')).toHaveText(known.map((v: Json) => `${v.label}: ${bare(v.description)}`));
+    for (const [perf, words, which] of [
+      ["facet-unknown", "Couldn't tell from the code", unknownOf(f)],
+      ["facet-unassigned", "No value given", unassignedOf(f)],
+    ] as const) {
+      const entry = fold.locator(`[data-perf="${perf}"]`);
+      if (!which.length) {
+        await expect(entry).toHaveCount(0);
+        continue;
+      }
+      const what = f.appliesTo === "node" ? (which.length === 1 ? "part" : "parts") : which.length === 1 ? "line" : "lines";
+      await expect(entry).toContainText(`${words}: ${which.length} ${what} (`);
+      const picks = entry.locator('button:not([data-perf="facet-more"])');
+      // Nine show whole: "+1 more" would hide one name behind a button its size.
+      await expect(picks).toHaveCount(which.length <= 9 ? which.length : 8);
+      const more = entry.locator('[data-perf="facet-more"]');
+      if (which.length <= 9) {
+        await expect(more).toHaveCount(0);
+        continue;
+      }
+      // The rest behind "+N more", which names them all.
+      await expect(more).toHaveText(`+${which.length - 8} more`);
+      await more.click();
+      await expect(more).toHaveCount(0);
+      await expect(picks).toHaveCount(which.length);
+      // The button went with the click: focus is on the first name it showed, not lost.
+      await expect(picks.nth(8)).toBeFocused();
+    }
+  }
+  // Each is a pick.
+  const lang = found.locator(":scope > details").nth(V2.facets.findIndex((f: Json) => f.id === "lang"));
+  await lang.locator('[data-perf="facet-unknown"] button').first().click();
+  await expect.poll(() => selOf(page)).toBe(`part:${unknownOf(V2.facets.find((f: Json) => f.id === "lang"))[0].id}`);
+});
+
+test("A question stands apart: a heading on a band of its own, its answer and claims under it, room above it", async ({ context }) => {
+  const page = await signIn(context, "tomsj");
+  // v1's parts have several questions each (v2's, one).
+  const v1 = await serve(page, "v1");
+  const node = v1.nodes.find((n: Json) => n.id === "crates-server");
+  expect(node.questions.length).toBeGreaterThanOrEqual(3);
+  await open(page, `?sel=part:${node.id}`);
+  await reference(page);
+  const qs = panel(page).locator('[data-perf="part-panel"] [data-perf="question"]');
+  await expect(qs).toHaveCount(node.questions.length);
+  await expect(qs.locator('h4[data-perf="question-text"]')).toHaveText(node.questions.map((q: Json) => bare(q.question)));
+  await expect(qs.locator('[data-perf="claim"]').first()).toBeVisible();
+  for (const i of [1, 2]) {
+    const before = (await qs.nth(i - 1).boundingBox())!;
+    const head = qs.nth(i).locator("h4");
+    const h = (await head.boundingBox())!;
+    const answer = (await qs.nth(i).locator('[data-perf="answer"]').boundingBox())!;
+    // Room between the claims before it and the question.
+    expect(h.y - (before.y + before.height)).toBeGreaterThanOrEqual(12);
+    // The answer under the question, set in from its edge.
+    expect(answer.y).toBeGreaterThanOrEqual(h.y + h.height);
+    expect(answer.x).toBeGreaterThan(h.x);
+    // The question on a band, in bold, with a bar in the accent; the answer in neither.
+    const look = (e: Element) => {
+      const c = getComputedStyle(e);
+      return { band: c.backgroundColor, weight: Number(c.fontWeight), bar: c.borderInlineStartWidth };
+    };
+    const q = await head.evaluate(look);
+    const a = await qs.nth(i).locator('[data-perf="answer"]').evaluate(look);
+    expect(q.band).not.toBe("rgba(0, 0, 0, 0)");
+    expect(q.weight).toBeGreaterThanOrEqual(600);
+    expect(q.bar).toBe("3px");
+    expect(a.weight).toBeLessThan(600);
+  }
 });
 
 test("A drill-down that beats the claims shows a skeleton until they arrive", async ({ context }) => {

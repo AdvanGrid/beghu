@@ -22,13 +22,14 @@
 // answer and its claims show at once, each claim one line opening its evidence in place, and a
 // responsibility, facet or how-it's-built row opens its claims in place, one step in.
 import * as stylex from "@stylexjs/stylex";
-import { createMemo, Errored, For, Loading, Show, type Element } from "solid-js";
+import { createMemo, createSignal, Errored, For, Loading, Show, type Element } from "solid-js";
 import type { Carried, CarriedCause, Edge, FacetAssignment, Node, Question } from "../bindings/analysis";
 import { claimCount, ClaimList, useEvidencePaths } from "./claims";
+import { standing, UNASSIGNED, UNKNOWN, UNSETTLED } from "./facets";
 import type { Model } from "./model";
 import { line, NavContext, part, selOf, useNav, type Nav } from "./nav";
 import { hiddenBy, parseLines, type Sel } from "./state";
-import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, Pick, Reveal, ui } from "./ui";
+import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, Pick, Reveal, Ticks, ui, unticked } from "./ui";
 import { colors } from "../tokens.stylex";
 import { touched } from "./canvas/look";
 import { useCanvas, useLight, type Stepping } from "./canvas/store";
@@ -90,8 +91,8 @@ function Stepper(props: { st: Stepping }) {
   const go = (d: number) => c.step({ ...st(), at: st().at + d });
   return (
     <div role="group" aria-label="Stepping through a responsibility's users" {...stylex.attrs(ui.row, s.stepper)} data-perf="used-by-step">
-      <button type="button" {...stylex.attrs(ui.pick, s.stepRow)} aria-label={`${m().name(st().owner)}: ${text()}, used by ${n()} parts: the next`} data-perf="used-by-row" onClick={() => go(1)}>
-        {m().name(st().owner)}: {text()} · used by {n()} {n() === 1 ? "part" : "parts"}
+      <button type="button" {...stylex.attrs(ui.pick, s.stepRow)} aria-label={`${m().name(st().owner)}: ${unticked(text())}, used by ${n()} parts: the next`} data-perf="used-by-row" onClick={() => go(1)}>
+        {m().name(st().owner)}: <Ticks text={text()} /> · used by {n()} {n() === 1 ? "part" : "parts"}
       </button>
       <span {...stylex.attrs(ui.muted, ui.small, s.grow)} aria-live="polite" data-perf="used-by-at">
         {st().at + 1} of {n()}
@@ -169,7 +170,7 @@ function PrChanges() {
                   {(it) => (
                     <li {...stylex.attrs(ui.item)} data-perf="rank-item" data-kind={it.kind} data-id={it.id}>
                       <Mark change={it.change} />
-                      <Pick to={it.kind === "line" ? line(it.id) : part(it.id)}>{it.text}</Pick>
+                      <Pick to={it.kind === "line" ? line(it.id) : part(it.id)}><Ticks text={it.text} /></Pick>
                     </li>
                   )}
                 </For>
@@ -199,14 +200,14 @@ function PrRest() {
 
       <H3>Coverage</H3>
       <div {...stylex.attrs(ui.stack)} data-perf="coverage">
-        <p {...stylex.attrs(ui.p)}>{a().coverage.summary}</p>
+        <p {...stylex.attrs(ui.p)}><Ticks text={a().coverage.summary} /></p>
         <Show when={a().coverage.skipped.length > 0}>
           <Fold summary={`Skipped: ${a().coverage.skipped.reduce((n, k) => n + k.files, 0)} files not read line by line`}>
             <ul {...stylex.attrs(ui.list)}>
               <For each={a().coverage.skipped}>
                 {(k) => (
                   <li>
-                    {k.what} ({k.files} {k.files === 1 ? "file" : "files"}): <span {...stylex.attrs(ui.muted)}>{k.reason}</span>
+                    <Ticks text={k.what} /> ({k.files} {k.files === 1 ? "file" : "files"}): <span {...stylex.attrs(ui.muted)}><Ticks text={k.reason} /></span>
                   </li>
                 )}
               </For>
@@ -262,15 +263,16 @@ function PrRest() {
                 </>
               }
             >
-              <p {...stylex.attrs(ui.p, ui.muted)}>{f.question}</p>
+              <p {...stylex.attrs(ui.p, ui.muted)}><Ticks text={f.question} /></p>
               <ul {...stylex.attrs(ui.list)}>
-                <For each={f.values}>
+                <For each={f.values.filter((v) => v.id !== UNKNOWN)}>
                   {(v) => (
-                    <li>
-                      <span {...stylex.attrs(ui.chip)}>{v.prefix}</span> {v.label}: <span {...stylex.attrs(ui.muted)}>{v.description}</span>
+                    <li data-perf="facet-value">
+                      {v.label}: <span {...stylex.attrs(ui.muted)}><Ticks text={v.description} /></span>
                     </li>
                   )}
                 </For>
+                <Valueless facet={f.id} lines={f.appliesTo === "edge"} />
               </ul>
             </Fold>
           )}
@@ -284,6 +286,75 @@ function PrRest() {
         <SinceLast />
       </Show>
     </div>
+  );
+}
+
+/** How many of a facet key's grey parts (or lines) show before "+N more". */
+const VALUELESS_SHOWN = 8;
+
+/**
+ * The facet key's last entries, each only when some part (or line) is in it: those the code
+ * doesn't settle (the facet's `unknown`), then those the analysis gives no value at all, both
+ * drawn grey on the canvas. Each says how many, and names the first few as picks, with "+N more"
+ * for the rest ("Couldn't tell from the code: 2 parts (instructions, sample)").
+ */
+function Valueless(props: { facet: string; lines: boolean }) {
+  const nav = useNav();
+  const m = () => nav.model();
+  const which = (none: "unsettled" | "unassigned"): { sel: Sel; name: string }[] =>
+    props.lines
+      ? m()
+          .a.edges.filter((e) => standing(e.facets, props.facet).none === none)
+          .map((e) => ({ sel: line(e.id), name: `${m().name(e.from)} → ${m().name(e.to)}` }))
+      : m()
+          .a.nodes.filter((n) => n.kind !== "system" && standing(n.facets, props.facet).none === none)
+          .map((n) => ({ sel: part(n.id), name: m().name(n.id) }));
+  const unsettled = createMemo(() => which("unsettled"));
+  const unassigned = createMemo(() => which("unassigned"));
+  return (
+    <>
+      <Grey words={UNSETTLED} list={unsettled()} lines={props.lines} perf="facet-unknown" />
+      <Grey words={UNASSIGNED} list={unassigned()} lines={props.lines} perf="facet-unassigned" />
+    </>
+  );
+}
+
+function Grey(props: { words: string; list: { sel: Sel; name: string }[]; lines: boolean; perf: string }) {
+  const [all, setAll] = createSignal(false);
+  const n = () => props.list.length;
+  // One more than the bound shows whole: "+1 more" would take a name's room to hide one name.
+  const cut = () => !all() && n() > VALUELESS_SHOWN + 1;
+  const shown = () => (cut() ? props.list.slice(0, VALUELESS_SHOWN) : props.list);
+  let item: HTMLLIElement | undefined;
+  // The button goes with the click, so focus moves to the first name it shows.
+  const more = () => {
+    setAll(true);
+    requestAnimationFrame(() => item?.querySelectorAll<HTMLElement>("a, button")[VALUELESS_SHOWN]?.focus());
+  };
+  const what = () => (props.lines ? (n() === 1 ? "line" : "lines") : n() === 1 ? "part" : "parts");
+  return (
+    <Show when={n() > 0}>
+      <li ref={item} data-perf={props.perf}>
+        {props.words}: <span {...stylex.attrs(ui.muted)}>{n()} {what()} (</span>
+        <For each={shown()}>
+          {(x, i) => (
+            <>
+              {i() > 0 ? ", " : ""}
+              <Pick to={x.sel} accent>
+                {x.name}
+              </Pick>
+            </>
+          )}
+        </For>
+        <Show when={cut()}>
+          {", "}
+          <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} data-perf="facet-more" onClick={more}>
+            +{n() - VALUELESS_SHOWN} more
+          </button>
+        </Show>
+        <span {...stylex.attrs(ui.muted)}>)</span>
+      </li>
+    </Show>
   );
 }
 
@@ -353,7 +424,7 @@ function CarriedItem(props: { x: Carried }) {
           </For>
         </Show>
       </p>
-      <p {...stylex.attrs(ui.p, ui.muted)}>{props.x.reason}</p>
+      <p {...stylex.attrs(ui.p, ui.muted)}><Ticks text={props.x.reason} /></p>
       <ClaimList m={m()} ids={props.x.claims} />
     </li>
   );
@@ -453,7 +524,7 @@ function PartsPanel(props: { nodes: Node[] }) {
                   {n.name}
                 </Pick>
               </span>
-              <span {...stylex.attrs(ui.p, ui.muted)}>{n.summary}</span>
+              <span {...stylex.attrs(ui.p, ui.muted)}><Ticks text={n.summary} /></span>
             </li>
           )}
         </For>
@@ -489,7 +560,7 @@ function PartPanel(props: { n: Node }) {
         </Show>
       </p>
       {/* The walkthrough's title above names it already. */}
-      <p {...stylex.attrs(ui.p, s.gap)}>{n.summary}</p>
+      <p {...stylex.attrs(ui.p, s.gap)}><Ticks text={n.summary} /></p>
       <Show when={n.drawn}>
         <p {...stylex.attrs(ui.p, ui.muted, ui.small, s.gap)} data-perf="partly-drawn">
           Partly drawn: <DrawnLine n={n} />
@@ -507,7 +578,7 @@ function PartPanel(props: { n: Node }) {
       >
         <p {...stylex.attrs(ui.p, s.gap)} data-perf="change">
           <ChangeWord change={n.change} />
-          <Show when={n.changeSummary}>{(t) => <>: {t()}</>}</Show>
+          <Show when={n.changeSummary}>{(t) => <>: <Ticks text={t()} /></>}</Show>
         </p>
       </Show>
       <Show when={n.paths.length > 0}>
@@ -541,7 +612,7 @@ function PartPanel(props: { n: Node }) {
                   <Reveal
                     line={
                       <>
-                        <Mark change={r.change} /> {r.text}
+                        <Mark change={r.change} /> <Ticks text={r.text} />
                       </>
                     }
                     aside={
@@ -594,7 +665,7 @@ function PartPanel(props: { n: Node }) {
                   line={
                     <>
                       <span {...stylex.attrs(ui.muted)}>{b.kind}: </span>
-                      {b.text}
+                      <Ticks text={b.text} />
                     </>
                   }
                 >
@@ -636,7 +707,7 @@ function PartPanel(props: { n: Node }) {
                   <Show when={f.generated}>
                     <span {...stylex.attrs(ui.muted)}> (generated)</span>
                   </Show>
-                  <Show when={f.summary}>{(t) => <span {...stylex.attrs(s.fileSummary)}>{t()}</span>}</Show>
+                  <Show when={f.summary}>{(t) => <span {...stylex.attrs(s.fileSummary)}><Ticks text={t()} /></span>}</Show>
                 </span>
               </>
             )}
@@ -667,7 +738,7 @@ function Lines(props: { edges: Edge[]; from: string }) {
               <span>
                 <Pick to={line(e.id)}>
                   {out ? "→ " : "← "}
-                  {m().name(out ? e.to : e.from)}: {e.label}
+                  {m().name(out ? e.to : e.from)}: <Ticks text={e.label} />
                 </Pick>
                 <Show when={e.boundaries.length > 0}>
                   <span {...stylex.attrs(ui.muted)}> ⟂ {e.boundaries.map((b) => m().boundaries.get(b)?.name ?? b).join(", ")}</span>
@@ -682,19 +753,28 @@ function Lines(props: { edges: Edge[]; from: string }) {
   );
 }
 
+/**
+ * A place's questions, each a heading of its own (a bar in the accent, on a raised band) with its
+ * answer and the answer's claims grouped under it, on a rule from the question down, and room
+ * above the next question: a question never runs into the claims before it.
+ */
 function Questions(props: { m: Model; qs: Question[] }) {
   return (
     <Show when={props.qs.length > 0}>
       <H3>Questions</H3>
-      <ul {...stylex.attrs(ui.list)} data-perf="questions">
+      <ul {...stylex.attrs(ui.list, s.questions)} data-perf="questions">
         <For each={props.qs}>
           {(q) => (
-            <li {...stylex.attrs(ui.stack)} data-perf="question">
-              <strong>{q.question}</strong>
-              <p {...stylex.attrs(ui.p)} data-perf="answer">
-                {q.answer}
-              </p>
-              <ClaimList m={props.m} ids={q.claims} />
+            <li data-perf="question">
+              <h4 {...stylex.attrs(s.question)} data-perf="question-text">
+                <Ticks text={q.question} />
+              </h4>
+              <div {...stylex.attrs(s.answered)}>
+                <p {...stylex.attrs(ui.p)} data-perf="answer">
+                  <Ticks text={q.answer} />
+                </p>
+                <ClaimList m={props.m} ids={q.claims} />
+              </div>
             </li>
           )}
         </For>
@@ -710,7 +790,7 @@ function Facets(props: { m: Model; list: FacetAssignment[] }) {
       <For each={props.list}>
         {(f) => {
           const def = props.m.facets.get(f.facet);
-          const label = (v: string) => def?.values.find((x) => x.id === v)?.label ?? v;
+          const label = (v: string) => (v === UNKNOWN ? UNSETTLED.toLowerCase() : (def?.values.find((x) => x.id === v)?.label ?? v));
           return (
             <li>
               <Reveal
@@ -783,7 +863,7 @@ function LineDetail(props: { e: Edge }) {
           {m().name(e.to)}
         </Pick>
       </h2>
-      <p {...stylex.attrs(ui.p, s.gap)}>{e.label}</p>
+      <p {...stylex.attrs(ui.p, s.gap)}><Ticks text={e.label} /></p>
       <p {...stylex.attrs(ui.p, s.gap)} data-perf="change">
         <ChangeWord change={e.change} />
       </p>
@@ -793,7 +873,7 @@ function LineDetail(props: { e: Edge }) {
             <>
               <dt {...stylex.attrs(s.key)}>Carries</dt>
               <dd {...stylex.attrs(s.value)} data-perf="carries">
-                {d().what}, {DIRECTION[d().direction]}
+                <Ticks text={d().what} />, {DIRECTION[d().direction]}
               </dd>
             </>
           )}
@@ -803,7 +883,7 @@ function LineDetail(props: { e: Edge }) {
             <>
               <dt {...stylex.attrs(s.key)}>Uses</dt>
               <dd {...stylex.attrs(s.value)}>
-                {u().text} <span {...stylex.attrs(ui.muted)}>of {m().name(u().node)}</span>
+                <Ticks text={u().text} /> <span {...stylex.attrs(ui.muted)}>of {m().name(u().node)}</span>
               </dd>
             </>
           )}
@@ -811,7 +891,7 @@ function LineDetail(props: { e: Edge }) {
         <dt {...stylex.attrs(s.key)}>When</dt>
         <dd {...stylex.attrs(s.value)} data-perf="when">
           {WHEN[e.when]}
-          {e.occurs ? `: ${e.occurs}` : ""}
+          <Show when={e.occurs}>{(o) => <>: <Ticks text={o()} /></>}</Show>
         </dd>
         <dt {...stylex.attrs(s.key)}>Mode</dt>
         <dd {...stylex.attrs(s.value)}>{e.mode === "n/a" ? "not a call" : e.mode === "sync" ? "synchronous" : "asynchronous"}</dd>
@@ -860,7 +940,7 @@ function StepPanel(props: { scenario: string; n: number }) {
   return (
     <div data-perf="step-panel">
       <p {...stylex.attrs(ui.p, ui.muted)}>
-        {sc().title} · step {props.n} of {sc().steps.length}
+        <Ticks text={sc().title} /> · step {props.n} of {sc().steps.length}
       </p>
       <div {...stylex.attrs(ui.row, s.gap)}>
         <button type="button" {...stylex.attrs(ui.button)} disabled={props.n <= 1} onClick={() => nav.select(step(props.n - 1))}>
@@ -870,7 +950,7 @@ function StepPanel(props: { scenario: string; n: number }) {
           Next →
         </button>
       </div>
-      <h2 {...stylex.attrs(ui.h2, s.gap)}>{st().action}</h2>
+      <h2 {...stylex.attrs(ui.h2, s.gap)}><Ticks text={st().action} /></h2>
       <p {...stylex.attrs(ui.p, s.gap)}>
         <Pick to={part(st().from)} accent>
           {m().name(st().from)}
@@ -880,7 +960,7 @@ function StepPanel(props: { scenario: string; n: number }) {
           {m().name(st().to)}
         </Pick>
       </p>
-      <Show when={st().data}>{(d) => <p {...stylex.attrs(ui.p, s.gap)}>Carries: {d()}</p>}</Show>
+      <Show when={st().data}>{(d) => <p {...stylex.attrs(ui.p, s.gap)}>Carries: <Ticks text={d()} /></p>}</Show>
       <p {...stylex.attrs(ui.p, s.gap)}>
         <ChangeWord change={st().change} />
       </p>
@@ -896,17 +976,17 @@ function StepPanel(props: { scenario: string; n: number }) {
       <H3>Evidence</H3>
       <ClaimList m={m()} ids={st().claims} />
       <H3>The whole flow</H3>
-      <p {...stylex.attrs(ui.p, ui.muted)}>Starts when {sc().trigger}.</p>
+      <p {...stylex.attrs(ui.p, ui.muted)}>Starts when <Ticks text={sc().trigger} />.</p>
       <ol {...stylex.attrs(s.flow)} data-perf="flow">
         <For each={sc().steps}>
           {(x, i) => (
             <>
-              <Show when={chapterAt(i())}>{(c) => <li {...stylex.attrs(s.chapter)}>{c().title}</li>}</Show>
+              <Show when={chapterAt(i())}>{(c) => <li {...stylex.attrs(s.chapter)}><Ticks text={c().title} /></li>}</Show>
               <li {...stylex.attrs(ui.item)} aria-current={i() + 1 === props.n ? "step" : undefined}>
                 <span {...stylex.attrs(ui.muted, s.stepNo)}>{i() + 1}.</span>
                 <Mark change={x.change} />
                 <button type="button" {...stylex.attrs(ui.pick, i() + 1 === props.n && s.current)} onClick={() => nav.select(step(i() + 1))}>
-                  {m().name(x.from)} → {m().name(x.to)}: {x.action}
+                  {m().name(x.from)} → {m().name(x.to)}: <Ticks text={x.action} />
                 </button>
               </li>
             </>
@@ -934,7 +1014,7 @@ function PurposePanel(props: { id: string }) {
                 <Pick to={part(x.node)} accent>
                   {m().name(x.node)}
                 </Pick>
-                : {x.role}
+                : <Ticks text={x.role} />
               </p>
               <ClaimList m={m()} ids={x.claims} />
             </li>
@@ -952,7 +1032,7 @@ function PurposePanel(props: { id: string }) {
                   <Pick to={line(x.edge)} accent>
                     {e ? `${m().name(e.from)} → ${m().name(e.to)}` : x.edge}
                   </Pick>
-                  : {x.why}
+                  : <Ticks text={x.why} />
                 </li>
               );
             }}
@@ -1117,7 +1197,7 @@ function BoundaryPanel(props: { id: string }) {
                   <li {...stylex.attrs(ui.item)} data-perf="crossing">
                     <Mark change={e.change} />
                     <Pick to={line(e.id)}>
-                      {m().name(e.from)} → {m().name(e.to)}: {e.label}
+                      {m().name(e.from)} → {m().name(e.to)}: <Ticks text={e.label} />
                     </Pick>
                   </li>
                 )}
@@ -1167,4 +1247,33 @@ const s = stylex.create({
   chapter: { color: colors.muted, fontSize: 11, fontWeight: 650, marginTop: 6 },
   stepNo: { fontVariantNumeric: "tabular-nums", textAlign: "end", minWidth: 20 },
   current: { fontWeight: 650 },
+  // Room between one question's claims and the next question.
+  questions: { gap: 16 },
+  question: {
+    margin: 0,
+    borderRadius: 4,
+    paddingBlock: 5,
+    paddingInline: 8,
+    backgroundColor: colors.bgRaised,
+    borderInlineStartColor: colors.accent,
+    borderInlineStartStyle: "solid",
+    borderInlineStartWidth: 3,
+    color: colors.fg,
+    fontSize: 13.5,
+    fontWeight: 650,
+    lineHeight: 1.35,
+    overflowWrap: "anywhere",
+  },
+  // A question's answer and its claims, under it.
+  answered: {
+    gap: 6,
+    borderInlineStartColor: colors.line,
+    borderInlineStartStyle: "solid",
+    borderInlineStartWidth: 1,
+    display: "flex",
+    flexDirection: "column",
+    marginInlineStart: 1,
+    paddingInlineStart: 10,
+    paddingTop: 6,
+  },
 });

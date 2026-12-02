@@ -3,8 +3,9 @@
 // hash of the two IDs picks one; a collision within the facet takes the next free one, the values
 // taken in value-ID order. A facet with more than 12 values reuses colours past the twelfth (each
 // value is still named in words wherever its colour shows). A migration that renames IDs may
-// change colours, accepted (#182). `unknown` has none: it's drawn grey, "no value found".
+// change colours, accepted (#182). `unknown` has none: it's drawn grey (../facets.ts).
 import type { Facet } from "../../bindings/analysis";
+import { UNKNOWN } from "../facets";
 
 export const FACET_COLOURS = 12;
 
@@ -22,7 +23,7 @@ function hash(s: string): number {
 export function valueColours(facet: Pick<Facet, "id" | "values">): Map<string, number> {
   const out = new Map<string, number>();
   const taken = new Set<number>();
-  const ids = facet.values.map((v) => v.id).filter((id) => id !== "unknown").sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const ids = facet.values.map((v) => v.id).filter((id) => id !== UNKNOWN).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const id of ids) {
     let c = hash(`${facet.id}\u0000${id}`) % FACET_COLOURS;
     if (taken.size < FACET_COLOURS) while (taken.has(c)) c = (c + 1) % FACET_COLOURS;

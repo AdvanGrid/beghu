@@ -4,12 +4,14 @@
 // matches, so hovering it fades the rest and a hover card's "Drawn as" lists its item's rows.
 //
 // Sections, in order: Colour (by the change, or by the facet: a row per value drawn, then
-// stripes and grey), Parts, Lines, Areas, and Outlines (a row per value drawn, in its colour).
+// stripes and the two greys: couldn't tell from the code, and no value given), Parts, Lines,
+// Areas, and Outlines (a row per value drawn, in its colour).
 // Under the fold (#183), Parts adds the dots ("● Dots: the purposes it serves (the panel names
 // them)"), groups and the parts reached only through a conflict, and Lines says strong (the
 // place's own lines, in the purpose's colour) and faint (the rest) in place of the change's
 // strong and quiet.
 import type { Model } from "../model";
+import { standing, UNASSIGNED, UNKNOWN, UNSETTLED } from "../facets";
 import { CHANGE_KEYS, changeKey, colourOf, ringsOf, valuesOf, valueLabel, type ChangeKey } from "./look";
 import type { Item, Scene } from "./scene";
 import type { Settings } from "./settings";
@@ -72,11 +74,12 @@ export function keyRows(m: Model, s: Settings, sc: Scene, purpose?: number, phon
     const def = m.facets.get(s.colour)!;
     const section = def.name;
     for (const v of def.values) {
-      if (v.id === "unknown") continue;
+      if (v.id === UNKNOWN) continue;
       add({ id: `value:${v.id}`, section, words: v.label, sample: { kind: "part", colour: colourOf(m, def.id, v.id) }, items: where((it) => valuesOf(it.node!, def.id).includes(v.id)) });
     }
     add({ id: "value:*stripes", section, words: "Stripes: several values", sample: { kind: "part", stripes: true }, items: where((it) => valuesOf(it.node!, def.id).length > 1) });
-    add({ id: "value:*none", section, words: "Grey: no value found", sample: { kind: "part", none: true }, items: where((it) => valuesOf(it.node!, def.id).length === 0) });
+    add({ id: "value:*unsettled", section, words: `Grey: ${UNSETTLED.toLowerCase()}`, sample: { kind: "part", none: true }, items: where((it) => standing(it.node!.facets, def.id).none === "unsettled") });
+    add({ id: "value:*unassigned", section, words: `Grey: ${UNASSIGNED.toLowerCase()}`, sample: { kind: "part", none: true }, items: where((it) => standing(it.node!.facets, def.id).none === "unassigned") });
   }
 
   // Parts.
@@ -141,7 +144,7 @@ export function keyRows(m: Model, s: Settings, sc: Scene, purpose?: number, phon
     const def = m.facets.get(s.outlines)!;
     const section = `Outlines: ${def.name}`;
     for (const v of def.values) {
-      if (v.id === "unknown") continue;
+      if (v.id === UNKNOWN) continue;
       add({ id: `ring:${v.id}`, section, words: valueLabel(m, def.id, v.id), sample: { kind: "ring", colour: colourOf(m, def.id, v.id) }, items: where((it) => valuesOf(it.node!, def.id).includes(v.id)) });
     }
     add({ id: "ring:*more", section, words: "+N: more values", sample: { kind: "ring", more: true }, items: where((it) => (ringsOf(m, it.node!, s)?.more ?? 0) > 0) });

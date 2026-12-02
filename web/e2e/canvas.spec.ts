@@ -258,6 +258,36 @@ test("Colour by a facet: words on the face, a multi-valued part's stripes, the l
   await expect(page.locator('[data-perf="legend-row"][data-row="value:*stripes"] [data-perf="legend-count"]')).toHaveText("1");
 });
 
+test("Grey, by why, in the panel's words: \"couldn't tell from the code\" and \"no value given\", each counted and on the card", async ({ context }) => {
+  const page = await signIn(context);
+  let unassigned = 0;
+  for (const f of ["outside-role", "lang"]) {
+    await open(page, `?colour=${f}`);
+    const drawn = await drawnIds(page);
+    const values = (id: string): Json[] => nodeOf(id).facets.find((a: Json) => a.facet === f)?.values ?? [];
+    const rows = [
+      { row: "value:*unsettled", words: "Grey: couldn't tell from the code", card: "couldn't tell from the code", ids: drawn.filter((id) => values(id).length > 0 && values(id).every((v: Json) => v.value === "unknown")) },
+      { row: "value:*unassigned", words: "Grey: no value given", card: "no value given", ids: drawn.filter((id) => values(id).length === 0) },
+    ];
+    unassigned += rows[1]!.ids.length;
+    for (const r of rows) {
+      const row = page.locator(`[data-perf="legend-row"][data-row="${r.row}"]`);
+      if (!r.ids.length) {
+        await expect(row).toHaveCount(0);
+        continue;
+      }
+      await expect(row).toContainText(r.words);
+      await expect(row.locator('[data-perf="legend-count"]')).toHaveText(String(r.ids.length));
+      // Its card says so too.
+      await block(page, r.ids[0]!).hover();
+      await expect(page.locator('[data-perf="hover-card"]')).toContainText(r.card);
+      await page.mouse.move(5, 5);
+    }
+  }
+  // Code parts have no outside role: some are drawn with no value.
+  expect(unassigned).toBeGreaterThan(0);
+});
+
 test("Boxes: a Shared box for a part with several values, its Group panel with each member's values and claims", async ({ context }) => {
   const page = await signIn(context);
   await open(page, "?boxes=inside-product", { fit: true });

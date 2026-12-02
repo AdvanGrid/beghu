@@ -3,6 +3,7 @@
 // always paired with words: the face says what the fill and rings mean, and so do the hover card
 // and the legend.
 import type { Node } from "../../bindings/analysis";
+import { standing, UNASSIGNED, UNSETTLED } from "../facets";
 import type { Model } from "../model";
 import type { Place } from "../purposes";
 import { MAX_SHOWN, valueColours } from "./colour";
@@ -61,7 +62,7 @@ export type Fill = { by: "change"; key: ChangeKey } | { by: "facet"; stripes: nu
 
 /** The values `n` has for `facet` (its `unknown` left out). */
 export function valuesOf(n: Node, facet: string): string[] {
-  return (n.facets.find((f) => f.facet === facet)?.values ?? []).map((v) => v.value).filter((v) => v !== "unknown");
+  return standing(n.facets, facet).values;
 }
 
 /** Each facet's value colours, worked out once per model. */
@@ -171,8 +172,8 @@ export function faceOf(m: Model, it: Item, s: Settings, at?: Place): Face {
   const change = changeKey(m, n);
   let bottom: string;
   if (s.colour !== undefined) {
-    const vs = valuesOf(n, s.colour);
-    bottom = vs.length ? vs.map((v) => valueLabel(m, s.colour!, v)).join(", ") : "no value found";
+    const st = standing(n.facets, s.colour);
+    bottom = st.values.length ? st.values.map((v) => valueLabel(m, s.colour!, v)).join(", ") : (st.none === "unsettled" ? UNSETTLED : UNASSIGNED).toLowerCase();
   } else if (at && it.serve) bottom = serveLine(at, it.serve);
   else bottom = isOutside(n) ? connectionsLine(m, n.id) : (sizeLine(m, n.id) ?? "no files changed");
   const opens = it.opens ?? (m.children.get(n.id) ?? []).length > 0;
