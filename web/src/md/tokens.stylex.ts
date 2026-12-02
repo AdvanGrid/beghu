@@ -72,8 +72,9 @@ export const hl = stylex.defineVars({
   number: "light-dark(#0550ae, #79c0ff)",
   title: "light-dark(#8250df, #d2a8ff)",
   type: "light-dark(#953800, #ffa657)",
-  // #6e7781 is 4.55:1 on white, so only on a code block's page background; on the tint frame
-  // (4.20) it would fail.
+  // #6e7781 is 4.55:1 on white, so only on a code block's page background or the PR view's
+  // evidence snippets (also on colors.bg); on the tint frame (4.20) or bgRaised (4.29) it would
+  // fail. Dark: 6.47:1 on colors.bg.
   comment: "light-dark(#6e7781, #8b949e)",
   attr: "light-dark(#0550ae, #79c0ff)",
 });

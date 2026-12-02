@@ -263,7 +263,9 @@ function EvidenceItem(props: { m: Model; e: Evidence; head?: boolean; backs?: st
  * its extension) have loaded: md/code.ts's chunks, the same Markdown loads, fetched the first
  * time a snippet shows, so the view's own chunk carries none of it. Then each line takes its
  * colours in place: same text, nothing moves. A language outside highlight.js's common set, or
- * one that fails to load, leaves the lines plain.
+ * one that fails to load, leaves the lines plain. The snippet is coloured on its own, out of its
+ * file's context: one that starts inside a block comment or a multi-line string is coloured as
+ * if that were code.
  */
 function Snippet(props: { text: string; path: string; start: number }) {
   const lines = props.text.split("\n");
@@ -376,7 +378,10 @@ const s = stylex.create({
     borderStyle: "solid",
     borderWidth: 1,
     paddingBlock: 6,
-    backgroundColor: colors.bgRaised,
+    // The page's background, the one highlight.js's colours are tuned for (md/tokens.stylex.ts,
+    // `hl`): every token clears 4.5:1 on it in both themes, the comment colour only just (4.55:1
+    // light), so never bgRaised (4.29:1).
+    backgroundColor: colors.bg,
     fontFamily: fonts.mono,
     fontSize: 11.5,
     lineHeight: 1.5,

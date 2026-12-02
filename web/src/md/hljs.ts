@@ -75,7 +75,6 @@ export function kindOf(cls: string): Kind | undefined {
   return Object.hasOwn(KIND, scope) ? KIND[scope] : undefined;
 }
 
-
 /**
  * Pieces cut at their newlines into lines, for code shown a line at a time (the PR view's
  * evidence, with its line numbers): a span a newline cuts closes at the end of its line and opens

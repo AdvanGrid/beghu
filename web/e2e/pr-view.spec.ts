@@ -495,6 +495,50 @@ test("Evidence is coloured in its file's language, loaded only once a snippet sh
   expect(loads.toSorted()).toEqual(["core", "typescript"]);
 });
 
+test("Evidence stays plain lines when its language fails to load, or its file's extension names none", async ({ context }) => {
+  const page = await signIn(context, "tomsj");
+  const node = V2.nodes.find((n: Json) => n.id === "web.src.Analyse");
+  const coded = (a: Json) => a.claims.filter((c: Json) => node.questions[0].claims.includes(c.id) && c.evidence.some((e: Json) => e.kind === "code"));
+  const [first, second] = coded(V2);
+  expect(second).toBeDefined();
+  // The second claim's snippet as if from a file of no language highlight.js knows.
+  const served = await serve(page, "v2", (a) => {
+    for (const e of coded(a)[1].evidence) if (e.kind === "code") e.path = "web/src/analyse.unknownext";
+  });
+  const loads = highlightLoads(page);
+  // The language's chunk fails; highlight.js's core still loads.
+  let refused = 0;
+  await page.route(/highlight__js_lib_languages_/, (route) => {
+    refused++;
+    return route.abort();
+  });
+  await open(page, `?sel=part:${node.id}`);
+  await reference(page);
+  const shows = async (c: Json) => {
+    const claim = panel(page).locator(`[data-perf="question"] [data-perf="claim"][data-claim="${c.id}"]`).first();
+    await claim.locator("button[aria-expanded]").click();
+    const ev = c.evidence.find((e: Json) => e.kind === "code");
+    const pre = claim.locator('[data-perf="snippet"]').first();
+    // The same lines, each after its number, with no colour of their own.
+    await expect(pre.locator(":scope > div")).toHaveText((ev.snippet as string).split("\n").map((l, i) => `${ev.start + i}${l}`));
+    return pre;
+  };
+  const failed = await shows(first);
+  await expect.poll(() => refused).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  await expect(failed).not.toHaveAttribute("data-coloured");
+  await expect(failed.locator("span:not([aria-hidden])")).toHaveCount(0);
+
+  await page.unroute(/highlight__js_lib_languages_/);
+  const before = loads.length;
+  const unknown = await shows(served.claims.find((c: Json) => c.id === second.id));
+  await page.waitForTimeout(500);
+  await expect(unknown).not.toHaveAttribute("data-coloured");
+  await expect(unknown.locator("span:not([aria-hidden])")).toHaveCount(0);
+  // An extension with no language loads none.
+  expect(loads.slice(before)).toEqual([]);
+});
+
 test("Facets found names each value by its label alone; \"Couldn't tell from the code\" shows only for a facet some part or line has it for", async ({ context }) => {
   const page = await signIn(context, "tomsj");
   await open(page);
