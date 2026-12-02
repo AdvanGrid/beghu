@@ -1148,7 +1148,7 @@ function CommentOrderSwitch(props: { order: CommentOrder; resort: (order: Commen
  * its key (`l`, `a`, `m`) with the focus in the panel (without the role, the name is plain text and
  * the key refuses); and its
  * values, then what the tab's picks on it show (a pending dot, a failed pick with Retry). The
- * picker opens over what follows, so nothing moves.
+ * picker opens beside the values, over what's there, so nothing moves.
  */
 function PropRow(props: {
   prop: Prop;
@@ -1212,19 +1212,20 @@ function PropRow(props: {
         data-perf={props.prop}
       >
         {props.children}
-        {/* The row's marker slot: one line it always keeps, so a pick's dot or failure moves
-            nothing. Only an issue takes picks. */}
-        <Show when={props.d.kind === "issue"}>
-          <span id={noteId()} {...stylex.attrs(s.noteSlot)} data-perf="prop-note">
-            <Dynamic component={overlay()?.PropNote} issue={props.d.id} prop={props.prop} at={props.at} />
-          </span>
-        </Show>
+        {/* Before the marker slot: the picker opens on the values' line, after the last of them. */}
         <Show when={props.open && allows(props.d, props.prop)}>
           <Errored fallback={(err, reset) => <ChunkFailure error={err()} reset={reset} />}>
             <Loading>
               <Picker prop={props.prop} d={props.d} onClose={close} opener={button} />
             </Loading>
           </Errored>
+        </Show>
+        {/* The row's marker slot: one line it always keeps, so a pick's dot or failure moves
+            nothing. Only an issue takes picks. */}
+        <Show when={props.d.kind === "issue"}>
+          <span id={noteId()} {...stylex.attrs(s.noteSlot)} data-perf="prop-note">
+            <Dynamic component={overlay()?.PropNote} issue={props.d.id} prop={props.prop} at={props.at} />
+          </span>
         </Show>
       </dd>
     </>

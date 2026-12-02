@@ -524,6 +524,40 @@ test("on a full labels row a refused pick's marker keeps to one line, with +N fo
   }
 });
 
+test("each picker opens level with its own row, beside its values, and moves nothing", async ({ page }) => {
+  await signIn(page);
+  const issue = await withLabels(page, await claim(page), 2);
+  try {
+    await open(page, issue);
+    const rect = (selector: string) =>
+      page.locator(selector).evaluateAll((els) =>
+        els.map((el) => {
+          const r = el.getBoundingClientRect();
+          return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+        }),
+      );
+    const before = await rect("dl");
+    for (const prop of ["assignees", "labels", "milestone"]) {
+      await opener(page, prop).click();
+      await expect(picker(page).getByRole("listbox")).toBeVisible();
+      const [pop] = await rect('[data-perf="picker"]');
+      const [row] = await rect(`dd[data-perf="${prop}"]`);
+      // On its own row's first line, not the next row's.
+      expect(pop.top).toBeGreaterThanOrEqual(row.top - 1);
+      expect(pop.top).toBeLessThan(row.top + 8);
+      // Right of the row's name and of every value it shows.
+      const values = await rect(`dd[data-perf="${prop}"] :is([data-perf="assignee"], [data-perf="label"], [data-perf="milestone-title"])`);
+      for (const v of values) expect(pop.left).toBeGreaterThanOrEqual(v.right);
+      expect(pop.left).toBeGreaterThan(row.left);
+      expect(await rect("dl")).toEqual(before);
+      await page.keyboard.press("Escape");
+      await expect(picker(page)).toHaveCount(0);
+    }
+  } finally {
+    await closeForGood(page, issue);
+  }
+});
+
 test("a picker is used from the keyboard alone, and closes when focus leaves it", async ({ page }) => {
   await signIn(page);
   const issue = await claim(page);
