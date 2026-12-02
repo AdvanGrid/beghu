@@ -728,21 +728,28 @@ function Lines(props: { edges: Edge[]; from: string }) {
   );
 }
 
+/**
+ * A place's questions, each a heading of its own (a bar in the accent, on a raised band) with its
+ * answer and the answer's claims grouped under it, on a rule from the question down, and room
+ * above the next question: a question never runs into the claims before it.
+ */
 function Questions(props: { m: Model; qs: Question[] }) {
   return (
     <Show when={props.qs.length > 0}>
       <H3>Questions</H3>
-      <ul {...stylex.attrs(ui.list)} data-perf="questions">
+      <ul {...stylex.attrs(ui.list, s.questions)} data-perf="questions">
         <For each={props.qs}>
           {(q) => (
-            <li {...stylex.attrs(ui.stack)} data-perf="question">
-              <strong>
+            <li data-perf="question">
+              <h4 {...stylex.attrs(s.question)} data-perf="question-text">
                 <Ticks text={q.question} />
-              </strong>
-              <p {...stylex.attrs(ui.p)} data-perf="answer">
-                <Ticks text={q.answer} />
-              </p>
-              <ClaimList m={props.m} ids={q.claims} />
+              </h4>
+              <div {...stylex.attrs(s.answered)}>
+                <p {...stylex.attrs(ui.p)} data-perf="answer">
+                  <Ticks text={q.answer} />
+                </p>
+                <ClaimList m={props.m} ids={q.claims} />
+              </div>
             </li>
           )}
         </For>
@@ -1215,4 +1222,33 @@ const s = stylex.create({
   chapter: { color: colors.muted, fontSize: 11, fontWeight: 650, marginTop: 6 },
   stepNo: { fontVariantNumeric: "tabular-nums", textAlign: "end", minWidth: 20 },
   current: { fontWeight: 650 },
+  // Room between one question's claims and the next question.
+  questions: { gap: 16 },
+  question: {
+    margin: 0,
+    borderRadius: 4,
+    paddingBlock: 5,
+    paddingInline: 8,
+    backgroundColor: colors.bgRaised,
+    borderInlineStartColor: colors.accent,
+    borderInlineStartStyle: "solid",
+    borderInlineStartWidth: 3,
+    color: colors.fg,
+    fontSize: 13.5,
+    fontWeight: 650,
+    lineHeight: 1.35,
+    overflowWrap: "anywhere",
+  },
+  // A question's answer and its claims, under it.
+  answered: {
+    gap: 6,
+    borderInlineStartColor: colors.line,
+    borderInlineStartStyle: "solid",
+    borderInlineStartWidth: 1,
+    display: "flex",
+    flexDirection: "column",
+    marginInlineStart: 1,
+    paddingInlineStart: 10,
+    paddingTop: 6,
+  },
 });

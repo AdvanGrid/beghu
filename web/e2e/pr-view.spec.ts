@@ -29,7 +29,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
-import { asShown } from "./analyses";
+import { asShown, serve } from "./analyses";
 import { devCtl, status } from "./stack";
 
 test.describe.configure({ mode: "serial" });
@@ -210,7 +210,7 @@ test("A part's panel: questions to evidence, what it does and who uses it, how i
   // claim one line whose evidence opens in place under it (a button, no fold marker).
   await expect(p.locator("details")).toHaveCount(0);
   const q = p.locator('[data-perf="question"]').first();
-  await expect(q.locator("strong")).toHaveText(asShown(node.questions[0].question));
+  await expect(q.locator('h4[data-perf="question-text"]')).toHaveText(asShown(node.questions[0].question));
   await expect(q.locator('[data-perf="answer"]')).toHaveText(asShown(node.questions[0].answer));
   const claim = q.locator('[data-perf="claim"]').first();
   const claimRow = claim.locator("button[aria-expanded]");
@@ -524,6 +524,42 @@ test("Facets found names each value by its label alone; \"Couldn't tell from the
   const lang = found.locator(":scope > details").nth(V2.facets.findIndex((f: Json) => f.id === "lang"));
   await lang.locator('[data-perf="facet-unknown"] button').first().click();
   await expect.poll(() => selOf(page)).toBe(`part:${unknownOf(V2.facets.find((f: Json) => f.id === "lang"))[0].id}`);
+});
+
+test("A question stands apart: a heading on a band of its own, its answer and claims under it, room above it", async ({ context }) => {
+  const page = await signIn(context, "tomsj");
+  // v1's parts have several questions each (v2's, one).
+  const v1 = await serve(page, "v1");
+  const node = v1.nodes.find((n: Json) => n.id === "crates-server");
+  expect(node.questions.length).toBeGreaterThanOrEqual(3);
+  await open(page, `?sel=part:${node.id}`);
+  await reference(page);
+  const qs = panel(page).locator('[data-perf="part-panel"] [data-perf="question"]');
+  await expect(qs).toHaveCount(node.questions.length);
+  await expect(qs.locator('h4[data-perf="question-text"]')).toHaveText(node.questions.map((q: Json) => asShown(q.question)));
+  await expect(qs.locator('[data-perf="claim"]').first()).toBeVisible();
+  for (const i of [1, 2]) {
+    const before = (await qs.nth(i - 1).boundingBox())!;
+    const head = qs.nth(i).locator("h4");
+    const h = (await head.boundingBox())!;
+    const answer = (await qs.nth(i).locator('[data-perf="answer"]').boundingBox())!;
+    // Room between the claims before it and the question.
+    expect(h.y - (before.y + before.height)).toBeGreaterThanOrEqual(12);
+    // The answer under the question, set in from its edge.
+    expect(answer.y).toBeGreaterThanOrEqual(h.y + h.height);
+    expect(answer.x).toBeGreaterThan(h.x);
+    // The question on a band, in bold, with a bar in the accent; the answer in neither.
+    const look = (e: Element) => {
+      const c = getComputedStyle(e);
+      return { band: c.backgroundColor, weight: Number(c.fontWeight), bar: c.borderInlineStartWidth };
+    };
+    const q = await head.evaluate(look);
+    const a = await qs.nth(i).locator('[data-perf="answer"]').evaluate(look);
+    expect(q.band).not.toBe("rgba(0, 0, 0, 0)");
+    expect(q.weight).toBeGreaterThanOrEqual(600);
+    expect(q.bar).toBe("3px");
+    expect(a.weight).toBeLessThan(600);
+  }
 });
 
 test("A drill-down that beats the claims shows a skeleton until they arrive", async ({ context }) => {
