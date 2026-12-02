@@ -29,6 +29,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
+import { asShown } from "./analyses";
 import { devCtl, status } from "./stack";
 
 test.describe.configure({ mode: "serial" });
@@ -209,8 +210,8 @@ test("A part's panel: questions to evidence, what it does and who uses it, how i
   // claim one line whose evidence opens in place under it (a button, no fold marker).
   await expect(p.locator("details")).toHaveCount(0);
   const q = p.locator('[data-perf="question"]').first();
-  await expect(q.locator("strong")).toHaveText(node.questions[0].question);
-  await expect(q.locator('[data-perf="answer"]')).toHaveText(node.questions[0].answer);
+  await expect(q.locator("strong")).toHaveText(asShown(node.questions[0].question));
+  await expect(q.locator('[data-perf="answer"]')).toHaveText(asShown(node.questions[0].answer));
   const claim = q.locator('[data-perf="claim"]').first();
   const claimRow = claim.locator("button[aria-expanded]");
   await expect(claimRow).toHaveAttribute("aria-expanded", "false");
@@ -439,7 +440,7 @@ test("The claims failing: every place says so and the counts stay; one Retry rea
   await expect(failures).toHaveCount(2);
   await expect(failures.first()).toContainText("Couldn't load the evidence");
   // The answer doesn't wait on the claims.
-  await expect(p.locator('[data-perf="answer"]').first()).toHaveText(node.questions[0].answer);
+  await expect(p.locator('[data-perf="answer"]').first()).toHaveText(asShown(node.questions[0].answer));
   await page.waitForTimeout(1500);
   expect(reads).toBe(1);
 
@@ -450,6 +451,48 @@ test("The claims failing: every place says so and the counts stay; one Retry rea
   await expect(p.locator('[data-perf="responsibility"] [data-perf="claim"]').first()).toBeVisible();
   await page.waitForTimeout(500);
   expect(reads).toBe(2);
+});
+
+/** The highlight.js modules a page loads from now on: `core`, or a language's name (Vite's pre-bundled deps). */
+function highlightLoads(page: Page): string[] {
+  const seen: string[] = [];
+  page.on("request", (r) => {
+    const m = /highlight__js_lib_(?:languages_)?([\w-]+?)\.js/.exec(new URL(r.url()).pathname);
+    if (m) seen.push(m[1]!);
+  });
+  return seen;
+}
+
+test("Evidence is coloured in its file's language, loaded only once a snippet shows; an agent's backticked words are inline code", async ({ context }) => {
+  const page = await signIn(context, "tomsj");
+  const loads = highlightLoads(page);
+  const node = V2.nodes.find((n: Json) => n.id === "web.src.Analyse");
+  const ticked = V2.claims.find((c: Json) => node.questions[0].claims.includes(c.id) && c.text.includes("`") && c.evidence.some((e: Json) => e.kind === "code"));
+  const ev = ticked.evidence.find((e: Json) => e.kind === "code");
+  expect(ev.path).toMatch(/\.tsx$/);
+  await open(page, `?sel=part:${node.id}`);
+  await reference(page);
+
+  // The claim's text without its backticks, each backticked span a `code`.
+  const claim = panel(page).locator(`[data-perf="question"] [data-perf="claim"][data-claim="${ticked.id}"]`).first();
+  await expect(claim).toContainText(asShown(ticked.text));
+  await expect(claim).not.toContainText("`");
+  await expect(claim.locator("code").first()).toHaveText(ticked.text.split("`")[1]);
+
+  // No snippet shows yet: nothing of highlight.js has loaded.
+  await page.waitForTimeout(500);
+  expect(loads).toEqual([]);
+
+  await claim.locator("button[aria-expanded]").click();
+  const pre = claim.locator('[data-perf="snippet"]').first();
+  await expect(pre).toHaveAttribute("data-coloured", "");
+  // The same lines, each after its number; a token in a colour of its own.
+  const lines = (ev.snippet as string).split("\n");
+  await expect(pre.locator(":scope > div")).toHaveText(lines.map((l, i) => `${ev.start + i}${l}`));
+  const token = pre.locator("span:not([aria-hidden])").first();
+  await expect(token).toBeAttached();
+  expect(await token.evaluate((e) => getComputedStyle(e).color)).not.toBe(await pre.evaluate((e) => getComputedStyle(e).color));
+  expect(loads.toSorted()).toEqual(["core", "typescript"]);
 });
 
 test("A drill-down that beats the claims shows a skeleton until they arrive", async ({ context }) => {

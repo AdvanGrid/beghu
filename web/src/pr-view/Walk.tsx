@@ -38,7 +38,7 @@ import { line, part, useNav } from "./nav";
 import { issueLabel, lineWalk, partWalk, purposesOf, sourcesOf, type Purposes, type Role, type Walked } from "./purposes";
 import { PurposeDot } from "./PurposeDot";
 import { sameSel, type Sel } from "./state";
-import { Cue, Fold, Mark, Pick, Reveal, ui } from "./ui";
+import { Cue, Fold, Mark, Pick, Reveal, Ticks, ui } from "./ui";
 
 /** A crumb of the trail: what it names and where it goes (undefined: the PR). */
 interface Crumb {
@@ -140,7 +140,7 @@ export function WalkText(props: { walked: Walked }) {
   return (
     <div {...stylex.attrs(s.walk)} data-perf="walk">
       <p {...stylex.attrs(s.para)} data-perf="walk-text">
-        {w().intro} {w().journey} {w().destination}{" "}
+        <Ticks text={`${w().intro} ${w().journey} ${w().destination}`} />{" "}
         <Show when={src().description > 0}>{chip("description", "PR")} </Show>
         <For each={src().issues}>{(x) => <>{chip(`issue:${x.ref}`, issueLabel(m(), x.ref))} </>}</For>
         <Show when={src().unnamedIssues > 0}>{chip("issue", src().unnamedIssues === 1 ? "issue" : `issue ×${src().unnamedIssues}`)} </Show>
@@ -248,7 +248,7 @@ function NextRow(props: { r: Next; n: number }) {
             <Show when={r.purpose}>{(id) => <PurposeDot id={id()} />}</Show>
             {r.name}
           </span>
-          <span {...stylex.attrs(ui.muted, ui.small)}>{r.line}</span>
+          <span {...stylex.attrs(ui.muted, ui.small)}><Ticks text={r.line} /></span>
         </span>
         <span {...stylex.attrs(ui.muted)} aria-hidden="true">
           ›
@@ -391,7 +391,7 @@ function RuleRow(props: { r: Rule }) {
   return (
     <li {...stylex.attrs(s.rule)} data-perf="rule" data-id={props.r.id}>
       <p {...stylex.attrs(ui.p)}>
-        {props.r.text} <span {...stylex.attrs(ui.muted, ui.small)}>· {props.r.scope}</span>
+        <Ticks text={props.r.text} /> <span {...stylex.attrs(ui.muted, ui.small)}>· {props.r.scope}</span>
       </p>
       <p {...stylex.attrs(ui.p, ui.small)} data-perf="rule-result">
         <Show
@@ -419,7 +419,7 @@ function RuleRow(props: { r: Rule }) {
       </p>
       <Reveal line={<span {...stylex.attrs(ui.muted, ui.small)}>How it was checked</span>} perf="rule-how">
         <p {...stylex.attrs(ui.p, ui.small)} data-perf="rule-searched">
-          {ck().searched}
+          <Ticks text={ck().searched} />
         </p>
         <ClaimList m={m()} ids={props.r.sources} />
       </Reveal>
@@ -470,7 +470,7 @@ function InPurposes(props: { roles: Role[] }) {
                   <For each={g.roles.filter((r) => r.purpose === g.top)}>
                     {(r) => (
                       <p {...stylex.attrs(ui.p, s.roleLine)} data-perf="role">
-                        {r.role}
+                        <Ticks text={r.role} />
                         {via(r)}
                       </p>
                     )}
@@ -484,7 +484,7 @@ function InPurposes(props: { roles: Role[] }) {
                               {p().byId.get(r.purpose)?.name ?? r.purpose}
                             </Pick>
                             <p {...stylex.attrs(ui.p, s.roleLine)} data-perf="role">
-                              {r.role}
+                              <Ticks text={r.role} />
                               {via(r)}
                             </p>
                           </li>
@@ -528,7 +528,7 @@ export function PartWalk(props: { n: Node; reference: Element }) {
               {(b) => (
                 <li {...stylex.attrs(s.fact)} data-perf="built-row" data-kind={b.kind}>
                   <span {...stylex.attrs(s.factKey)}>{BUILT[b.kind]}</span>
-                  <span>{b.text}</span>
+                  <span><Ticks text={b.text} /></span>
                 </li>
               )}
             </For>
@@ -539,7 +539,7 @@ export function PartWalk(props: { n: Node; reference: Element }) {
         {(t) => (
           <section data-perf="now-does">
             <H3>What it now does</H3>
-            <p {...stylex.attrs(ui.p)}>{t()}</p>
+            <p {...stylex.attrs(ui.p)}><Ticks text={t()} /></p>
           </section>
         )}
       </Show>

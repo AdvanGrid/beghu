@@ -26,7 +26,7 @@ import type { Model } from "./model";
 import { useNav } from "./nav";
 import { issueLabel, purposesOf, type Card } from "./purposes";
 import { PurposeDot } from "./PurposeDot";
-import { ui } from "./ui";
+import { Ticks, ui } from "./ui";
 
 export const CONFLICT_KIND: Record<ConflictKind, string> = {
   "stated-code": "stated vs code",
@@ -75,7 +75,7 @@ function ConflictGroup(props: { card: Card }) {
         {(x) => (
           <div {...stylex.attrs(s.cause)} data-perf="cause">
             <span {...stylex.attrs(s.label)}>Shared cause</span>
-            <h4 {...stylex.attrs(s.causeText)}>{x().text}</h4>
+            <h4 {...stylex.attrs(s.causeText)}><Ticks text={x().text} /></h4>
             <ClaimList m={m()} ids={x().claims} />
           </div>
         )}
@@ -95,7 +95,7 @@ function Question(props: { k: Conflict; sub: boolean }) {
   return (
     <div {...stylex.attrs(s.question)} data-perf="conflict" data-id={props.k.id}>
       <Dynamic component={props.sub ? "h5" : "h4"} {...stylex.attrs(s.asked)}>
-        <span data-perf="conflict-question">{props.k.question}</span>{" "}
+        <span data-perf="conflict-question"><Ticks text={props.k.question} /></span>{" "}
         <span {...stylex.attrs(ui.chip)} data-perf="conflict-kind">
           {CONFLICT_KIND[props.k.kind]}
         </span>
@@ -147,7 +147,7 @@ function Row(props: { k: Conflict; side: Side; named: boolean; open: boolean; to
           </span>
         </span>
         <span {...stylex.attrs(s.says)} data-perf="conflict-says">
-          {side().says}
+          <Ticks text={side().says} />
         </span>
         <span {...stylex.attrs(s.chevron)} aria-hidden="true">
           {props.open ? "⌄" : "›"}
@@ -156,7 +156,7 @@ function Row(props: { k: Conflict; side: Side; named: boolean; open: boolean; to
       <Show when={props.open}>
         <div {...stylex.attrs(s.detail)} data-perf="conflict-detail">
           <p {...stylex.attrs(ui.p)} data-perf="conflict-text">
-            {side().text}
+            <Ticks text={side().text} />
           </p>
           <Show when={side().who === "purpose" && side().purpose}>
             {(id) => (

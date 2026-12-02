@@ -97,3 +97,13 @@ export async function serveNewer(page: Page, name: string, edit?: (a: Json) => v
   await page.route(`**/api/AdvanGrid/beghu/pulls/191/analysis/*/v*/claims-${name}`, (route: Route) => route.fulfill({ json: { id, version: a.version, claims } }));
   return a;
 }
+
+/**
+ * An agent's text as the PR view shows it: each backticked span as inline code, without its
+ * backticks; a backtick with no partner as written (pr-view/ui.tsx, `Ticks`).
+ */
+export function asShown(text: string): string {
+  const parts = text.split("`");
+  if (parts.length % 2 === 0) parts.splice(-2, 2, `${parts.at(-2)}\`${parts.at(-1)}`);
+  return parts.map((t, i) => (i % 2 === 1 && !t ? "``" : t)).join("");
+}

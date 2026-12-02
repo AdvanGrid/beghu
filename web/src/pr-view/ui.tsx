@@ -46,6 +46,22 @@ export function Mark(props: { change: Change }) {
   );
 }
 
+/**
+ * An agent's text (a claim, an answer, a walk), its backticked spans (`nightlyPolicy`) shown as
+ * inline code without the backticks. A backtick with no partner stays as written.
+ */
+export function Ticks(props: { text: string }) {
+  return <>{ticked(props.text)}</>;
+}
+
+function ticked(text: string): Element {
+  if (!text.includes("`")) return text;
+  const parts = text.split("`");
+  // An odd backtick out: the last one, kept with the text around it.
+  if (parts.length % 2 === 0) parts.splice(-2, 2, `${parts.at(-2)}\`${parts.at(-1)}`);
+  return parts.map((t, i) => (i % 2 === 0 ? t : t ? <code {...stylex.attrs(ui.code)}>{t}</code> : "``"));
+}
+
 /** A change in words, coloured. */
 export function ChangeWord(props: { change: Change }) {
   return <span {...stylex.attrs(changeText[props.change])}>{CHANGE[props.change]}</span>;
@@ -145,6 +161,15 @@ export const ui = stylex.create({
   muted: { color: colors.muted },
   small: { fontSize: 12 },
   mono: { fontFamily: fonts.mono, fontSize: 11.5 },
+  // Inline code in an agent's text (`Ticks`).
+  code: {
+    borderRadius: 4,
+    paddingInline: 4,
+    backgroundColor: colors.hover,
+    fontFamily: fonts.mono,
+    fontSize: "0.88em",
+    overflowWrap: "anywhere",
+  },
   stack: { gap: 6, display: "flex", flexDirection: "column" },
   row: { gap: 6, alignItems: "baseline", display: "flex", flexWrap: "wrap" },
   list: { margin: 0, padding: 0, gap: 4, listStyle: "none", display: "flex", flexDirection: "column" },

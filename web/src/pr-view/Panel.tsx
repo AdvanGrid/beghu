@@ -28,7 +28,7 @@ import { claimCount, ClaimList, useEvidencePaths } from "./claims";
 import type { Model } from "./model";
 import { line, NavContext, part, selOf, useNav, type Nav } from "./nav";
 import { hiddenBy, parseLines, type Sel } from "./state";
-import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, Pick, Reveal, ui } from "./ui";
+import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, Pick, Reveal, Ticks, ui } from "./ui";
 import { colors } from "../tokens.stylex";
 import { touched } from "./canvas/look";
 import { useCanvas, useLight, type Stepping } from "./canvas/store";
@@ -169,7 +169,7 @@ function PrChanges() {
                   {(it) => (
                     <li {...stylex.attrs(ui.item)} data-perf="rank-item" data-kind={it.kind} data-id={it.id}>
                       <Mark change={it.change} />
-                      <Pick to={it.kind === "line" ? line(it.id) : part(it.id)}>{it.text}</Pick>
+                      <Pick to={it.kind === "line" ? line(it.id) : part(it.id)}><Ticks text={it.text} /></Pick>
                     </li>
                   )}
                 </For>
@@ -199,7 +199,7 @@ function PrRest() {
 
       <H3>Coverage</H3>
       <div {...stylex.attrs(ui.stack)} data-perf="coverage">
-        <p {...stylex.attrs(ui.p)}>{a().coverage.summary}</p>
+        <p {...stylex.attrs(ui.p)}><Ticks text={a().coverage.summary} /></p>
         <Show when={a().coverage.skipped.length > 0}>
           <Fold summary={`Skipped: ${a().coverage.skipped.reduce((n, k) => n + k.files, 0)} files not read line by line`}>
             <ul {...stylex.attrs(ui.list)}>
@@ -453,7 +453,7 @@ function PartsPanel(props: { nodes: Node[] }) {
                   {n.name}
                 </Pick>
               </span>
-              <span {...stylex.attrs(ui.p, ui.muted)}>{n.summary}</span>
+              <span {...stylex.attrs(ui.p, ui.muted)}><Ticks text={n.summary} /></span>
             </li>
           )}
         </For>
@@ -489,7 +489,7 @@ function PartPanel(props: { n: Node }) {
         </Show>
       </p>
       {/* The walkthrough's title above names it already. */}
-      <p {...stylex.attrs(ui.p, s.gap)}>{n.summary}</p>
+      <p {...stylex.attrs(ui.p, s.gap)}><Ticks text={n.summary} /></p>
       <Show when={n.drawn}>
         <p {...stylex.attrs(ui.p, ui.muted, ui.small, s.gap)} data-perf="partly-drawn">
           Partly drawn: <DrawnLine n={n} />
@@ -507,7 +507,7 @@ function PartPanel(props: { n: Node }) {
       >
         <p {...stylex.attrs(ui.p, s.gap)} data-perf="change">
           <ChangeWord change={n.change} />
-          <Show when={n.changeSummary}>{(t) => <>: {t()}</>}</Show>
+          <Show when={n.changeSummary}>{(t) => <>: <Ticks text={t()} /></>}</Show>
         </p>
       </Show>
       <Show when={n.paths.length > 0}>
@@ -541,7 +541,7 @@ function PartPanel(props: { n: Node }) {
                   <Reveal
                     line={
                       <>
-                        <Mark change={r.change} /> {r.text}
+                        <Mark change={r.change} /> <Ticks text={r.text} />
                       </>
                     }
                     aside={
@@ -594,7 +594,7 @@ function PartPanel(props: { n: Node }) {
                   line={
                     <>
                       <span {...stylex.attrs(ui.muted)}>{b.kind}: </span>
-                      {b.text}
+                      <Ticks text={b.text} />
                     </>
                   }
                 >
@@ -636,7 +636,7 @@ function PartPanel(props: { n: Node }) {
                   <Show when={f.generated}>
                     <span {...stylex.attrs(ui.muted)}> (generated)</span>
                   </Show>
-                  <Show when={f.summary}>{(t) => <span {...stylex.attrs(s.fileSummary)}>{t()}</span>}</Show>
+                  <Show when={f.summary}>{(t) => <span {...stylex.attrs(s.fileSummary)}><Ticks text={t()} /></span>}</Show>
                 </span>
               </>
             )}
@@ -667,7 +667,7 @@ function Lines(props: { edges: Edge[]; from: string }) {
               <span>
                 <Pick to={line(e.id)}>
                   {out ? "→ " : "← "}
-                  {m().name(out ? e.to : e.from)}: {e.label}
+                  {m().name(out ? e.to : e.from)}: <Ticks text={e.label} />
                 </Pick>
                 <Show when={e.boundaries.length > 0}>
                   <span {...stylex.attrs(ui.muted)}> ⟂ {e.boundaries.map((b) => m().boundaries.get(b)?.name ?? b).join(", ")}</span>
@@ -690,9 +690,11 @@ function Questions(props: { m: Model; qs: Question[] }) {
         <For each={props.qs}>
           {(q) => (
             <li {...stylex.attrs(ui.stack)} data-perf="question">
-              <strong>{q.question}</strong>
+              <strong>
+                <Ticks text={q.question} />
+              </strong>
               <p {...stylex.attrs(ui.p)} data-perf="answer">
-                {q.answer}
+                <Ticks text={q.answer} />
               </p>
               <ClaimList m={props.m} ids={q.claims} />
             </li>
@@ -783,7 +785,7 @@ function LineDetail(props: { e: Edge }) {
           {m().name(e.to)}
         </Pick>
       </h2>
-      <p {...stylex.attrs(ui.p, s.gap)}>{e.label}</p>
+      <p {...stylex.attrs(ui.p, s.gap)}><Ticks text={e.label} /></p>
       <p {...stylex.attrs(ui.p, s.gap)} data-perf="change">
         <ChangeWord change={e.change} />
       </p>
@@ -793,7 +795,7 @@ function LineDetail(props: { e: Edge }) {
             <>
               <dt {...stylex.attrs(s.key)}>Carries</dt>
               <dd {...stylex.attrs(s.value)} data-perf="carries">
-                {d().what}, {DIRECTION[d().direction]}
+                <Ticks text={d().what} />, {DIRECTION[d().direction]}
               </dd>
             </>
           )}
@@ -803,7 +805,7 @@ function LineDetail(props: { e: Edge }) {
             <>
               <dt {...stylex.attrs(s.key)}>Uses</dt>
               <dd {...stylex.attrs(s.value)}>
-                {u().text} <span {...stylex.attrs(ui.muted)}>of {m().name(u().node)}</span>
+                <Ticks text={u().text} /> <span {...stylex.attrs(ui.muted)}>of {m().name(u().node)}</span>
               </dd>
             </>
           )}
@@ -934,7 +936,7 @@ function PurposePanel(props: { id: string }) {
                 <Pick to={part(x.node)} accent>
                   {m().name(x.node)}
                 </Pick>
-                : {x.role}
+                : <Ticks text={x.role} />
               </p>
               <ClaimList m={m()} ids={x.claims} />
             </li>
@@ -952,7 +954,7 @@ function PurposePanel(props: { id: string }) {
                   <Pick to={line(x.edge)} accent>
                     {e ? `${m().name(e.from)} → ${m().name(e.to)}` : x.edge}
                   </Pick>
-                  : {x.why}
+                  : <Ticks text={x.why} />
                 </li>
               );
             }}
@@ -1117,7 +1119,7 @@ function BoundaryPanel(props: { id: string }) {
                   <li {...stylex.attrs(ui.item)} data-perf="crossing">
                     <Mark change={e.change} />
                     <Pick to={line(e.id)}>
-                      {m().name(e.from)} → {m().name(e.to)}: {e.label}
+                      {m().name(e.from)} → {m().name(e.to)}: <Ticks text={e.label} />
                     </Pick>
                   </li>
                 )}
