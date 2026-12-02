@@ -495,6 +495,37 @@ test("Evidence is coloured in its file's language, loaded only once a snippet sh
   expect(loads.toSorted()).toEqual(["core", "typescript"]);
 });
 
+test("Facets found names each value by its label alone; \"Couldn't tell from the code\" shows only for a facet some part or line has it for", async ({ context }) => {
+  const page = await signIn(context, "tomsj");
+  await open(page);
+  await reference(page);
+  const found = panel(page).locator('[data-perf="facets-found"]');
+  const unknownOf = (f: Json): Json[] =>
+    (f.appliesTo === "node" ? V2.nodes : V2.edges).filter((x: Json) => x.facets.some((a: Json) => a.facet === f.id && a.values.some((v: Json) => v.value === "unknown")));
+  // The recording has both kinds: a facet with unknown parts (Language), one with unknown lines (Transport), and some with none.
+  expect(V2.facets.filter((f: Json) => unknownOf(f).length > 0).map((f: Json) => f.id).toSorted()).toEqual(["lang", "transport"]);
+  for (const [i, f] of (V2.facets as Json[]).entries()) {
+    const fold = found.locator(":scope > details").nth(i);
+    await fold.locator("> summary").click();
+    const known = f.values.filter((v: Json) => v.id !== "unknown");
+    // The label and what it means: no short tag before it.
+    await expect(fold.locator('[data-perf="facet-value"]')).toHaveText(known.map((v: Json) => `${v.label}: ${v.description}`));
+    const unknown = unknownOf(f);
+    const entry = fold.locator('[data-perf="facet-unknown"]');
+    if (!unknown.length) {
+      await expect(entry).toHaveCount(0);
+      continue;
+    }
+    const what = f.appliesTo === "node" ? (unknown.length === 1 ? "part" : "parts") : unknown.length === 1 ? "line" : "lines";
+    await expect(entry).toContainText(`Couldn't tell from the code: ${unknown.length} ${what} (`);
+    await expect(entry.locator("button")).toHaveCount(unknown.length);
+  }
+  // Each is a pick.
+  const lang = found.locator(":scope > details").nth(V2.facets.findIndex((f: Json) => f.id === "lang"));
+  await lang.locator('[data-perf="facet-unknown"] button').first().click();
+  await expect.poll(() => selOf(page)).toBe(`part:${unknownOf(V2.facets.find((f: Json) => f.id === "lang"))[0].id}`);
+});
+
 test("A drill-down that beats the claims shows a skeleton until they arrive", async ({ context }) => {
   const page = await signIn(context, "tomsj");
   let release!: () => void;

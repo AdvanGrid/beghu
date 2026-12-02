@@ -264,13 +264,14 @@ function PrRest() {
             >
               <p {...stylex.attrs(ui.p, ui.muted)}>{f.question}</p>
               <ul {...stylex.attrs(ui.list)}>
-                <For each={f.values}>
+                <For each={f.values.filter((v) => v.id !== UNKNOWN)}>
                   {(v) => (
-                    <li>
-                      <span {...stylex.attrs(ui.chip)}>{v.prefix}</span> {v.label}: <span {...stylex.attrs(ui.muted)}>{v.description}</span>
+                    <li data-perf="facet-value">
+                      {v.label}: <span {...stylex.attrs(ui.muted)}>{v.description}</span>
                     </li>
                   )}
                 </For>
+                <Unsettled facet={f.id} lines={f.appliesTo === "edge"} />
               </ul>
             </Fold>
           )}
@@ -284,6 +285,51 @@ function PrRest() {
         <SinceLast />
       </Show>
     </div>
+  );
+}
+
+/** The value every facet has for the parts or lines its code doesn't settle. */
+const UNKNOWN = "unknown";
+/** That value in words, wherever the panel names it. */
+const UNSETTLED = "Couldn't tell from the code";
+
+/**
+ * The facet key's last entry, only when some part (or line) has the facet's unknown value: how
+ * many, and which, each a pick ("Couldn't tell from the code: 2 parts (instructions, sample)").
+ */
+function Unsettled(props: { facet: string; lines: boolean }) {
+  const nav = useNav();
+  const m = () => nav.model();
+  const unsettled = (fs: FacetAssignment[]) => fs.some((f) => f.facet === props.facet && f.values.some((v) => v.value === UNKNOWN));
+  const which = (): { sel: Sel; name: string }[] =>
+    props.lines
+      ? m()
+          .a.edges.filter((e) => unsettled(e.facets))
+          .map((e) => ({ sel: line(e.id), name: `${m().name(e.from)} → ${m().name(e.to)}` }))
+      : m()
+          .a.nodes.filter((n) => unsettled(n.facets))
+          .map((n) => ({ sel: part(n.id), name: m().name(n.id) }));
+  const what = (n: number) => (props.lines ? (n === 1 ? "line" : "lines") : n === 1 ? "part" : "parts");
+  return (
+    <Show when={which().length > 0}>
+      <li data-perf="facet-unknown">
+        {UNSETTLED}:{" "}
+        <span {...stylex.attrs(ui.muted)}>
+          {which().length} {what(which().length)} (
+        </span>
+        <For each={which()}>
+          {(x, i) => (
+            <>
+              {i() > 0 ? ", " : ""}
+              <Pick to={x.sel} accent>
+                {x.name}
+              </Pick>
+            </>
+          )}
+        </For>
+        <span {...stylex.attrs(ui.muted)}>)</span>
+      </li>
+    </Show>
   );
 }
 
@@ -712,7 +758,7 @@ function Facets(props: { m: Model; list: FacetAssignment[] }) {
       <For each={props.list}>
         {(f) => {
           const def = props.m.facets.get(f.facet);
-          const label = (v: string) => def?.values.find((x) => x.id === v)?.label ?? v;
+          const label = (v: string) => (v === UNKNOWN ? UNSETTLED.toLowerCase() : (def?.values.find((x) => x.id === v)?.label ?? v));
           return (
             <li>
               <Reveal
