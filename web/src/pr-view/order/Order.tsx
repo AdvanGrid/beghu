@@ -50,7 +50,7 @@ import type { changeKey, ChangeKey, kindWord, sizeLine } from "../canvas/look";
 import type { CanvasStore } from "../canvas/store";
 import type { Nav } from "../nav";
 import type { Sel } from "../state";
-import type { Ticks } from "../ui";
+import type { Ticks, unticked } from "../ui";
 import { chaptersParam, LEVELS, parseChapters, scenarioParam } from "./params";
 import { chaptersOf, CHAR, DOWN, ACROSS, LINE, placeOf, sequence, type Row, type SeqInput, type Sequence } from "./sequence";
 import type { scenarioOf, stepWhen } from "./state";
@@ -73,6 +73,7 @@ export interface Kit {
   scenarioOf: typeof scenarioOf;
   stepWhen: typeof stepWhen;
   Ticks: typeof Ticks;
+  unticked: typeof unticked;
 }
 
 /** A change in words (ui.tsx's `CHANGE`, canvas/look.ts's `CHANGE_WORD`). */
@@ -478,7 +479,7 @@ function Bar(props: { kit: Kit; sc: Scenario | undefined; chapters: number; open
           <For each={m().a.scenarios}>
             {(x) => (
               <option value={x.id}>
-                {x.title} · starts when {x.trigger}
+                {props.kit.unticked(x.title)} · starts when {props.kit.unticked(x.trigger)}
               </option>
             )}
           </For>
@@ -525,7 +526,7 @@ function Bar(props: { kit: Kit; sc: Scenario | undefined; chapters: number; open
       <Show when={props.sc}>
         {(x) => (
           <span {...stylex.attrs(s.muted)} data-perf="order-trigger">
-            Starts when {x().trigger} · {x().steps.length} {x().steps.length === 1 ? "step" : "steps"}
+            Starts when <props.kit.Ticks text={x().trigger} /> · {x().steps.length} {x().steps.length === 1 ? "step" : "steps"}
             {props.chapters > 1 ? ` in ${props.chapters} chapters` : ""}
           </span>
         )}
@@ -815,7 +816,7 @@ const chapterTitle = (ctx: Ctx, k: number) => chaptersOf(ctx.sc().steps.length, 
 function stepLabel(ctx: Ctx, i: number): string {
   const st = ctx.sc().steps[i]!;
   const m = ctx.nav.model();
-  return `Step ${i + 1}, ${CHANGE[st.change]}: ${m.name(st.from)} → ${m.name(st.to)}, ${st.action}`;
+  return `Step ${i + 1}, ${CHANGE[st.change]}: ${m.name(st.from)} → ${m.name(st.to)}, ${ctx.kit.unticked(st.action)}`;
 }
 
 // ---- Hover cards ----------------------------------------------------------------------------------
@@ -861,8 +862,8 @@ function StepCard(props: { ctx: Ctx; i: number; rows: KeyRow[] }) {
       <div {...stylex.attrs(card.name)}>
         {m().name(st().from)} → {m().name(st().to)}
       </div>
-      <p {...stylex.attrs(card.p)}>{st().action}</p>
-      <Show when={st().data}>{(d) => <div {...stylex.attrs(card.small)} data-perf="card-carries">carries {d()}</div>}</Show>
+      <p {...stylex.attrs(card.p)}><props.ctx.kit.Ticks text={st().action} /></p>
+      <Show when={st().data}>{(d) => <div {...stylex.attrs(card.small)} data-perf="card-carries">carries <props.ctx.kit.Ticks text={d()} /></div>}</Show>
       <div {...stylex.attrs(card.small)} data-perf="card-when">
         when: {WHEN[props.ctx.kit.stepWhen(m(), sc().id, props.i)]}
       </div>
@@ -947,7 +948,7 @@ function PillCard(props: { ctx: Ctx; k: string; rows: KeyRow[] }) {
                 const st = props.ctx.sc().steps[i]!;
                 return (
                   <li {...stylex.attrs(card.small)} data-perf="pill-step">
-                    {i + 1}. <span {...stylex.attrs(labelTone[st.change])}>{CHANGE[st.change]}</span> {m().name(st.from)} → {m().name(st.to)}: {st.action}
+                    {i + 1}. <span {...stylex.attrs(labelTone[st.change])}>{CHANGE[st.change]}</span> {m().name(st.from)} → {m().name(st.to)}: <props.ctx.kit.Ticks text={st.action} />
                   </li>
                 );
               }}

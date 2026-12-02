@@ -4,7 +4,8 @@
 // matches, so hovering it fades the rest and a hover card's "Drawn as" lists its item's rows.
 //
 // Sections, in order: Colour (by the change, or by the facet: a row per value drawn, then
-// stripes and the two greys: couldn't tell from the code, and no value given), Parts, Lines, Areas, and Outlines (a row per value drawn, in its colour).
+// stripes and the two greys: couldn't tell from the code, and no value given), Parts, Lines,
+// Areas, and Outlines (a row per value drawn, in its colour).
 // Under the fold (#183), Parts adds the dots ("● Dots: the purposes it serves (the panel names
 // them)"), groups and the parts reached only through a conflict, and Lines says strong (the
 // place's own lines, in the purpose's colour) and faint (the rest) in place of the change's

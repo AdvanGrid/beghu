@@ -367,7 +367,7 @@ function build(into: ParentNode, list: Piece[]): void {
  * `tsx`, `rs`), or the whole name for the few files named for their language (`Makefile`).
  * Undefined for a name with neither.
  */
-export function labelOfPath(path: string): string | undefined {
+function labelOfPath(path: string): string | undefined {
   const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
   if (name === "makefile" || name === "gnumakefile") return "makefile";
   const dot = name.lastIndexOf(".");

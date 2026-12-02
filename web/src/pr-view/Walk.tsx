@@ -322,7 +322,7 @@ export function PrWalk(props: { changes: Element; rest: Element }) {
         {(why) => (
           <>
             <p {...stylex.attrs(ui.note, s.gap)} data-perf="unbacked">
-              {why()}
+              <Ticks text={why()} />
             </p>
             <Reference title="All changes, by kind" open>
               {props.changes}

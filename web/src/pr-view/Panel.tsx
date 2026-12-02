@@ -29,7 +29,7 @@ import { standing, UNASSIGNED, UNKNOWN, UNSETTLED } from "./facets";
 import type { Model } from "./model";
 import { line, NavContext, part, selOf, useNav, type Nav } from "./nav";
 import { hiddenBy, parseLines, type Sel } from "./state";
-import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, Pick, Reveal, Ticks, ui } from "./ui";
+import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, Pick, Reveal, Ticks, ui, unticked } from "./ui";
 import { colors } from "../tokens.stylex";
 import { touched } from "./canvas/look";
 import { useCanvas, useLight, type Stepping } from "./canvas/store";
@@ -91,8 +91,8 @@ function Stepper(props: { st: Stepping }) {
   const go = (d: number) => c.step({ ...st(), at: st().at + d });
   return (
     <div role="group" aria-label="Stepping through a responsibility's users" {...stylex.attrs(ui.row, s.stepper)} data-perf="used-by-step">
-      <button type="button" {...stylex.attrs(ui.pick, s.stepRow)} aria-label={`${m().name(st().owner)}: ${text()}, used by ${n()} parts: the next`} data-perf="used-by-row" onClick={() => go(1)}>
-        {m().name(st().owner)}: {text()} · used by {n()} {n() === 1 ? "part" : "parts"}
+      <button type="button" {...stylex.attrs(ui.pick, s.stepRow)} aria-label={`${m().name(st().owner)}: ${unticked(text())}, used by ${n()} parts: the next`} data-perf="used-by-row" onClick={() => go(1)}>
+        {m().name(st().owner)}: <Ticks text={text()} /> · used by {n()} {n() === 1 ? "part" : "parts"}
       </button>
       <span {...stylex.attrs(ui.muted, ui.small, s.grow)} aria-live="polite" data-perf="used-by-at">
         {st().at + 1} of {n()}
@@ -309,10 +309,12 @@ function Valueless(props: { facet: string; lines: boolean }) {
       : m()
           .a.nodes.filter((n) => n.kind !== "system" && standing(n.facets, props.facet).none === none)
           .map((n) => ({ sel: part(n.id), name: m().name(n.id) }));
+  const unsettled = createMemo(() => which("unsettled"));
+  const unassigned = createMemo(() => which("unassigned"));
   return (
     <>
-      <Grey words={UNSETTLED} list={which("unsettled")} lines={props.lines} perf="facet-unknown" />
-      <Grey words={UNASSIGNED} list={which("unassigned")} lines={props.lines} perf="facet-unassigned" />
+      <Grey words={UNSETTLED} list={unsettled()} lines={props.lines} perf="facet-unknown" />
+      <Grey words={UNASSIGNED} list={unassigned()} lines={props.lines} perf="facet-unassigned" />
     </>
   );
 }
@@ -320,11 +322,19 @@ function Valueless(props: { facet: string; lines: boolean }) {
 function Grey(props: { words: string; list: { sel: Sel; name: string }[]; lines: boolean; perf: string }) {
   const [all, setAll] = createSignal(false);
   const n = () => props.list.length;
-  const shown = () => (all() ? props.list : props.list.slice(0, VALUELESS_SHOWN));
+  // One more than the bound shows whole: "+1 more" would take a name's room to hide one name.
+  const cut = () => !all() && n() > VALUELESS_SHOWN + 1;
+  const shown = () => (cut() ? props.list.slice(0, VALUELESS_SHOWN) : props.list);
+  let item: HTMLLIElement | undefined;
+  // The button goes with the click, so focus moves to the first name it shows.
+  const more = () => {
+    setAll(true);
+    requestAnimationFrame(() => item?.querySelectorAll<HTMLElement>("a, button")[VALUELESS_SHOWN]?.focus());
+  };
   const what = () => (props.lines ? (n() === 1 ? "line" : "lines") : n() === 1 ? "part" : "parts");
   return (
     <Show when={n() > 0}>
-      <li data-perf={props.perf}>
+      <li ref={item} data-perf={props.perf}>
         {props.words}: <span {...stylex.attrs(ui.muted)}>{n()} {what()} (</span>
         <For each={shown()}>
           {(x, i) => (
@@ -336,9 +346,9 @@ function Grey(props: { words: string; list: { sel: Sel; name: string }[]; lines:
             </>
           )}
         </For>
-        <Show when={!all() && n() > VALUELESS_SHOWN}>
+        <Show when={cut()}>
           {", "}
-          <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} data-perf="facet-more" onClick={() => setAll(true)}>
+          <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} data-perf="facet-more" onClick={more}>
             +{n() - VALUELESS_SHOWN} more
           </button>
         </Show>
@@ -930,7 +940,7 @@ function StepPanel(props: { scenario: string; n: number }) {
   return (
     <div data-perf="step-panel">
       <p {...stylex.attrs(ui.p, ui.muted)}>
-        {sc().title} · step {props.n} of {sc().steps.length}
+        <Ticks text={sc().title} /> · step {props.n} of {sc().steps.length}
       </p>
       <div {...stylex.attrs(ui.row, s.gap)}>
         <button type="button" {...stylex.attrs(ui.button)} disabled={props.n <= 1} onClick={() => nav.select(step(props.n - 1))}>
@@ -940,7 +950,7 @@ function StepPanel(props: { scenario: string; n: number }) {
           Next →
         </button>
       </div>
-      <h2 {...stylex.attrs(ui.h2, s.gap)}>{st().action}</h2>
+      <h2 {...stylex.attrs(ui.h2, s.gap)}><Ticks text={st().action} /></h2>
       <p {...stylex.attrs(ui.p, s.gap)}>
         <Pick to={part(st().from)} accent>
           {m().name(st().from)}
@@ -950,7 +960,7 @@ function StepPanel(props: { scenario: string; n: number }) {
           {m().name(st().to)}
         </Pick>
       </p>
-      <Show when={st().data}>{(d) => <p {...stylex.attrs(ui.p, s.gap)}>Carries: {d()}</p>}</Show>
+      <Show when={st().data}>{(d) => <p {...stylex.attrs(ui.p, s.gap)}>Carries: <Ticks text={d()} /></p>}</Show>
       <p {...stylex.attrs(ui.p, s.gap)}>
         <ChangeWord change={st().change} />
       </p>
@@ -966,17 +976,17 @@ function StepPanel(props: { scenario: string; n: number }) {
       <H3>Evidence</H3>
       <ClaimList m={m()} ids={st().claims} />
       <H3>The whole flow</H3>
-      <p {...stylex.attrs(ui.p, ui.muted)}>Starts when {sc().trigger}.</p>
+      <p {...stylex.attrs(ui.p, ui.muted)}>Starts when <Ticks text={sc().trigger} />.</p>
       <ol {...stylex.attrs(s.flow)} data-perf="flow">
         <For each={sc().steps}>
           {(x, i) => (
             <>
-              <Show when={chapterAt(i())}>{(c) => <li {...stylex.attrs(s.chapter)}>{c().title}</li>}</Show>
+              <Show when={chapterAt(i())}>{(c) => <li {...stylex.attrs(s.chapter)}><Ticks text={c().title} /></li>}</Show>
               <li {...stylex.attrs(ui.item)} aria-current={i() + 1 === props.n ? "step" : undefined}>
                 <span {...stylex.attrs(ui.muted, s.stepNo)}>{i() + 1}.</span>
                 <Mark change={x.change} />
                 <button type="button" {...stylex.attrs(ui.pick, i() + 1 === props.n && s.current)} onClick={() => nav.select(step(i() + 1))}>
-                  {m().name(x.from)} → {m().name(x.to)}: {x.action}
+                  {m().name(x.from)} → {m().name(x.to)}: <Ticks text={x.action} />
                 </button>
               </li>
             </>

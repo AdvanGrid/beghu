@@ -35,10 +35,10 @@ export const colors = stylex.defineVars({
   // what just arrived, fading out: accent at 8% (light) and 14% (dark).
   cueTint: "light-dark(rgb(37 99 235 / 0.08), rgb(59 130 246 / 0.14))",
   // Inline code in an agent's text in the PR view (pr-view/ui.tsx, `Ticks`): a fill that shows on
-  // bg, bgRaised, hover, selected and pop (1.13-1.27:1 light, 1.20-1.52:1 dark), with text of its
-  // own at 11.7:1 light and 10.3:1 dark on it, whatever colour the line around it has (muted
+  // bg, bgRaised, hover, selected and pop (1.22-1.36:1 light, 1.20-1.52:1 dark), with text of its
+  // own at 10.9:1 light and 10.3:1 dark on it, whatever colour the line around it has (muted
   // and accent text would fall under 4.5:1 on any fill that shows on bgRaised).
-  inlineCode: "light-dark(#e4e4e9, #303038)",
+  inlineCode: "light-dark(#dcdce3, #303038)",
   inlineCodeFg: "light-dark(#27272a, #e4e4e7)",
   // A search's matched words in the detail.
   mark: "light-dark(#fff1a8, #5c4a00)",

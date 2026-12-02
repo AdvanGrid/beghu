@@ -598,8 +598,8 @@ test("Facets found names each value by its label alone, then the grey ones: \"Co
   // The recording has both kinds of unknown (Language's parts, Transport's lines), facets with
   // none, and parts given no value: under 8 for Language, over 8 for the outside facets.
   expect(V2.facets.filter((f: Json) => unknownOf(f).length > 0).map((f: Json) => f.id).toSorted()).toEqual(["lang", "transport"]);
-  expect(V2.facets.filter((f: Json) => unassignedOf(f).length > 8).length).toBeGreaterThan(0);
-  expect(V2.facets.filter((f: Json) => unassignedOf(f).length > 0 && unassignedOf(f).length <= 8).length).toBeGreaterThan(0);
+  expect(V2.facets.filter((f: Json) => unassignedOf(f).length > 9).length).toBeGreaterThan(0);
+  expect(V2.facets.filter((f: Json) => unassignedOf(f).length > 0 && unassignedOf(f).length <= 9).length).toBeGreaterThan(0);
   for (const [i, f] of (V2.facets as Json[]).entries()) {
     const fold = found.locator(":scope > details").nth(i);
     await fold.locator("> summary").click();
@@ -618,9 +618,10 @@ test("Facets found names each value by its label alone, then the grey ones: \"Co
       const what = f.appliesTo === "node" ? (which.length === 1 ? "part" : "parts") : which.length === 1 ? "line" : "lines";
       await expect(entry).toContainText(`${words}: ${which.length} ${what} (`);
       const picks = entry.locator('button:not([data-perf="facet-more"])');
-      await expect(picks).toHaveCount(Math.min(which.length, 8));
+      // Nine show whole: "+1 more" would hide one name behind a button its size.
+      await expect(picks).toHaveCount(which.length <= 9 ? which.length : 8);
       const more = entry.locator('[data-perf="facet-more"]');
-      if (which.length <= 8) {
+      if (which.length <= 9) {
         await expect(more).toHaveCount(0);
         continue;
       }
@@ -629,6 +630,8 @@ test("Facets found names each value by its label alone, then the grey ones: \"Co
       await more.click();
       await expect(more).toHaveCount(0);
       await expect(picks).toHaveCount(which.length);
+      // The button went with the click: focus is on the first name it showed, not lost.
+      await expect(picks.nth(8)).toBeFocused();
     }
   }
   // Each is a pick.

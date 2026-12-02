@@ -66,9 +66,10 @@ export function unticked(text: string): string {
  * backticks opens one, and the next run of exactly N closes it (so ``a`b`` is the code a`b, and a
  * fence's ``` pairs with the next ```); a run with no closing partner stays as written, and the
  * scan goes on after it. A line ending inside becomes a space, and one space comes off each end
- * when both ends have one and the code isn't all spaces.
+ * when both ends have one and the code isn't all spaces. Backslash escapes aren't honoured: an
+ * agent's text isn't Markdown, so a backslash before a backtick is a backslash.
  */
-export function tickSpans(text: string): (string | { code: string })[] {
+function tickSpans(text: string): (string | { code: string })[] {
   if (!text.includes("`")) return [text];
   const out: (string | { code: string })[] = [];
   const run = (at: number) => {

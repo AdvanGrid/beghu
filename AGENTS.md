@@ -132,7 +132,9 @@ CI runs all of these; run them before you commit:
   (`crates/md-ast/src/scaling.rs`), the server's render cache tests (the `tests`
   module of `crates/server/src/markdown.rs`), which count renders no HTTP answer shows, the
   web's highlight.js output reader under hostile input (`web/src/md/hljs.test.ts`), which only
-  ever sees highlight.js's own escaped output through the app, and the keys module's unit test
+  ever sees highlight.js's own escaped output through the app, and its `splitLines`, which cuts
+  that output into a snippet's numbered lines (a multi-line string, comment or template literal
+  split and reopened on each line, every line's text exactly the source's), and the keys module's unit test
   (`web/src/keys.test.ts`), which covers what the browser suite can't drive: a Mac's Cmd and Alt,
   AltGr, non-Latin layouts and input-method composition (the suite runs one platform and layout),
   what the setup page records for a Mac's Cmd and Option keys (dead keys included) and a non-Latin

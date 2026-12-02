@@ -56,7 +56,7 @@
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createProjection, createSignal, Errored, For, lazy, Loading, onCleanup, onSettled, Show, untrack, type Accessor, type Element } from "solid-js";
 import { ChunkFailed } from "../../router";
-import { Ticks, ui } from "../ui";
+import { Ticks, ui, unticked } from "../ui";
 import { keysIn, touch, type Action } from "../../keys";
 import { showBinding } from "../../keyNames";
 import { colors, fonts, graph } from "../../tokens.stylex";
@@ -191,7 +191,7 @@ const Order = lazy(
  */
 export function Canvas(props: { shown?: () => boolean; map?: MapHooks }) {
   const nav = useNav();
-  const kit: Kit = { nav, canvas: useCanvas(), Legend, Placed, DrawnAs, changeKey, kindWord, sizeLine, scenarioOf, stepWhen, Ticks };
+  const kit: Kit = { nav, canvas: useCanvas(), Legend, Placed, DrawnAs, changeKey, kindWord, sizeLine, scenarioOf, stepWhen, Ticks, unticked };
   return (
     <Show when={nav.state().lens === "order"} fallback={<Drawing shown={props.shown} map={props.map} />}>
       <div {...stylex.attrs(s.canvas)} data-perf="canvas">

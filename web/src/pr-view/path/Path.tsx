@@ -589,7 +589,7 @@ function Placed(props: {
       case "part": {
         const f = faceOf(m(), item(), c.settings());
         // An unclaimed part's bottom line: why it serves no purpose.
-        return x.reason ? { ...f, bottom: x.reason } : f;
+        return x.reason ? { ...f, bottom: unticked(x.reason) } : f;
       }
       case "rest":
         return faceOf(m(), item(), c.settings());
@@ -621,7 +621,7 @@ function Placed(props: {
     const f = face();
     const what = `${f.kind ? `${f.kind}${f.change !== "none" ? ` · ${CHANGE_WORD[f.change]}` : ""}, ` : ""}${f.name}`;
     const x = r();
-    const why = x.kind === "part" && x.reason ? `, serves no purpose: ${x.reason}` : "";
+    const why = x.kind === "part" && x.reason ? `, serves no purpose: ${unticked(x.reason)}` : "";
     return `${what}${why}${props.seen ? ", explored" : ""}`;
   };
   const press = () => {
@@ -659,7 +659,7 @@ function Placed(props: {
         style={{ "--x": `${props.at.x}px`, "--y": `${props.at.y}px`, "--w": `${CW}px`, "--h": `${props.at.h}px`, "--face": `${CH}px` }}
         title={(() => {
           const x = r();
-          return x.kind === "part" && x.reason ? x.reason : undefined;
+          return x.kind === "part" && x.reason ? unticked(x.reason) : undefined;
         })()}
         data-perf="path-card"
         data-kind={kind}
