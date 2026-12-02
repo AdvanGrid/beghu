@@ -664,8 +664,9 @@ export type FacetValue = {
   id: string,
   label: string,
   /**
-   * One to four characters shown beside the colour, so colour is never the only cue (`FX`,
-   * `TS`, `Go`, `DI`).
+   * One to four characters, a short form of the label (`FX`, `TS`, `Go`, `DI`). The PR view
+   * doesn't show it: wherever a value's colour shows, its full label is in words beside it.
+   * Still required, so analyses written before stay valid.
    */
   prefix: string,
   description: string,
