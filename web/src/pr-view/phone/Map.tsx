@@ -29,6 +29,7 @@ import { SampleView } from "../canvas/Legend";
 import { CHANGE_ROW, type KeyRow, type Sample } from "../canvas/key";
 import { CHANGE_KEYS, changeKey, colourOf, valueLabel, valuesOf } from "../canvas/look";
 import { lensDraws } from "../canvas/settings";
+import { UNKNOWN } from "../facets";
 import type { Rect } from "../layout/types";
 import { useCanvas } from "../canvas/store";
 import { part, useNav } from "../nav";
@@ -219,7 +220,7 @@ function Chrome(props: { ctl: PhoneCtl; fit: () => void }) {
       const def = m.facets.get(st.colour);
       for (const n of parts) for (const v of valuesOf(n, st.colour)) add(v);
       for (const v of def?.values ?? [])
-        if (v.id !== "unknown" && use.has(v.id)) chips.push({ kind: "colour", id: `value:${v.id}`, words: valueLabel(m, st.colour, v.id), sample: { kind: "part", colour: colourOf(m, st.colour, v.id) } });
+        if (v.id !== UNKNOWN && use.has(v.id)) chips.push({ kind: "colour", id: `value:${v.id}`, words: valueLabel(m, st.colour, v.id), sample: { kind: "part", colour: colourOf(m, st.colour, v.id) } });
     }
     const n = (x: Chip) => use.get(x.id.slice(x.id.indexOf(":") + 1)) ?? 0;
     return chips.sort((a, b) => n(b) - n(a));

@@ -125,7 +125,7 @@ export const graph = stylex.defineVars({
   groupEdge: "light-dark(#d4d4d8, #3f3f46)",
   boxFill: "light-dark(rgb(113 113 122 / 0.06), rgb(161 161 170 / 0.07))",
   boxEdge: "light-dark(#a1a1aa, #52525b)",
-  // A facet's "no value found".
+  // A facet's grey: a part its code doesn't settle, or one given no value (pr-view/facets.ts).
   noValue: "light-dark(#d4d4d8, #3f3f46)",
   noValueFill: "light-dark(rgb(161 161 170 / 0.14), rgb(113 113 122 / 0.22))",
   facet0: "light-dark(#2563eb, #60a5fa)",

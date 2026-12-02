@@ -8,6 +8,7 @@ import type { Node } from "../../bindings/analysis";
 import { CHANGE_ROW, type KeyRow } from "../canvas/key";
 import { CHANGE_KEYS, changeKey, colourOf, ringsOf, valueLabel, valuesOf } from "../canvas/look";
 import type { Settings } from "../canvas/settings";
+import { standing, UNASSIGNED, UNKNOWN, UNSETTLED } from "../facets";
 import type { Model } from "../model";
 import type { PLine } from "./columns";
 
@@ -46,11 +47,12 @@ export function pathKeyRows(m: Model, s: Settings, cards: readonly PathCard[], l
     const def = m.facets.get(s.colour)!;
     const section = def.name;
     for (const v of def.values) {
-      if (v.id === "unknown") continue;
+      if (v.id === UNKNOWN) continue;
       add({ id: `value:${v.id}`, section, words: v.label, sample: { kind: "part", colour: colourOf(m, def.id, v.id) }, items: where((c) => valuesOf(c.node!, def.id).includes(v.id)) });
     }
     add({ id: "value:*stripes", section, words: "Stripes: several values", sample: { kind: "part", stripes: true }, items: where((c) => valuesOf(c.node!, def.id).length > 1) });
-    add({ id: "value:*none", section, words: "Grey: no value found", sample: { kind: "part", none: true }, items: where((c) => valuesOf(c.node!, def.id).length === 0) });
+    add({ id: "value:*unsettled", section, words: `Grey: ${UNSETTLED.toLowerCase()}`, sample: { kind: "part", none: true }, items: where((c) => standing(c.node!.facets, def.id).none === "unsettled") });
+    add({ id: "value:*unassigned", section, words: `Grey: ${UNASSIGNED.toLowerCase()}`, sample: { kind: "part", none: true }, items: where((c) => standing(c.node!.facets, def.id).none === "unassigned") });
   }
 
   {
@@ -81,7 +83,7 @@ export function pathKeyRows(m: Model, s: Settings, cards: readonly PathCard[], l
     const def = m.facets.get(s.outlines)!;
     const section = `Outlines: ${def.name}`;
     for (const v of def.values) {
-      if (v.id === "unknown") continue;
+      if (v.id === UNKNOWN) continue;
       add({ id: `ring:${v.id}`, section, words: valueLabel(m, def.id, v.id), sample: { kind: "ring", colour: colourOf(m, def.id, v.id) }, items: where((c) => valuesOf(c.node!, def.id).includes(v.id)) });
     }
     add({ id: "ring:*more", section, words: "+N: more values", sample: { kind: "ring", more: true }, items: where((c) => (ringsOf(m, c.node!, s)?.more ?? 0) > 0) });

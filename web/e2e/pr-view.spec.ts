@@ -586,30 +586,50 @@ test("An agent's code spans: CommonMark's rule, each walk field on its own, a st
   await expect(a(2).locator("code")).toHaveText(["npm ci", "x", "  "]);
 });
 
-test("Facets found names each value by its label alone; \"Couldn't tell from the code\" shows only for a facet some part or line has it for", async ({ context }) => {
+test("Facets found names each value by its label alone, then the grey ones: \"Couldn't tell from the code\" and \"No value given\", each only where it applies, the first 8 named", async ({ context }) => {
   const page = await signIn(context, "tomsj");
   await open(page);
   await reference(page);
   const found = panel(page).locator('[data-perf="facets-found"]');
-  const unknownOf = (f: Json): Json[] =>
-    (f.appliesTo === "node" ? V2.nodes : V2.edges).filter((x: Json) => x.facets.some((a: Json) => a.facet === f.id && a.values.some((v: Json) => v.value === "unknown")));
-  // The recording has both kinds: a facet with unknown parts (Language), one with unknown lines (Transport), and some with none.
+  const listOf = (f: Json): Json[] => (f.appliesTo === "node" ? V2.nodes.filter((n: Json) => n.kind !== "system") : V2.edges);
+  const valuesOf = (x: Json, f: Json): Json[] => x.facets.find((a: Json) => a.facet === f.id)?.values ?? [];
+  const unknownOf = (f: Json): Json[] => listOf(f).filter((x) => valuesOf(x, f).length > 0 && valuesOf(x, f).every((v: Json) => v.value === "unknown"));
+  const unassignedOf = (f: Json): Json[] => listOf(f).filter((x) => valuesOf(x, f).length === 0);
+  // The recording has both kinds of unknown (Language's parts, Transport's lines), facets with
+  // none, and parts given no value: under 8 for Language, over 8 for the outside facets.
   expect(V2.facets.filter((f: Json) => unknownOf(f).length > 0).map((f: Json) => f.id).toSorted()).toEqual(["lang", "transport"]);
+  expect(V2.facets.filter((f: Json) => unassignedOf(f).length > 8).length).toBeGreaterThan(0);
+  expect(V2.facets.filter((f: Json) => unassignedOf(f).length > 0 && unassignedOf(f).length <= 8).length).toBeGreaterThan(0);
   for (const [i, f] of (V2.facets as Json[]).entries()) {
     const fold = found.locator(":scope > details").nth(i);
     await fold.locator("> summary").click();
     const known = f.values.filter((v: Json) => v.id !== "unknown");
     // The label and what it means: no short tag before it.
-    await expect(fold.locator('[data-perf="facet-value"]')).toHaveText(known.map((v: Json) => `${v.label}: ${v.description}`));
-    const unknown = unknownOf(f);
-    const entry = fold.locator('[data-perf="facet-unknown"]');
-    if (!unknown.length) {
-      await expect(entry).toHaveCount(0);
-      continue;
+    await expect(fold.locator('[data-perf="facet-value"]')).toHaveText(known.map((v: Json) => `${v.label}: ${bare(v.description)}`));
+    for (const [perf, words, which] of [
+      ["facet-unknown", "Couldn't tell from the code", unknownOf(f)],
+      ["facet-unassigned", "No value given", unassignedOf(f)],
+    ] as const) {
+      const entry = fold.locator(`[data-perf="${perf}"]`);
+      if (!which.length) {
+        await expect(entry).toHaveCount(0);
+        continue;
+      }
+      const what = f.appliesTo === "node" ? (which.length === 1 ? "part" : "parts") : which.length === 1 ? "line" : "lines";
+      await expect(entry).toContainText(`${words}: ${which.length} ${what} (`);
+      const picks = entry.locator('button:not([data-perf="facet-more"])');
+      await expect(picks).toHaveCount(Math.min(which.length, 8));
+      const more = entry.locator('[data-perf="facet-more"]');
+      if (which.length <= 8) {
+        await expect(more).toHaveCount(0);
+        continue;
+      }
+      // The rest behind "+N more", which names them all.
+      await expect(more).toHaveText(`+${which.length - 8} more`);
+      await more.click();
+      await expect(more).toHaveCount(0);
+      await expect(picks).toHaveCount(which.length);
     }
-    const what = f.appliesTo === "node" ? (unknown.length === 1 ? "part" : "parts") : unknown.length === 1 ? "line" : "lines";
-    await expect(entry).toContainText(`Couldn't tell from the code: ${unknown.length} ${what} (`);
-    await expect(entry.locator("button")).toHaveCount(unknown.length);
   }
   // Each is a pick.
   const lang = found.locator(":scope > details").nth(V2.facets.findIndex((f: Json) => f.id === "lang"));

@@ -22,9 +22,10 @@
 // answer and its claims show at once, each claim one line opening its evidence in place, and a
 // responsibility, facet or how-it's-built row opens its claims in place, one step in.
 import * as stylex from "@stylexjs/stylex";
-import { createMemo, Errored, For, Loading, Show, type Element } from "solid-js";
+import { createMemo, createSignal, Errored, For, Loading, Show, type Element } from "solid-js";
 import type { Carried, CarriedCause, Edge, FacetAssignment, Node, Question } from "../bindings/analysis";
 import { claimCount, ClaimList, useEvidencePaths } from "./claims";
+import { standing, UNASSIGNED, UNKNOWN, UNSETTLED } from "./facets";
 import type { Model } from "./model";
 import { line, NavContext, part, selOf, useNav, type Nav } from "./nav";
 import { hiddenBy, parseLines, type Sel } from "./state";
@@ -271,7 +272,7 @@ function PrRest() {
                     </li>
                   )}
                 </For>
-                <Unsettled facet={f.id} lines={f.appliesTo === "edge"} />
+                <Valueless facet={f.id} lines={f.appliesTo === "edge"} />
               </ul>
             </Fold>
           )}
@@ -288,36 +289,44 @@ function PrRest() {
   );
 }
 
-/** The value every facet has for the parts or lines its code doesn't settle. */
-const UNKNOWN = "unknown";
-/** That value in words, wherever the panel names it. */
-const UNSETTLED = "Couldn't tell from the code";
+/** How many of a facet key's grey parts (or lines) show before "+N more". */
+const VALUELESS_SHOWN = 8;
 
 /**
- * The facet key's last entry, only when some part (or line) has the facet's unknown value: how
- * many, and which, each a pick ("Couldn't tell from the code: 2 parts (instructions, sample)").
+ * The facet key's last entries, each only when some part (or line) is in it: those the code
+ * doesn't settle (the facet's `unknown`), then those the analysis gives no value at all, both
+ * drawn grey on the canvas. Each says how many, and names the first few as picks, with "+N more"
+ * for the rest ("Couldn't tell from the code: 2 parts (instructions, sample)").
  */
-function Unsettled(props: { facet: string; lines: boolean }) {
+function Valueless(props: { facet: string; lines: boolean }) {
   const nav = useNav();
   const m = () => nav.model();
-  const unsettled = (fs: FacetAssignment[]) => fs.some((f) => f.facet === props.facet && f.values.some((v) => v.value === UNKNOWN));
-  const which = (): { sel: Sel; name: string }[] =>
+  const which = (none: "unsettled" | "unassigned"): { sel: Sel; name: string }[] =>
     props.lines
       ? m()
-          .a.edges.filter((e) => unsettled(e.facets))
+          .a.edges.filter((e) => standing(e.facets, props.facet).none === none)
           .map((e) => ({ sel: line(e.id), name: `${m().name(e.from)} → ${m().name(e.to)}` }))
       : m()
-          .a.nodes.filter((n) => unsettled(n.facets))
+          .a.nodes.filter((n) => n.kind !== "system" && standing(n.facets, props.facet).none === none)
           .map((n) => ({ sel: part(n.id), name: m().name(n.id) }));
-  const what = (n: number) => (props.lines ? (n === 1 ? "line" : "lines") : n === 1 ? "part" : "parts");
   return (
-    <Show when={which().length > 0}>
-      <li data-perf="facet-unknown">
-        {UNSETTLED}:{" "}
-        <span {...stylex.attrs(ui.muted)}>
-          {which().length} {what(which().length)} (
-        </span>
-        <For each={which()}>
+    <>
+      <Grey words={UNSETTLED} list={which("unsettled")} lines={props.lines} perf="facet-unknown" />
+      <Grey words={UNASSIGNED} list={which("unassigned")} lines={props.lines} perf="facet-unassigned" />
+    </>
+  );
+}
+
+function Grey(props: { words: string; list: { sel: Sel; name: string }[]; lines: boolean; perf: string }) {
+  const [all, setAll] = createSignal(false);
+  const n = () => props.list.length;
+  const shown = () => (all() ? props.list : props.list.slice(0, VALUELESS_SHOWN));
+  const what = () => (props.lines ? (n() === 1 ? "line" : "lines") : n() === 1 ? "part" : "parts");
+  return (
+    <Show when={n() > 0}>
+      <li data-perf={props.perf}>
+        {props.words}: <span {...stylex.attrs(ui.muted)}>{n()} {what()} (</span>
+        <For each={shown()}>
           {(x, i) => (
             <>
               {i() > 0 ? ", " : ""}
@@ -327,6 +336,12 @@ function Unsettled(props: { facet: string; lines: boolean }) {
             </>
           )}
         </For>
+        <Show when={!all() && n() > VALUELESS_SHOWN}>
+          {", "}
+          <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} data-perf="facet-more" onClick={() => setAll(true)}>
+            +{n() - VALUELESS_SHOWN} more
+          </button>
+        </Show>
         <span {...stylex.attrs(ui.muted)}>)</span>
       </li>
     </Show>

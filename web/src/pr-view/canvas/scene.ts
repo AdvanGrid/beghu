@@ -23,6 +23,7 @@ import type { Edge, Node } from "../../bindings/analysis";
 import { columnGroup, layoutInput, PART_H, PART_W, type DrawableEdge, type DrawableGraph, type DrawableNode } from "../layout/graph";
 import { layout } from "../layout/layout";
 import type { Column, Layout, Line, P, Rect, Scope } from "../layout/types";
+import { standing, UNKNOWN } from "../facets";
 import type { Model } from "../model";
 import { isCode, lensDraws, shownEdges, type Settings } from "./settings";
 import { foldDrawing, isFoldOut, type FoldInput, type FoldMeta, type FoldPlan } from "./fold";
@@ -128,7 +129,7 @@ export function groupsOf(m: Model, s: Settings, tops: readonly Node[] = topParts
       if (f !== undefined) key = { kind: "box", value: f, title: f, by: "Folder" };
     } else {
       const def = m.facets.get(slot);
-      const values = (n.facets.find((f) => f.facet === slot)?.values ?? []).map((v) => v.value).filter((v) => v !== "unknown");
+      const values = standing(n.facets, slot).values;
       if (def && values.length === 1) key = { kind: "box", value: values[0]!, title: def.values.find((v) => v.id === values[0])?.label ?? values[0]!, by: def.name, facet: slot };
       else if (def && values.length > 1) key = { kind: "shared", value: "", title: "", by: def.name, facet: slot };
     }
@@ -143,7 +144,7 @@ export function groupsOf(m: Model, s: Settings, tops: readonly Node[] = topParts
   for (const g of groups.values()) {
     if (g.kind !== "shared") continue;
     const values = new Set<string>();
-    for (const id of g.members) for (const v of m.nodes.get(id)?.facets.find((f) => f.facet === g.facet)?.values ?? []) if (v.value !== "unknown") values.add(v.value);
+    for (const id of g.members) for (const v of m.nodes.get(id)?.facets.find((f) => f.facet === g.facet)?.values ?? []) if (v.value !== UNKNOWN) values.add(v.value);
     g.title = `Shared: ${values.size} ${g.by}`;
   }
   return { groups, boxOf };
