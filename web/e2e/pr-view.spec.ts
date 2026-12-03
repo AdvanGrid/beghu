@@ -79,13 +79,23 @@ async function open(page: Page, search = ""): Promise<void> {
 }
 
 /**
- * Opens the place's reference, folded at the end of the walkthrough (#183): "All changes, by
- * kind" at the PR, "Questions, facets, files and evidence" elsewhere (this spec's panels, #181).
+ * Chooses the panel's tab `key` (PanelTabs.tsx): what a place holds is in its tabs under its
+ * walk. At the PR `changes` (All changes) and `about` (description and coverage); at a part
+ * `questions`, `lines` (Connections) and `files`; at a line `details` (Questions and evidence);
+ * `overview` everywhere.
  */
-async function reference(page: Page): Promise<void> {
-  const d = panel(page).locator('[data-perf="walk-reference"] details').first();
-  await expect(d).toBeVisible({ timeout: 30_000 });
-  if ((await d.getAttribute("open")) === null) await d.locator("> summary").click();
+async function tab(page: Page, key: string): Promise<void> {
+  const t = panel(page).locator(`[data-perf="panel-tab"][data-tab="${key}"]`);
+  await expect(t).toBeVisible({ timeout: 30_000 });
+  await t.click();
+  await expect(t).toHaveAttribute("aria-selected", "true");
+}
+
+/** The part's Questions tab, each question's sources opened ("N sources ›"): its claims, one click from the answer. */
+async function questions(page: Page): Promise<void> {
+  await tab(page, "questions");
+  const closed = panel(page).locator('[data-perf="question-sources"][aria-expanded="false"]');
+  while (await closed.count()) await closed.first().click();
 }
 
 test("A cold open reads the graph once, then the claims, and no list; the top bar names the PR and the analysis", async ({ context }) => {
@@ -107,7 +117,8 @@ test("A cold open reads the graph once, then the claims, and no list; the top ba
   // The canvas and the PR's panel.
   await expect(page.locator('[data-perf="block"]').first()).toBeVisible();
   await expect(panel(page).locator('[data-perf="walk-title"]')).toHaveText(V2.pr.title);
-  await expect(panel(page).locator('[data-perf="walk-reference"] summary').first()).toHaveText("All changes, by kind");
+  // Its tabs, open on its purposes.
+  await expect(panel(page).locator('[data-perf="panel-tab"][aria-selected="true"]')).toHaveText("Purposes");
 
   // The claims are read in the background as soon as the graph is in: one of each, and no list.
   await expect.poll(() => api.filter((u) => u.endsWith("/claims")).length).toBe(1);
@@ -142,7 +153,7 @@ test("The PR panel's PR view opens the view, and its ← goes back to the panel 
 test("The PR's panel: All changes by kind, the description, coverage, the facets found, and Since the last analysis", async ({ context }) => {
   const page = await signIn(context, "tomsj");
   await open(page);
-  await reference(page);
+  await tab(page, "changes");
   const groups = panel(page).locator('[data-perf="rank-group"] h3');
   await expect(groups).toHaveText([/^Boundary crossings \(\d+\)$/, /^New and removed parts \(\d+\)$/, /^Changed responsibilities or facets \(\d+\)$/, /^Edits inside parts \(\d+\)$/]);
 
@@ -154,7 +165,8 @@ test("The PR's panel: All changes by kind, the description, coverage, the facets
   const edit = V2.edges.find((x: Json) => x.change === "modified" && x.boundaries.length === 0);
   await expect(edits.locator(`[data-perf="rank-item"][data-id="${edit.id}"]`)).toHaveCount(1);
 
-  // The description, verbatim, folded.
+  // The description, verbatim, folded, under Description and coverage.
+  await tab(page, "about");
   const description = panel(page).locator('[data-perf="description"]');
   await expect(description).not.toHaveAttribute("open");
   await description.locator("summary").click();
@@ -190,7 +202,7 @@ test("All changes by kind lists a line's changed facet with the parts' changed r
     await route.fulfill({ response: res, json: g });
   });
   await open(page);
-  await reference(page);
+  await tab(page, "changes");
   const facets = panel(page).locator('[data-perf="rank-group"]').nth(2);
   await expect(facets.locator(`[data-perf="rank-item"][data-kind="line"][data-id="${e.id}"]`)).toContainText(`${def.name} ${other.label} →`);
 });
@@ -199,19 +211,31 @@ test("A part's panel: questions to evidence, what it does and who uses it, how i
   const page = await signIn(context, "tomsj");
   const node = V2.nodes.find((n: Json) => n.id === "crates-fake-github");
   await open(page, `?sel=part:${node.id}`);
-  await reference(page);
-  const p = panel(page).locator('[data-perf="part-panel"]');
-  // The walkthrough's title names it; its reference doesn't again.
-  await expect(panel(page).locator('[data-perf="walk-title"]')).toHaveText(node.name);
-  await expect(p.locator("h2")).toHaveCount(0);
-  await expect(p).toContainText(node.summary);
+  const p = panel(page);
+  // The walkthrough's title names it; no tab does again.
+  await expect(p.locator('[data-perf="walk-title"]')).toHaveText(node.name);
+  await expect(p.locator('[data-perf="panel-tab-body"] h2')).toHaveCount(0);
 
-  // No fold inside the reference's: a question shows its answer and its claims at once, each
-  // claim one line whose evidence opens in place under it (a button, no fold marker).
-  await expect(p.locator("details")).toHaveCount(0);
+  // Overview: what it is (its kind, its summary, its paths as links), what it does, each
+  // responsibility with its change; how it's built.
+  const is = p.locator('[data-perf="part-is"]');
+  await expect(is.locator('[data-perf="part-summary"]')).toHaveText(bare(node.summary));
+  await expect(is.locator('[data-perf="part-paths"] a').first()).toHaveAttribute("href", new RegExp(`^https://github\\.com/AdvanGrid/beghu/tree/.+/${node.paths[0]}$`));
+  await expect(p.locator('[data-perf="does"] [data-perf="responsibility"]')).toHaveCount(node.responsibilities.length);
+  await expect(p.locator('[data-perf="part-facts"] [data-perf="facets"] > li')).toHaveCount(node.facets.length);
+
+  // Questions: no fold, a question shows its answer, its claims one click on ("N sources ›"),
+  // each claim one line whose evidence opens in place under it (a button, no fold marker).
+  await tab(page, "questions");
+  await expect(p.locator('[data-perf="panel-tab-body"] details')).toHaveCount(0);
   const q = p.locator('[data-perf="question"]').first();
-  await expect(q.locator('h4[data-perf="question-text"]')).toHaveText(bare(node.questions[0].question));
+  await expect(q.locator('h3[data-perf="question-text"]')).toHaveText(bare(node.questions[0].question));
   await expect(q.locator('[data-perf="answer"]')).toHaveText(bare(node.questions[0].answer));
+  await expect(q.locator('[data-perf="claim"]')).toHaveCount(0);
+  const sources = q.locator('[data-perf="question-sources"]');
+  await expect(sources).toHaveText(`${node.questions[0].claims.length} ${node.questions[0].claims.length === 1 ? "source" : "sources"} ›`);
+  await sources.click();
+  await expect(sources).toHaveAttribute("aria-expanded", "true");
   const claim = q.locator('[data-perf="claim"]').first();
   const claimRow = claim.locator("button[aria-expanded]");
   await expect(claimRow).toHaveAttribute("aria-expanded", "false");
@@ -223,24 +247,23 @@ test("A part's panel: questions to evidence, what it does and who uses it, how i
   await expect(ev.locator('[data-perf="checked"]')).toHaveText("checked by the uploader's tool");
   await expect(ev.locator('[data-perf="evidence-link"]')).toHaveAttribute("href", new RegExp(`^https://github\\.com/AdvanGrid/beghu/blob/(${V2.pr.headSha}|${V2.pr.baseSha})/.+#L\\d+-L\\d+$`));
 
-  // What it does, each responsibility with its change; how it's built.
-  await expect(p.locator('[data-perf="responsibility"]')).toHaveCount(node.responsibilities.length);
-  await expect(p.locator('[data-perf="facets"] > li')).toHaveCount(node.facets.length);
-
   // Connections: the test lines the Lines menu hides by default listed faded and labelled.
+  await tab(page, "lines");
   const hidden = p.locator('[data-perf="connection"][data-hidden]');
   await expect(hidden.first()).toContainText("(hidden: test)");
   expect(Number(await hidden.first().evaluate((e) => getComputedStyle(e).opacity))).toBeLessThan(1);
   await expect(p.locator('[data-perf="connection"]:not([data-hidden])').first()).toBeVisible();
 
   // Files, in one grid: +, − and the path.
+  await tab(page, "files");
   await expect(p.locator('[data-perf="file"]').first()).toBeVisible();
 
   // A responsibility used by other parts says how many; its users are a fold away, and a pick.
   const used = V2.nodes.flatMap((n: Json) => n.responsibilities.map((r: Json) => ({ n, r })));
   const withUsers = used.find(({ n, r }: Json) => V2.edges.some((e: Json) => e.to === n.id && e.uses === r.id && e.from !== n.id));
+  // (Overview, where it lists them, is the first tab: `open` loads the page afresh, and a load
+  // starts at the first tab.)
   await open(page, `?sel=part:${withUsers.n.id}`);
-  await reference(page);
   const row = panel(page).locator('[data-perf="responsibility"]', { hasText: withUsers.r.text });
   await expect(row.locator('[data-perf="used-by"]')).toHaveText(/used by \d+ parts?/);
 });
@@ -292,12 +315,11 @@ test("A part's panel says which folders are partly drawn, at any depth, and the 
     await route.fulfill({ response: res, json: f });
   });
   await open(page, "?sel=part:crates-server");
-  await reference(page);
   const drawn = ["conf.d", "docker", "src", "src/analyses", "src/import", "src/reconcile", "src/reconcile/sweep", "tests"];
   const line = `${drawn.length} of 20 folders drawn (${drawn.join(", ")}): no line, step, purpose or conflict in this PR reaches the other ${20 - drawn.length}.`;
   await expect(panel(page).locator('[data-perf="partly-drawn"]')).toHaveText(`Partly drawn: ${line}`);
   await open(page);
-  await reference(page);
+  await tab(page, "about");
   const coverage = panel(page).locator('[data-perf="coverage"]');
   await expect(coverage).toContainText("Partly drawn parts (1)");
   await coverage.locator("summary", { hasText: "Partly drawn parts (1)" }).click();
@@ -308,7 +330,7 @@ test("A line's panel: what it carries, when, mode, what it crosses, and its evid
   const page = await signIn(context, "tomsj");
   const e = V2.edges.find((x: Json) => x.data && x.boundaries.length > 0);
   await open(page, `?sel=line:${encodeURIComponent(e.id)}`);
-  await reference(page);
+  await tab(page, "details");
   const l = panel(page).locator('[data-perf="line"]');
   await expect(l).toHaveAttribute("data-id", e.id);
   await expect(l).toContainText(e.label);
@@ -346,7 +368,7 @@ test("Back and forward walk the picks; a setting replaces its entry and stays th
   const top = [(await first.getAttribute("data-id"))!];
   await first.click();
   await expect.poll(() => selOf(page)).toBe(`part:${top[0]}`);
-  await reference(page);
+  await tab(page, "lines");
   await panel(page).locator('[data-perf="connection"] button').first().click();
   await expect.poll(() => selOf(page)).toMatch(/^line:/);
   const lineSel = selOf(page);
@@ -369,7 +391,7 @@ test("Back and forward walk the picks; a setting replaces its entry and stays th
 test("A setting replaces its history entry, normalised, and the panel follows it", async ({ context }) => {
   const page = await signIn(context, "tomsj");
   await open(page, "?sel=part:crates-fake-github");
-  await reference(page);
+  await tab(page, "lines");
   const entries = await page.evaluate(() => history.length);
   const hidden = panel(page).locator('[data-perf="connection"][data-hidden]');
   await expect(hidden.first()).toContainText("(hidden: test)");
@@ -432,13 +454,14 @@ test("The claims failing: every place says so and the counts stay; one Retry rea
   });
   const node = V2.nodes.find((n: Json) => n.id === "crates-fake-github");
   await open(page, `?sel=part:${node.id}`);
-  await reference(page);
-  const p = panel(page).locator('[data-perf="part-panel"]');
-  // Two places: a question's claims (shown at once) and a responsibility's.
+  const p = panel(page);
+  // Two places, each in its tab: a responsibility's claims (Overview) and a question's (Questions).
   await openResponsibility(p.locator('[data-perf="responsibility"]').first());
   const failures = p.locator('[data-perf="claims-failed"]');
-  await expect(failures).toHaveCount(2);
+  await expect(failures).toHaveCount(1);
   await expect(failures.first()).toContainText("Couldn't load the evidence");
+  await questions(page);
+  await expect(failures).toHaveCount(1);
   // The answer doesn't wait on the claims.
   await expect(p.locator('[data-perf="answer"]').first()).toHaveText(bare(node.questions[0].answer));
   await page.waitForTimeout(1500);
@@ -447,7 +470,10 @@ test("The claims failing: every place says so and the counts stay; one Retry rea
   failing = false;
   await failures.first().getByRole("button", { name: "Retry" }).click();
   await expect(failures).toHaveCount(0);
-  await expect(p.locator('[data-perf="claims"] [data-perf="claim"]').first()).toBeVisible();
+  await expect(p.locator('[data-perf="question"] [data-perf="claim"]').first()).toBeVisible();
+  // The responsibility's claims came with the same read.
+  await tab(page, "overview");
+  await openResponsibility(p.locator('[data-perf="responsibility"]').first());
   await expect(p.locator('[data-perf="responsibility"] [data-perf="claim"]').first()).toBeVisible();
   await page.waitForTimeout(500);
   expect(reads).toBe(2);
@@ -471,7 +497,7 @@ test("Evidence is coloured in its file's language, loaded only once a snippet sh
   const ev = ticked.evidence.find((e: Json) => e.kind === "code");
   expect(ev.path).toMatch(/\.tsx$/);
   await open(page, `?sel=part:${node.id}`);
-  await reference(page);
+  await questions(page);
 
   // The claim's text without its backticks, each backticked span a `code`.
   const claim = panel(page).locator(`[data-perf="question"] [data-perf="claim"][data-claim="${ticked.id}"]`).first();
@@ -513,7 +539,7 @@ test("Evidence stays plain lines when its language fails to load, or its file's 
     return route.abort();
   });
   await open(page, `?sel=part:${node.id}`);
-  await reference(page);
+  await questions(page);
   const shows = async (c: Json) => {
     const claim = panel(page).locator(`[data-perf="question"] [data-perf="claim"][data-claim="${c.id}"]`).first();
     await claim.locator("button[aria-expanded]").click();
@@ -564,8 +590,8 @@ test("An agent's code spans: CommonMark's rule, each walk field on its own, a st
   await expect(walk).toContainText("It starts at `main and goes through run, ending ` here.");
   await expect(walk.locator("code")).toHaveText(["run"]);
 
-  await reference(page);
-  const qs = p.locator('[data-perf="part-panel"] [data-perf="question"]');
+  await tab(page, "questions");
+  const qs = p.locator('[data-perf="question"]');
   const q = (i: number) => qs.nth(i).locator('[data-perf="question-text"]');
   const a = (i: number) => qs.nth(i).locator('[data-perf="answer"]');
   // A double-backtick span holds a single backtick.
@@ -589,7 +615,7 @@ test("An agent's code spans: CommonMark's rule, each walk field on its own, a st
 test("Facets found names each value by its label alone, then the grey ones: \"Couldn't tell from the code\" and \"No value given\", each only where it applies, the first 8 named", async ({ context }) => {
   const page = await signIn(context, "tomsj");
   await open(page);
-  await reference(page);
+  await tab(page, "about");
   const found = panel(page).locator('[data-perf="facets-found"]');
   const listOf = (f: Json): Json[] => (f.appliesTo === "node" ? V2.nodes.filter((n: Json) => n.kind !== "system") : V2.edges);
   const valuesOf = (x: Json, f: Json): Json[] => x.facets.find((a: Json) => a.facet === f.id)?.values ?? [];
@@ -640,40 +666,44 @@ test("Facets found names each value by its label alone, then the grey ones: \"Co
   await expect.poll(() => selOf(page)).toBe(`part:${unknownOf(V2.facets.find((f: Json) => f.id === "lang"))[0].id}`);
 });
 
-test("A question stands apart: a heading on a band of its own, its answer and claims under it, room above it", async ({ context }) => {
+test("A question stands apart: a bold heading, its answer under it on a rule in the accent, a rule between questions", async ({ context }) => {
   const page = await signIn(context, "tomsj");
   // v1's parts have several questions each (v2's, one).
   const v1 = await serve(page, "v1");
   const node = v1.nodes.find((n: Json) => n.id === "crates-server");
   expect(node.questions.length).toBeGreaterThanOrEqual(3);
   await open(page, `?sel=part:${node.id}`);
-  await reference(page);
-  const qs = panel(page).locator('[data-perf="part-panel"] [data-perf="question"]');
+  await tab(page, "questions");
+  const qs = panel(page).locator('[data-perf="question"]');
   await expect(qs).toHaveCount(node.questions.length);
-  await expect(qs.locator('h4[data-perf="question-text"]')).toHaveText(node.questions.map((q: Json) => bare(q.question)));
-  await expect(qs.locator('[data-perf="claim"]').first()).toBeVisible();
+  await expect(qs.locator('h3[data-perf="question-text"]')).toHaveText(node.questions.map((q: Json) => bare(q.question)));
+  // The claims wait behind each answer's "N sources ›".
+  await expect(qs.locator('[data-perf="claim"]')).toHaveCount(0);
+  const look = (e: Element) => {
+    const c = getComputedStyle(e);
+    return { weight: Number(c.fontWeight), bar: c.borderInlineStartWidth, barColour: c.borderInlineStartColor, rule: c.borderTopStyle, colour: c.color };
+  };
   for (const i of [1, 2]) {
     const before = (await qs.nth(i - 1).boundingBox())!;
-    const head = qs.nth(i).locator("h4");
+    const head = qs.nth(i).locator("h3");
     const h = (await head.boundingBox())!;
-    const answer = (await qs.nth(i).locator('[data-perf="answer"]').boundingBox())!;
-    // Room between the claims before it and the question.
-    expect(h.y - (before.y + before.height)).toBeGreaterThanOrEqual(12);
-    // The answer under the question, set in from its edge.
+    const answered = qs.nth(i).locator('[data-perf="answer"]').locator("xpath=ancestor::div[1]");
+    const answer = (await answered.boundingBox())!;
+    // A rule above it, and room between the answer before it and the question.
+    expect((await qs.nth(i).evaluate(look)).rule).toBe("solid");
+    expect(h.y - (before.y + before.height)).toBeGreaterThanOrEqual(10);
+    // The answer under the question, on a rule of its own in the accent, in a softer colour.
     expect(answer.y).toBeGreaterThanOrEqual(h.y + h.height);
-    expect(answer.x).toBeGreaterThan(h.x);
-    // The question on a band, in bold, with a bar in the accent; the answer in neither.
-    const look = (e: Element) => {
-      const c = getComputedStyle(e);
-      return { band: c.backgroundColor, weight: Number(c.fontWeight), bar: c.borderInlineStartWidth };
-    };
     const q = await head.evaluate(look);
-    const a = await qs.nth(i).locator('[data-perf="answer"]').evaluate(look);
-    expect(q.band).not.toBe("rgba(0, 0, 0, 0)");
+    const a = await answered.evaluate(look);
     expect(q.weight).toBeGreaterThanOrEqual(600);
-    expect(q.bar).toBe("3px");
+    expect(q.bar).toBe("0px");
+    expect(a.bar).toBe("2px");
     expect(a.weight).toBeLessThan(600);
+    expect(a.colour).not.toBe(q.colour);
   }
+  // The first has no rule above it.
+  expect((await qs.first().evaluate(look)).rule).toBe("none");
 });
 
 test("A drill-down that beats the claims shows a skeleton until they arrive", async ({ context }) => {
@@ -685,8 +715,8 @@ test("A drill-down that beats the claims shows a skeleton until they arrive", as
     await route.continue();
   });
   await open(page, "?sel=part:crates-fake-github");
-  // The reference opened: its questions' claims show at once.
-  await reference(page);
+  // A question's sources opened: its claims are still on their way.
+  await questions(page);
   await expect(panel(page).locator('[data-perf="claims-loading"]').first()).toBeVisible();
   release();
   await expect(panel(page).locator('[data-perf="claims-loading"]')).toHaveCount(0);
@@ -785,7 +815,7 @@ test("Typed IDs are written once: a conflict, a purpose and a step without their
 test("Both themes: the view's chrome and change colours take their tokens", async ({ context }) => {
   const page = await signIn(context, "tomsj");
   await open(page, "?sel=part:crates-fake-github");
-  await reference(page);
+  await tab(page, "lines");
   const back = page.locator('[data-perf="view-back"]');
   const added = panel(page).locator('[data-perf="connection"] span[aria-label="added"]').first();
   await page.emulateMedia({ colorScheme: "light" });
@@ -900,7 +930,10 @@ test("NoAnalysis: the empty state starts a run, shows it in the button's place, 
   await expect(page.locator('[data-perf="canvas"]')).toBeVisible({ timeout: 20_000 });
   await expect(panel(page).locator('[data-perf="walk-pr"]')).toBeVisible();
   await expect(page.locator('[data-perf="view-analysed"]')).toContainText(`analysed at ${head.slice(0, 7)}`);
-  // The PR's first analysis: nothing came before it.
+  // The PR's first analysis: nothing came before it (Since the last analysis lives under
+  // Description and coverage).
+  await tab(page, "about");
+  await expect(panel(page).locator('[data-perf="coverage"]')).toBeVisible();
   await expect(panel(page).locator('[data-perf="since-last"]')).toHaveCount(0);
   // The run's still live: the top bar shows its state, which opens the popover, with no End run.
   const main = page.locator('[data-perf="view-bar"] [data-perf="analyse-main"]');
@@ -934,9 +967,9 @@ test("A newer analysis shows a pill, never swaps by itself, and Show it keeps th
   const parent = SPLIT.purposes.find((p: Json) => p.id === sub.was.slice(0, sub.was.lastIndexOf("/")));
   const survives = await context.newPage();
   await open(survives, `?sel=part:${kept.id}`);
-  await reference(survives);
-  const p1 = panel(survives).locator('[data-perf="part-panel"]');
-  await expect(p1).toContainText(kept.summary);
+  const p1 = panel(survives);
+  // Its walk, in v1's words.
+  await expect(p1.locator('[data-perf="walk-text"]')).toContainText(bare(kept.walk.intro));
   // A claims place opened, so Show it must put the newer analysis's claims there.
   await openResponsibility(p1.locator('[data-perf="responsibility"]').first());
   await expect(p1.locator('[data-perf="responsibility"] [data-perf="claim"]').first()).toBeVisible();
@@ -946,7 +979,7 @@ test("A newer analysis shows a pill, never swaps by itself, and Show it keeps th
 
   // External connections, where the canvas draws the outside system picked below.
   await open(page, `?sel=line:${encodeURIComponent(split.was)}&lens=external`);
-  await reference(page);
+  await tab(page, "details");
   const body = page.locator('[data-perf="view-body"]');
   const v1 = await body.getAttribute("data-analysis");
   await expect(panel(page).locator('[data-perf="line"]')).toHaveAttribute("data-id", split.was);
@@ -961,14 +994,16 @@ test("A newer analysis shows a pill, never swaps by itself, and Show it keeps th
   });
   await expect.poll(() => selOf(page)).toBe("part:ext-image-hosts");
   await expect(page.locator('[data-perf="block"][data-id="ext-image-hosts"]')).toHaveAttribute("data-selected", "");
-  await reference(page);
+  // A part has no Questions and evidence tab: it opens on its first, Overview.
+  await expect(panel(page).locator('[data-perf="panel-tab"][aria-selected="true"]')).toHaveText("Overview");
   const r = panel(page).locator('[data-perf="responsibility"]').first();
   await openResponsibility(r);
   const und = r.locator('[data-perf="claim"]', { hasText: "couldn't determine" }).first();
   await und.locator("button[aria-expanded]").click();
   await expect(und).toContainText("Looked at:");
   await page.goBack();
-  await reference(page);
+  // Back at the line, the tab chosen there is chosen still.
+  await expect(panel(page).locator('[data-perf="panel-tab"][data-tab="details"]')).toHaveAttribute("aria-selected", "true");
   await expect(panel(page).locator('[data-perf="line"]')).toHaveAttribute("data-id", split.was);
 
   // The case goes up over v1 while the view is open: the pill, and nothing swapped.
@@ -984,7 +1019,7 @@ test("A newer analysis shows a pill, never swaps by itself, and Show it keeps th
   await expect(body).not.toHaveAttribute("data-analysis", v1!);
   await expect(pill).toHaveCount(0);
   await expect.poll(() => selOf(page)).toBe(`line:${split.now.join(",")}`);
-  await reference(page);
+  await tab(page, "details");
   await expect(panel(page).locator('[data-perf="line"]')).toHaveCount(2);
   await expect(note(page)).toContainText("was split into");
   await expect(note(page)).toContainText(split.reason);
@@ -992,9 +1027,8 @@ test("A newer analysis shows a pill, never swaps by itself, and Show it keeps th
   // The part whose ID survived: still selected, in the newer analysis's words.
   await survives.locator('[data-perf="newer"]').getByRole("button", { name: "Show it" }).click();
   await expect(survives.locator('[data-perf="newer"]')).toHaveCount(0);
-  await reference(survives);
-  await expect(p1).toContainText(keptNow.summary);
-  await expect(p1).not.toContainText(kept.summary);
+  await expect(p1.locator('[data-perf="walk-text"]')).toContainText(bare(keptNow.walk.intro));
+  await expect(p1.locator('[data-perf="walk-text"]')).not.toContainText(bare(kept.walk.intro));
   expect(selOf(survives)).toBe(`part:${kept.id}`);
   await expect(note(survives)).toHaveCount(0);
   await expect(p1.locator('[data-perf="responsibility"]')).toHaveCount(keptNow.responsibilities.length);

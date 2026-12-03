@@ -224,8 +224,8 @@ test("A part's card lists its responsibilities; picking one gives a column of th
   // The panel's "used by N parts": hovering the row lights the users' cards in the current
   // column (crates-server holds them all), and fades the rest.
   const users = V2.edges.filter((e: Json) => e.uses === "store" && e.to === "crates-analysis-db.src").map((e: Json) => e.from);
-  const ref = panel(page).locator('[data-perf="walk-reference"] details').first();
-  if ((await ref.getAttribute("open")) === null) await ref.locator("> summary").click();
+  // What it does is on the panel's Overview, the tab it opens on.
+  await expect(panel(page).locator('[data-perf="panel-tab"][data-tab="overview"]')).toHaveAttribute("aria-selected", "true");
   const store = nodeOf(V2, "crates-analysis-db.src").responsibilities.find((r: Json) => r.id === "store").text;
   const row = panel(page).locator('[data-perf="responsibility"]', { hasText: store });
   await expect(row.locator('[data-perf="used-by"]')).toHaveText(`used by ${users.length} parts`);
@@ -544,8 +544,8 @@ test("A responsibility's users are counted by the line's owner, as the panel cou
   const own = card(page, 0, "crates-analysis-db").locator('[data-perf="path-resp"][data-resp="store"]');
   // Its own two, not src's eight under it: one listed, one line hidden by Lines.
   await expect(own).toContainText("1 user · 1 hidden ›");
-  const ref = panel(page).locator('[data-perf="walk-reference"] details').first();
-  if ((await ref.getAttribute("open")) === null) await ref.locator("> summary").click();
+  // What it does is on the panel's Overview, the tab it opens on.
+  await expect(panel(page).locator('[data-perf="panel-tab"][data-tab="overview"]')).toHaveAttribute("aria-selected", "true");
   await expect(panel(page).locator('[data-perf="responsibility"] [data-perf="used-by"]')).toHaveText("used by 2 parts");
   await own.click();
   await expect.poll(() => param(page, "path")).toBe("part:crates-analysis-db,uses:crates-analysis-db/store");
@@ -595,8 +595,8 @@ test("The panel's used by: a click selects the first user and keeps the row lit;
   await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=part:crates-analysis-db.src,uses:crates-analysis-db.src/store");
   // The users in the panel's order (the lines' order).
   const users = [...new Set<string>(V2.edges.filter((e: Json) => e.uses === "store" && e.to === "crates-analysis-db.src").map((e: Json) => e.from))];
-  const ref = panel(page).locator('[data-perf="walk-reference"] details').first();
-  if ((await ref.getAttribute("open")) === null) await ref.locator("> summary").click();
+  // What it does is on the panel's Overview, the tab it opens on.
+  await expect(panel(page).locator('[data-perf="panel-tab"][data-tab="overview"]')).toHaveAttribute("aria-selected", "true");
   const row = panel(page).locator('[data-perf="responsibility"]', { hasText: nodeOf(V2, "crates-analysis-db.src").responsibilities.find((r: Json) => r.id === "store").text });
   await row.locator('[data-perf="used-by"]').click();
   await expect.poll(() => param(page, "sel")).toBe(`part:${users[0]}`);
@@ -625,7 +625,6 @@ test("The panel's used by: a click selects the first user and keeps the row lit;
   await expect(card(page, 1, users[0]!)).not.toHaveAttribute("data-lit", "");
   // Another pick ends it too.
   await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=part:crates-analysis-db.src,uses:crates-analysis-db.src/store");
-  if ((await ref.getAttribute("open")) === null) await ref.locator("> summary").click();
   await row.locator('[data-perf="used-by"]').click();
   await expect(step).toBeVisible();
   await face(card(page, 1, users[3]!)).click();

@@ -208,7 +208,7 @@ pub struct Node {
     /// One line: what this is, from the code.
     pub summary: String,
     pub change: Change,
-    /// One line: what the PR did to it, which is also the panel's "What it now does". Required
+    /// One line: what the PR did to it, which is also the panel's "What changed". Required
     /// unless `change` is `unchanged`.
     pub change_summary: Option<String>,
     /// What the node does, a few short items, each with claims. A node with children still has

@@ -227,7 +227,7 @@ export type Node = {
   summary: string,
   change: Change,
   /**
-   * One line: what the PR did to it, which is also the panel's "What it now does". Required
+   * One line: what the PR did to it, which is also the panel's "What changed". Required
    * unless `change` is `unchanged`.
    */
   changeSummary?: string,
