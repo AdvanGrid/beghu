@@ -38,12 +38,14 @@ export const CONFLICT_KIND: Record<ConflictKind, string> = {
 export function Conflicts(props: { list: readonly Conflict[] }) {
   const nav = useNav();
   const cards = () => purposesOf(nav.model()).cards(props.list);
+  // PROTOTYPE (C's feedback): each conflict numbered in reading order, "Conflict 2 of 3".
+  const nums = () => new Map(cards().flatMap((c) => (c.kind === "one" ? [c.conflict] : c.conflicts)).map((k, i) => [k.id, i + 1]));
   return (
     <Show when={props.list.length > 0}>
       <section data-perf="conflicts">
         <h3 {...stylex.attrs(ui.h3)}>Conflicts ({props.list.length})</h3>
         <div {...stylex.attrs(s.groups)}>
-          <For each={cards()}>{(card) => <ConflictGroup card={card} />}</For>
+          <For each={cards()}>{(card) => <ConflictGroup card={card} n={(id) => nums().get(id) ?? 0} of={props.list.length} />}</For>
         </div>
       </section>
     </Show>
@@ -51,7 +53,7 @@ export function Conflicts(props: { list: readonly Conflict[] }) {
 }
 
 /** A lone conflict, or a cause's conflicts under the cause. */
-function ConflictGroup(props: { card: Card }) {
+function ConflictGroup(props: { card: Card; n: (id: string) => number; of: number }) {
   const nav = useNav();
   const lit = useLight();
   const m = () => nav.model();
@@ -74,19 +76,19 @@ function ConflictGroup(props: { card: Card }) {
       <Show when={cause()}>
         {(x) => (
           <div {...stylex.attrs(s.cause)} data-perf="cause">
-            <span {...stylex.attrs(s.label)}>Shared cause</span>
+            <span {...stylex.attrs(s.label)}>Shared cause · {conflicts().length} conflicts below</span>
             <h4 {...stylex.attrs(s.causeText)}><Ticks text={x().text} /></h4>
             <ClaimList m={m()} ids={x().claims} />
           </div>
         )}
       </Show>
-      <For each={conflicts()}>{(k) => <Question k={k} sub={!!cause()} />}</For>
+      <For each={conflicts()}>{(k) => <Question k={k} sub={!!cause()} n={props.n(k.id)} of={props.of} />}</For>
     </section>
   );
 }
 
 /** A question; `sub`, under its shared cause's heading. */
-function Question(props: { k: Conflict; sub: boolean }) {
+function Question(props: { k: Conflict; sub: boolean; n: number; of: number }) {
   const nav = useNav();
   const [open, setOpen] = createSignal<"a" | "b">();
   const toggle = (x: "a" | "b") => setOpen(open() === x ? undefined : x);
@@ -94,6 +96,9 @@ function Question(props: { k: Conflict; sub: boolean }) {
   const same = () => source(nav.model(), props.k.a) === source(nav.model(), props.k.b);
   return (
     <div {...stylex.attrs(s.question)} data-perf="conflict" data-id={props.k.id}>
+      <span {...stylex.attrs(s.label)}>
+        Conflict {props.n} of {props.of}
+      </span>
       <Dynamic component={props.sub ? "h5" : "h4"} {...stylex.attrs(s.asked)}>
         <span data-perf="conflict-question"><Ticks text={props.k.question} /></span>{" "}
         <span {...stylex.attrs(ui.chip)} data-perf="conflict-kind">
@@ -215,10 +220,30 @@ const s = stylex.create({
     borderTopWidth: 1,
     paddingTop: { default: 14, ":first-child": 0 },
   },
-  cause: { gap: 4, display: "flex", flexDirection: "column" },
+  // PROTOTYPE: the shared cause as quiet context (a raised band, normal weight), apart from the conflicts.
+  cause: {
+    borderRadius: 6,
+    gap: 4,
+    paddingBlock: 8,
+    paddingInline: 10,
+    backgroundColor: colors.bgRaised,
+    display: "flex",
+    flexDirection: "column",
+  },
   label: { color: colors.muted, fontSize: 10.5, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase" },
-  causeText: { margin: 0, fontSize: 13.5, fontWeight: 650, lineHeight: 1.4, overflowWrap: "anywhere" },
-  question: { gap: 6, display: "flex", flexDirection: "column" },
+  causeText: { margin: 0, fontSize: 13, fontWeight: 400, lineHeight: 1.45, overflowWrap: "anywhere" },
+  // PROTOTYPE: each conflict a card of its own.
+  question: {
+    borderColor: colors.line,
+    borderRadius: 6,
+    borderStyle: "solid",
+    borderWidth: 1,
+    gap: 6,
+    paddingBlock: 10,
+    paddingInline: 10,
+    display: "flex",
+    flexDirection: "column",
+  },
   asked: { margin: 0, fontSize: 13.5, fontWeight: 650, lineHeight: 1.4, overflowWrap: "anywhere" },
   // The comparison: each side a row of the same two columns, so the answers line up.
   sides: { display: "flex", flexDirection: "column" },

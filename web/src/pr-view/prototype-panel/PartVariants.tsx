@@ -39,7 +39,7 @@ export type VariantKey = (typeof VARIANTS)[number]["key"];
 
 const first = (): VariantKey => {
   const v = new URLSearchParams(globalThis.location?.search ?? "").get("panel");
-  return VARIANTS.some((x) => x.key === v) ? (v as VariantKey) : "B";
+  return VARIANTS.some((x) => x.key === v) ? (v as VariantKey) : "C";
 };
 const [variant, setVariantSignal] = createSignal<VariantKey>(first());
 export { variant };
@@ -162,7 +162,7 @@ function QuestionsCompact(props: { qs: Question[] }) {
           {(q) => {
             const [open, setOpen] = createSignal(false);
             return (
-              <div {...stylex.attrs(s.qaRow)}>
+              <div {...stylex.attrs(s.qaRow)} data-perf="question">
                 <dt {...stylex.attrs(s.q)}>
                   <Ticks text={q.question} />
                 </dt>
@@ -346,14 +346,9 @@ export function PartC(props: { n: Node }) {
           <H3>What changed</H3>
           <Changes n={n} />
           <Inside n={n} />
-          <Show when={c().conflicts > 0}>
-            <button type="button" {...stylex.attrs(s.banner)} onClick={() => setTab("conflicts")}>
-              {c().conflicts} {c().conflicts === 1 ? "conflict" : "conflicts"} here ›
-            </button>
-          </Show>
         </Show>
         <Show when={tab() === "conflicts"}>
-          <ConflictBox list={p().conflictsAt(part(n.id))} />
+          <Conflicts list={p().conflictsAt(part(n.id))} />
         </Show>
         <Show when={tab() === "questions"}>
           <QuestionsCompact qs={n.questions} />
@@ -528,10 +523,28 @@ const s = stylex.create({
     marginTop: 18,
     paddingBottom: 8,
   },
-  qa: { margin: 0, gap: 12, display: "flex", flexDirection: "column" },
-  qaRow: { gap: 2, display: "flex", flexDirection: "column" },
-  q: { color: colors.muted, fontSize: 12, fontWeight: 600 },
-  a: { margin: 0, lineHeight: 1.45, overflowWrap: "anywhere" },
+  qa: { margin: 0, display: "flex", flexDirection: "column", marginTop: 4 },
+  // Each question its own row, a rule between rows; the question bold, the answer under it on a rule of its own.
+  qaRow: {
+    gap: 6,
+    paddingBlock: 12,
+    display: "flex",
+    flexDirection: "column",
+    borderTopColor: colors.line,
+    borderTopStyle: { default: "solid", ":first-child": "none" },
+    borderTopWidth: 1,
+  },
+  q: { color: colors.fg, fontSize: 13.5, fontWeight: 650, lineHeight: 1.35 },
+  a: {
+    margin: 0,
+    borderInlineStartColor: colors.accent,
+    borderInlineStartStyle: "solid",
+    borderInlineStartWidth: 2,
+    color: colors.context,
+    lineHeight: 1.5,
+    overflowWrap: "anywhere",
+    paddingInlineStart: 10,
+  },
   jumpBar: {
     gap: 4,
     paddingBlock: 6,
@@ -590,20 +603,6 @@ const s = stylex.create({
   count: { borderRadius: 999, paddingInline: 6, backgroundColor: colors.hover, fontSize: 11, fontVariantNumeric: "tabular-nums" },
   countDanger: { backgroundColor: colors.dangerBg, color: colors.accentFg },
   tabBody: { paddingTop: 2 },
-  banner: {
-    font: "inherit",
-    borderRadius: 4,
-    borderWidth: 0,
-    paddingBlock: 6,
-    paddingInline: 10,
-    backgroundColor: colors.cueLeave,
-    color: colors.danger,
-    cursor: "pointer",
-    fontWeight: 600,
-    textAlign: "start",
-    marginTop: 18,
-    width: "100%",
-  },
   spine: { gap: 10, display: "flex", flexDirection: "column" },
   card: {
     borderColor: colors.line,
