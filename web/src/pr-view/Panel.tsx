@@ -682,7 +682,13 @@ function Responsibilities(props: { n: Node }) {
             if (users().length) lit.on(users());
           };
           return (
-            <li data-perf="responsibility" onPointerEnter={light} onPointerLeave={() => lit.off()} onFocusIn={light} onFocusOut={() => lit.off()}>
+            <li
+              data-perf="responsibility"
+              onPointerEnter={(e) => users().length && lit.hover(e, users())}
+              onPointerLeave={() => lit.off()}
+              onFocusIn={light}
+              onFocusOut={() => lit.off()}
+            >
               <Reveal
                 line={
                   <>

@@ -238,7 +238,7 @@ function NextRow(props: { r: Next; n: number }) {
           lit.off();
           nav.select(r.to);
         }}
-        onPointerEnter={() => lit.on(r.light)}
+        onPointerEnter={(e) => lit.hover(e, r.light)}
         onPointerLeave={() => lit.off()}
         onFocus={() => lit.on(r.light)}
         onBlur={() => lit.off()}
@@ -476,7 +476,7 @@ function InPurposes(props: { roles: Role[] }) {
                   {...stylex.attrs(s.role)}
                   data-perf="in-purpose"
                   data-id={g.top}
-                  onPointerEnter={() => lit.on(purposeLight(p(), g.top))}
+                  onPointerEnter={(e) => lit.hover(e, purposeLight(p(), g.top))}
                   onPointerLeave={() => lit.off()}
                 >
                   <div {...stylex.attrs(s.roleHead)}>
@@ -701,7 +701,7 @@ export function UnclaimedWalk() {
                     lit.off();
                     nav.select(part(u.node));
                   }}
-                  onPointerEnter={() => lit.on({ nodes: [u.node], edges: [] })}
+                  onPointerEnter={(e) => lit.hover(e, { nodes: [u.node], edges: [] })}
                   onPointerLeave={() => lit.off()}
                 >
                   <span {...stylex.attrs(s.num)}>{i() + 1}</span>

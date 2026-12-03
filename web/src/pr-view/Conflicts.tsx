@@ -64,9 +64,9 @@ function ConflictGroup(props: { card: Card; n: (id: string) => number; of: numbe
   const lit = useLight();
   const m = () => nav.model();
   const conflicts = () => (props.card.kind === "one" ? [props.card.conflict] : props.card.conflicts);
-  const light = () => {
+  const what = () => {
     const cs = conflicts();
-    lit.on({ nodes: cs.flatMap((x) => x.touches.nodes), edges: cs.flatMap((x) => x.touches.edges) });
+    return { nodes: cs.flatMap((x) => x.touches.nodes), edges: cs.flatMap((x) => x.touches.edges) };
   };
   const cause = () => (props.card.kind === "cause" ? m().a.causes.find((x) => x.id === (props.card as { cause: string }).cause) : undefined);
   return (
@@ -74,9 +74,9 @@ function ConflictGroup(props: { card: Card; n: (id: string) => number; of: numbe
       {...stylex.attrs(s.group)}
       data-perf={props.card.kind === "cause" ? "cause-card" : "conflict-card"}
       data-id={props.card.kind === "cause" ? props.card.cause : props.card.conflict.id}
-      onPointerEnter={light}
+      onPointerEnter={(e) => lit.hover(e, what())}
       onPointerLeave={() => lit.off()}
-      onFocusIn={light}
+      onFocusIn={() => lit.on(what())}
       onFocusOut={() => lit.off()}
     >
       <Show when={cause()}>
