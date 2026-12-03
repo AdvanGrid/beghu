@@ -195,6 +195,9 @@ export function writeState(st: ViewState, outside?: string): string {
     p.set(k, v);
   }
   if (st.path) p.set("path", st.path);
+  // PROTOTYPE: keep the panel variant (`prototype-panel`) across the view's own navigations.
+  const panel = new URLSearchParams(globalThis.location?.search ?? "").get("panel");
+  if (panel) p.set("panel", panel);
   // Typed IDs read better unescaped: `sel=part:web.src` rather than `part%3Aweb.src`, and Path's
   // trail's `~` too.
   const s = p.toString().replace(/%3A/g, ":").replace(/%2C/g, ",").replace(/%2F/g, "/").replace(/%7E/g, "~");

@@ -33,6 +33,7 @@ import { ChangeWord, changeText, Fold, githubBlob, githubTree, Mark, Pick, Revea
 import { colors } from "../tokens.stylex";
 import { touched } from "./canvas/look";
 import { useCanvas, useLight, type Stepping } from "./canvas/store";
+import { PartB, PartC, PartD, variant, VariantBar } from "./prototype-panel/PartVariants";
 import { ConflictWalk, DIRECTION, LineWalk, WHEN, PartWalk, PrWalk, PurposeWalk, UnclaimedWalk } from "./Walk";
 
 export function Panel(props: { note?: string; dismiss: () => void }) {
@@ -51,6 +52,7 @@ function PanelBody(props: { note?: string; dismiss: () => void }) {
   const c = useCanvas();
   return (
     <div {...stylex.attrs(s.panel)} data-perf="view-panel">
+      <VariantBar />
       <Show when={c.stepping()}>{(st) => <Stepper st={st()} />}</Show>
       <Show when={props.note}>
         {(n) => (
@@ -117,7 +119,13 @@ function Place(props: { sel: Sel }) {
   switch (sel.kind) {
     case "part": {
       const nodes = sel.ids.map((id) => m().nodes.get(id)).filter((n): n is Node => n !== undefined);
-      return nodes.length === 1 ? <PartWalk n={nodes[0]!} reference={<PartPanel n={nodes[0]!} />} /> : <PartsPanel nodes={nodes} />;
+      if (nodes.length !== 1) return <PartsPanel nodes={nodes} />;
+      // PROTOTYPE: the part panel's layout variants (`?panel=`).
+      return (
+        <Show when={variant()} keyed>
+          {(v) => (v === "B" ? <PartB n={nodes[0]!} /> : v === "C" ? <PartC n={nodes[0]!} /> : v === "D" ? <PartD n={nodes[0]!} /> : <PartWalk n={nodes[0]!} reference={<PartPanel n={nodes[0]!} />} />)}
+        </Show>
+      );
     }
     case "line": {
       const edges = sel.ids.map((id) => m().edges.get(id)).filter((e): e is Edge => e !== undefined);
@@ -489,7 +497,7 @@ function drawnLine(m: Model, n: Node, evidence?: EvidencePaths): string {
  * `drawnLine`, the claims' evidence deciding the paths the graph can't: a moment's placeholder
  * while they're on their way, and the graph's word alone if they failed.
  */
-function DrawnLine(props: { n: Node }) {
+export function DrawnLine(props: { n: Node }) {
   const nav = useNav();
   const evidence = useEvidencePaths();
   return (
@@ -499,7 +507,7 @@ function DrawnLine(props: { n: Node }) {
   );
 }
 
-const KIND: Record<string, string> = {
+export const KIND: Record<string, string> = {
   system: "System",
   service: "Service",
   app: "App",
@@ -535,7 +543,6 @@ function PartsPanel(props: { nodes: Node[] }) {
 
 function PartPanel(props: { n: Node }) {
   const nav = useNav();
-  const c = useCanvas();
   const m = () => nav.model();
   const n = props.n;
   const parent = () => (n.parent !== undefined && m().nodes.get(n.parent)?.kind !== "system" ? n.parent : undefined);
@@ -597,61 +604,7 @@ function PartPanel(props: { n: Node }) {
 
       <Show when={n.responsibilities.length > 0}>
         <H3>What it does</H3>
-        <ul {...stylex.attrs(ui.list)} data-perf="responsibilities">
-          <For each={n.responsibilities}>
-            {(r) => {
-              const users = () => m().usersOf(n.id, r.id);
-              // "Used by N parts": hovering the row lights its users on the canvas and in Path's
-              // current column; a click selects the first and steps through them (`Stepper`).
-              const lit = useLight();
-              const light = () => {
-                if (users().length) lit.on(users());
-              };
-              return (
-                <li data-perf="responsibility" onPointerEnter={light} onPointerLeave={() => lit.off()} onFocusIn={light} onFocusOut={() => lit.off()}>
-                  <Reveal
-                    line={
-                      <>
-                        <Mark change={r.change} /> <Ticks text={r.text} />
-                      </>
-                    }
-                    aside={
-                      <Show when={users().length > 0}>
-                        {/* Records no came-from on purpose: the stepper offers its own way back. */}
-                        <button
-                          type="button"
-                          {...stylex.attrs(ui.pick, ui.muted, ui.small)}
-                          aria-label={`Used by ${users().length} ${users().length === 1 ? "part" : "parts"}: select the first, then step through them`}
-                          data-perf="used-by"
-                          onClick={() => c.step({ owner: n.id, resp: r.id, users: users(), at: 0 })}
-                        >
-                          used by {users().length} {users().length === 1 ? "part" : "parts"}
-                        </button>
-                      </Show>
-                    }
-                  >
-                    <Show when={users().length > 0}>
-                      <p {...stylex.attrs(ui.p, ui.small)}>
-                        <span {...stylex.attrs(ui.muted)}>Used by </span>
-                        <For each={users()}>
-                          {(u, i) => (
-                            <>
-                              {i() > 0 ? ", " : ""}
-                              <Pick to={part(u)} accent>
-                                {m().name(u)}
-                              </Pick>
-                            </>
-                          )}
-                        </For>
-                      </p>
-                    </Show>
-                    <ClaimList m={m()} ids={r.claims} />
-                  </Reveal>
-                </li>
-              );
-            }}
-          </For>
-        </ul>
+        <Responsibilities n={n} />
       </Show>
 
       <Show when={n.facets.length > 0 || (n.built ?? []).length > 0}>
@@ -685,41 +638,118 @@ function PartPanel(props: { n: Node }) {
 
       <Show when={files().length > 0}>
         <H3>Files ({files().length})</H3>
-        {/* One grid for the whole list, so the counts line up in their own columns. */}
-        <div {...stylex.attrs(s.files)} data-perf="files">
-          <For each={files()}>
-            {(f) => (
-              <>
-                <span {...stylex.attrs(s.count, f.added > 0 ? changeText.added : s.zero)}>+{f.added.toLocaleString("en")}</span>
-                <span {...stylex.attrs(s.count, f.removed > 0 ? changeText.removed : s.zero)}>−{f.removed.toLocaleString("en")}</span>
-                <span {...stylex.attrs(s.fileCell)} data-perf="file">
-                  <a
-                    href={githubBlob(m().g.repo, f.status === "removed" ? m().g.mergeBase : m().g.headSha, f.path)}
-                    target="_blank"
-                    rel="noreferrer external"
-                    {...stylex.attrs(ui.link, ui.mono)}
-                  >
-                    {f.path}
-                  </a>
-                  <Show when={f.status !== "modified"}>
-                    <span {...stylex.attrs(ui.muted)}> ({f.status === "added" ? "new" : f.status === "removed" ? "deleted" : "renamed"})</span>
-                  </Show>
-                  <Show when={f.generated}>
-                    <span {...stylex.attrs(ui.muted)}> (generated)</span>
-                  </Show>
-                  <Show when={f.summary}>{(t) => <span {...stylex.attrs(s.fileSummary)}><Ticks text={t()} /></span>}</Show>
-                </span>
-              </>
-            )}
-          </For>
-        </div>
+        <FilesGrid n={n} />
       </Show>
     </div>
   );
 }
 
+/** A part's responsibilities: each with its change, "used by N parts" (stepping) and its claims. */
+export function Responsibilities(props: { n: Node }) {
+  const nav = useNav();
+  const c = useCanvas();
+  const m = () => nav.model();
+  const n = props.n;
+  return (
+    <ul {...stylex.attrs(ui.list)} data-perf="responsibilities">
+      <For each={n.responsibilities}>
+        {(r) => {
+          const users = () => m().usersOf(n.id, r.id);
+          // "Used by N parts": hovering the row lights its users on the canvas and in Path's
+          // current column; a click selects the first and steps through them (`Stepper`).
+          const lit = useLight();
+          const light = () => {
+            if (users().length) lit.on(users());
+          };
+          return (
+            <li data-perf="responsibility" onPointerEnter={light} onPointerLeave={() => lit.off()} onFocusIn={light} onFocusOut={() => lit.off()}>
+              <Reveal
+                line={
+                  <>
+                    <Mark change={r.change} /> <Ticks text={r.text} />
+                  </>
+                }
+                aside={
+                  <Show when={users().length > 0}>
+                    {/* Records no came-from on purpose: the stepper offers its own way back. */}
+                    <button
+                      type="button"
+                      {...stylex.attrs(ui.pick, ui.muted, ui.small)}
+                      aria-label={`Used by ${users().length} ${users().length === 1 ? "part" : "parts"}: select the first, then step through them`}
+                      data-perf="used-by"
+                      onClick={() => c.step({ owner: n.id, resp: r.id, users: users(), at: 0 })}
+                    >
+                      used by {users().length} {users().length === 1 ? "part" : "parts"}
+                    </button>
+                  </Show>
+                }
+              >
+                <Show when={users().length > 0}>
+                  <p {...stylex.attrs(ui.p, ui.small)}>
+                    <span {...stylex.attrs(ui.muted)}>Used by </span>
+                    <For each={users()}>
+                      {(u, i) => (
+                        <>
+                          {i() > 0 ? ", " : ""}
+                          <Pick to={part(u)} accent>
+                            {m().name(u)}
+                          </Pick>
+                        </>
+                      )}
+                    </For>
+                  </p>
+                </Show>
+                <ClaimList m={m()} ids={r.claims} />
+              </Reveal>
+            </li>
+          );
+        }}
+      </For>
+    </ul>
+  );
+}
+
+/** A part's changed files, one grid so the counts line up. */
+export function FilesGrid(props: { n: Node }) {
+  const nav = useNav();
+  const m = () => nav.model();
+  const files = () => m().files(props.n.id);
+  return (
+    <>
+      {/* One grid for the whole list, so the counts line up in their own columns. */}
+      <div {...stylex.attrs(s.files)} data-perf="files">
+        <For each={files()}>
+          {(f) => (
+            <>
+              <span {...stylex.attrs(s.count, f.added > 0 ? changeText.added : s.zero)}>+{f.added.toLocaleString("en")}</span>
+              <span {...stylex.attrs(s.count, f.removed > 0 ? changeText.removed : s.zero)}>−{f.removed.toLocaleString("en")}</span>
+              <span {...stylex.attrs(s.fileCell)} data-perf="file">
+                <a
+                  href={githubBlob(m().g.repo, f.status === "removed" ? m().g.mergeBase : m().g.headSha, f.path)}
+                  target="_blank"
+                  rel="noreferrer external"
+                  {...stylex.attrs(ui.link, ui.mono)}
+                >
+                  {f.path}
+                </a>
+                <Show when={f.status !== "modified"}>
+                  <span {...stylex.attrs(ui.muted)}> ({f.status === "added" ? "new" : f.status === "removed" ? "deleted" : "renamed"})</span>
+                </Show>
+                <Show when={f.generated}>
+                  <span {...stylex.attrs(ui.muted)}> (generated)</span>
+                </Show>
+                <Show when={f.summary}>{(t) => <span {...stylex.attrs(s.fileSummary)}><Ticks text={t()} /></span>}</Show>
+              </span>
+            </>
+          )}
+        </For>
+      </div>
+    </>
+  );
+}
+
 /** A part's lines, each a pick: the other end, its label, what it crosses; hidden ones faded. */
-function Lines(props: { edges: Edge[]; from: string }) {
+export function Lines(props: { edges: Edge[]; from: string }) {
   const nav = useNav();
   const m = () => nav.model();
   const lines = () => parseLines(nav.state().lines);
@@ -758,7 +788,7 @@ function Lines(props: { edges: Edge[]; from: string }) {
  * answer and the answer's claims grouped under it, on a rule from the question down, and room
  * above the next question: a question never runs into the claims before it.
  */
-function Questions(props: { m: Model; qs: Question[] }) {
+export function Questions(props: { m: Model; qs: Question[] }) {
   return (
     <Show when={props.qs.length > 0}>
       <H3>Questions</H3>
@@ -784,7 +814,7 @@ function Questions(props: { m: Model; qs: Question[] }) {
 }
 
 /** Facet assignments in words, each value with its claims. */
-function Facets(props: { m: Model; list: FacetAssignment[] }) {
+export function Facets(props: { m: Model; list: FacetAssignment[] }) {
   return (
     <ul {...stylex.attrs(ui.list)} data-perf="facets">
       <For each={props.list}>

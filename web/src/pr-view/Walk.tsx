@@ -41,7 +41,7 @@ import { sameSel, type Sel } from "./state";
 import { Cue, Fold, Mark, Pick, Reveal, Ticks, ui } from "./ui";
 
 /** A crumb of the trail: what it names and where it goes (undefined: the PR). */
-interface Crumb {
+export interface Crumb {
   label: string;
   to: Sel | undefined;
   purpose?: string;
@@ -72,7 +72,7 @@ function placeName(m: Model, sel: Sel | undefined): string {
  * (the panel's, Path's) and the way back there (`Nav.came`), unless the trail names it already;
  * the trail, the kind line and the title.
  */
-function Top(props: { trail: Crumb[]; kind: string; title: Element; purpose?: string }) {
+export function Top(props: { trail: Crumb[]; kind: string; title: Element; purpose?: string }) {
   const nav = useNav();
   const came = () => {
     const f = nav.came();
@@ -118,7 +118,7 @@ function Top(props: { trail: Crumb[]; kind: string; title: Element; purpose?: st
 }
 
 /** The PR's own crumb, first in every trail but its own. */
-const prCrumb = (m: Model): Crumb => ({ label: `#${m.a.pr.number}`, to: undefined });
+export const prCrumb = (m: Model): Crumb => ({ label: `#${m.a.pr.number}`, to: undefined });
 
 /**
  * A walk's paragraph, its chips, "Stated, not found in code" (or "N claims only stated ›"), "N
@@ -209,7 +209,7 @@ export interface Next {
   purpose?: string;
 }
 
-function NextList(props: { title: string; rows: Next[]; note?: string }) {
+export function NextList(props: { title: string; rows: Next[]; note?: string }) {
   return (
     <Show when={props.rows.length > 0}>
       <section data-perf="walk-next">
@@ -259,13 +259,13 @@ function NextRow(props: { r: Next; n: number }) {
 }
 
 /** What a purpose lights on the canvas: its parts and its lines (its sub-purposes' too). */
-const purposeLight = (p: Purposes, id: string) => ({ nodes: [...p.members({ kind: "purpose", id })], edges: [...p.carries({ kind: "purpose", id })] });
+export const purposeLight = (p: Purposes, id: string) => ({ nodes: [...p.members({ kind: "purpose", id })], edges: [...p.carries({ kind: "purpose", id })] });
 
 /** A purpose as a row of the next level. */
 const purposeRow = (p: Purposes, q: Purpose): Next => ({ to: { kind: "purpose", ids: [q.id] }, name: q.name, line: q.walk.intro, light: purposeLight(p, q.id), purpose: q.id });
 
 /** A part as a row. */
-const partRow = (m: Model, id: string, text: string): Next => ({ to: part(id), name: m.name(id), line: text, light: { nodes: [id], edges: [] } });
+export const partRow = (m: Model, id: string, text: string): Next => ({ to: part(id), name: m.name(id), line: text, light: { nodes: [id], edges: [] } });
 
 /** A line as a row. */
 const lineRow = (m: Model, e: Edge, text: string): Next => ({ to: line(e.id), name: `${m.name(e.from)} → ${m.name(e.to)}`, line: text, light: { nodes: [e.from, e.to], edges: [e.id] } });
@@ -430,7 +430,7 @@ function RuleRow(props: { r: Rule }) {
 // ---- A part and a line: "In this PR's purposes" ------------------------------------------------
 
 /** Roles grouped by top-level purpose: one dot and its name, its own role, its sub-purposes' under it. */
-function InPurposes(props: { roles: Role[] }) {
+export function InPurposes(props: { roles: Role[] }) {
   const nav = useNav();
   const m = () => nav.model();
   const p = () => purposesOf(m());
@@ -504,7 +504,7 @@ function InPurposes(props: { roles: Role[] }) {
 
 // ---- A part ------------------------------------------------------------------------------------
 
-const BUILT: Record<BuiltKind, string> = { decision: "Decision", constraint: "Constraint", assumption: "Assumption" };
+export const BUILT: Record<BuiltKind, string> = { decision: "Decision", constraint: "Constraint", assumption: "Assumption" };
 
 export function PartWalk(props: { n: Node; reference: Element }) {
   const nav = useNav();
