@@ -143,17 +143,43 @@ export function useCanvas(): CanvasStore {
   return c;
 }
 
+/**
+ * Where the pointer last went down. A click that changes the selection replaces the panel under a
+ * pointer that hasn't moved, and the browser then sends the row now under it a `pointerenter`:
+ * that isn't a hover, so `hover` ignores an enter at the spot of the last press (a light it set
+ * would hide the users a "used by" click lights).
+ */
+let pressedAt: { x: number; y: number } | undefined;
+let watching = false;
+const pressed = (e: PointerEvent) => {
+  pressedAt = { x: e.clientX, y: e.clientY };
+};
+
 /** What one of the panel's rows or cards lights on the canvas while hovered or focused: it goes when the row is left, or goes away. */
-export function useLight(): { on: (what: readonly string[] | Lit) => void; off: () => void } {
+export function useLight(): {
+  on: (what: readonly string[] | Lit) => void;
+  /** `on` from a `pointerenter`, unless the pointer is still where it was last pressed. */
+  hover: (e: PointerEvent, what: readonly string[] | Lit) => void;
+  off: () => void;
+} {
   const c = useCanvas();
+  if (!watching && typeof window !== "undefined") {
+    watching = true;
+    window.addEventListener("pointerdown", pressed, { capture: true, passive: true });
+  }
   let lit = false;
   onCleanup(() => {
     if (lit) c.light(undefined);
   });
+  const on = (what: readonly string[] | Lit) => {
+    lit = true;
+    c.light(what);
+  };
   return {
-    on: (what) => {
-      lit = true;
-      c.light(what);
+    on,
+    hover: (e, what) => {
+      if (pressedAt && e.clientX === pressedAt.x && e.clientY === pressedAt.y) return;
+      on(what);
     },
     off: () => {
       lit = false;

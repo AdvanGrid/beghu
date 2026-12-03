@@ -17,18 +17,18 @@
 //   with where it looked, so every claim behind a walk is reachable from it. A chip opens its
 //   sources under the paragraph. A part or line with no
 //   written walk gets one built from the code view's one-liners, and says so.
-// - Then, by place: a purpose's "Rules it sets"; a part's or line's "In this PR's purposes",
-//   grouped by top-level purpose; a line's What flows, When and Needed by; a part's "How it's
-//   built" and "What it now does"; the next level, numbered ("Its purposes, in order", "The
+// - Then the place's tabs (PanelTabs.tsx). The first holds, by place: a purpose's "Rules it
+//   sets"; a part's or line's "In this PR's purposes", grouped by top-level purpose; a line's
+//   What flows, When and Needed by; a part's "What it does", what it is, "What changed" and
+//   "How it's built" (Panel.tsx); the next level, numbered ("Its purposes, in order", "The
 //   journey", "Inside it", "The connections"), each row lighting what it names on the canvas
 //   while hovered and standing on it when clicked; at the PR, "N changed parts serve no purpose
-//   ›"; Conflicts (n); and the reference folded at the end ("All changes, by kind" at the PR,
-//   "Questions, facets, files and evidence" elsewhere).
-// - The fallback: with `unbacked`, its sentence leads the PR's panel in the walk's place, "All
-//   changes, by kind" unfolded under it, then Conflicts (n), then the rest of the reference.
+//   ›". Conflicts and the rest of what the place holds have tabs of their own.
+// - The fallback: with `unbacked`, its sentence leads the PR's panel in the walk's place, and the
+//   tabs open on All changes.
 import * as stylex from "@stylexjs/stylex";
-import { createSignal, For, Show, type Element } from "solid-js";
-import type { BuiltKind, Edge, Node, Purpose, Rule, Walk } from "../bindings/analysis";
+import { createMemo, createSignal, For, Show, type Element } from "solid-js";
+import type { Conflict, Edge, Node, Purpose, Rule, Walk } from "../bindings/analysis";
 import { colors } from "../tokens.stylex";
 import { useLight } from "./canvas/store";
 import { ClaimList, SourceBox } from "./claims";
@@ -38,7 +38,8 @@ import { line, part, useNav } from "./nav";
 import { issueLabel, lineWalk, partWalk, purposesOf, sourcesOf, type Purposes, type Role, type Walked } from "./purposes";
 import { PurposeDot } from "./PurposeDot";
 import { sameSel, type Sel } from "./state";
-import { Cue, Fold, Mark, Pick, Reveal, Ticks, ui } from "./ui";
+import { PanelTabs, type PanelTab } from "./PanelTabs";
+import { Cue, Mark, Pick, Reveal, Ticks, ui } from "./ui";
 
 /** A crumb of the trail: what it names and where it goes (undefined: the PR). */
 interface Crumb {
@@ -237,7 +238,7 @@ function NextRow(props: { r: Next; n: number }) {
           lit.off();
           nav.select(r.to);
         }}
-        onPointerEnter={() => lit.on(r.light)}
+        onPointerEnter={(e) => lit.hover(e, r.light)}
         onPointerLeave={() => lit.off()}
         onFocus={() => lit.on(r.light)}
         onBlur={() => lit.off()}
@@ -270,24 +271,13 @@ const partRow = (m: Model, id: string, text: string): Next => ({ to: part(id), n
 /** A line as a row. */
 const lineRow = (m: Model, e: Edge, text: string): Next => ({ to: line(e.id), name: `${m.name(e.from)} → ${m.name(e.to)}`, line: text, light: { nodes: [e.from, e.to], edges: [e.id] } });
 
-/** The folded reference at the end of a place. */
-function Reference(props: { title: string; children: Element; open?: boolean }) {
-  return (
-    <section {...stylex.attrs(s.reference)} data-perf="walk-reference">
-      <Fold summary={<span {...stylex.attrs(s.referenceTitle)}>{props.title}</span>} open={props.open} perf="reference">
-        {props.children}
-      </Fold>
-    </section>
-  );
-}
-
 // ---- The PR ------------------------------------------------------------------------------------
 
 /**
- * The PR's place. `changes` is the reference's "All changes, by kind", `rest` the rest of it (the
- * PR's description, coverage, the facets found, Since the last analysis): both folded at the end,
- * after Conflicts. In the fallback (`unbacked`), its sentence leads instead of the walk, "All
- * changes, by kind" unfolded under it, then Conflicts, then the rest of the reference, folded.
+ * The PR's place: its walk, then its tabs: Purposes (in order, and the unclaimed parts),
+ * Conflicts, All changes (`changes`, the stated-rule list) and Description and coverage (`rest`).
+ * In the fallback (`unbacked`), its sentence leads instead of the walk, and there's no Purposes
+ * tab: the tabs open on All changes.
  */
 export function PrWalk(props: { changes: Element; rest: Element }) {
   const nav = useNav();
@@ -295,6 +285,33 @@ export function PrWalk(props: { changes: Element; rest: Element }) {
   const p = () => purposesOf(m());
   const n = () => p().tops.length;
   const unclaimed = () => m().a.unclaimed.length;
+  const conflicts = () => p().conflictsAt({ kind: "pr" });
+  const changes: PanelTab = { key: "changes", label: "All changes", body: () => props.changes };
+  const tabs = (purposes: boolean): PanelTab[] => [
+    ...(purposes
+      ? [
+          {
+            key: "overview",
+            label: "Purposes",
+            body: () => (
+              <>
+                <NextList title="Its purposes, in order" rows={p().tops.map((q) => purposeRow(p(), q))} />
+                <Show when={unclaimed() > 0}>
+                  <p {...stylex.attrs(ui.p, s.gap)}>
+                    <Pick to={{ kind: "unclaimed" }} accent perf="to-unclaimed">
+                      {unclaimed()} changed {unclaimed() === 1 ? "part serves" : "parts serve"} no purpose ›
+                    </Pick>
+                  </p>
+                </Show>
+              </>
+            ),
+          },
+        ]
+      : []),
+    // Without purposes (the fallback), All changes leads, so the tabs open on it.
+    ...(purposes ? [conflictsTab(conflicts()), changes] : [changes, conflictsTab(conflicts())]),
+    { key: "about", label: "Description and coverage", body: () => props.rest },
+  ];
   return (
     <div data-perf="walk-pr">
       <Top trail={[]} kind={n() ? `The whole PR · ${n()} ${n() === 1 ? "purpose" : "purposes"}` : "The whole PR · no purposes"} title={m().a.pr.title} />
@@ -303,19 +320,7 @@ export function PrWalk(props: { changes: Element; rest: Element }) {
         fallback={
           <>
             <WalkText walked={{ walk: m().a.walk, built: false }} />
-            <NextList title="Its purposes, in order" rows={p().tops.map((q) => purposeRow(p(), q))} />
-            <Show when={unclaimed() > 0}>
-              <p {...stylex.attrs(ui.p, s.gap)}>
-                <Pick to={{ kind: "unclaimed" }} accent perf="to-unclaimed">
-                  {unclaimed()} changed {unclaimed() === 1 ? "part serves" : "parts serve"} no purpose ›
-                </Pick>
-              </p>
-            </Show>
-            <Conflicts list={p().conflictsAt({ kind: "pr" })} />
-            <Reference title="All changes, by kind">
-              {props.changes}
-              {props.rest}
-            </Reference>
+            <PanelTabs label="The PR" tabs={tabs(true)} />
           </>
         }
       >
@@ -324,17 +329,17 @@ export function PrWalk(props: { changes: Element; rest: Element }) {
             <p {...stylex.attrs(ui.note, s.gap)} data-perf="unbacked">
               <Ticks text={why()} />
             </p>
-            <Reference title="All changes, by kind" open>
-              {props.changes}
-            </Reference>
-            <Conflicts list={p().conflictsAt({ kind: "pr" })} />
-            <Reference title="The PR, coverage and the facets found">{props.rest}</Reference>
+            <PanelTabs label="The PR" tabs={tabs(false)} />
           </>
         )}
       </Show>
     </div>
   );
 }
+
+
+/** A place's Conflicts tab: its count, and the conflicts without a heading of their own (the tab names them). */
+const conflictsTab = (list: readonly Conflict[]): PanelTab => ({ key: "conflicts", label: "Conflicts", count: list.length, danger: true, body: () => <Conflicts list={list} heading={false} /> });
 
 // ---- A purpose ---------------------------------------------------------------------------------
 
@@ -362,22 +367,35 @@ export function PurposeWalk(props: { id: string; reference: Element }) {
     <div data-perf="walk-purpose" data-id={props.id}>
       <Top trail={trail()} kind={`${sub() ? "Sub-purpose" : "Purpose"} · ${q().kind}`} title={q().name} purpose={props.id} />
       <WalkText walked={{ walk: q().walk, built: false }} />
-      <Show when={(q().rules ?? []).length > 0}>
-        <section data-perf="rules">
-          <H3>Rules it sets</H3>
-          <ul {...stylex.attrs(ui.list, s.rules)}>
-            <For each={q().rules ?? []}>{(r) => <RuleRow r={r} />}</For>
-          </ul>
-        </section>
-      </Show>
-      <Show
-        when={stops().length > 0}
-        fallback={<NextList title="The journey" rows={fallback()} note="No journey was written for it: these are its sub-purposes, then the parts that serve it, each with its role." />}
-      >
-        <NextList title="The journey" rows={stops()} />
-      </Show>
-      <Conflicts list={p().conflictsAt({ kind: "purpose", id: props.id })} />
-      <Reference title="Questions, facets, files and evidence">{props.reference}</Reference>
+      <PanelTabs
+        label="The purpose"
+        tabs={[
+          {
+            key: "overview",
+            label: "Overview",
+            body: () => (
+              <>
+                <Show when={(q().rules ?? []).length > 0}>
+                  <section data-perf="rules">
+                    <H3>Rules it sets</H3>
+                    <ul {...stylex.attrs(ui.list, s.rules)}>
+                      <For each={q().rules ?? []}>{(r) => <RuleRow r={r} />}</For>
+                    </ul>
+                  </section>
+                </Show>
+                <Show
+                  when={stops().length > 0}
+                  fallback={<NextList title="The journey" rows={fallback()} note="No journey was written for it: these are its sub-purposes, then the parts that serve it, each with its role." />}
+                >
+                  <NextList title="The journey" rows={stops()} />
+                </Show>
+              </>
+            ),
+          },
+          conflictsTab(p().conflictsAt({ kind: "purpose", id: props.id })),
+          { key: "parts", label: "Parts and lines", count: q().serves.length + q().carries.length, body: () => props.reference },
+        ]}
+      />
     </div>
   );
 }
@@ -458,7 +476,7 @@ function InPurposes(props: { roles: Role[] }) {
                   {...stylex.attrs(s.role)}
                   data-perf="in-purpose"
                   data-id={g.top}
-                  onPointerEnter={() => lit.on(purposeLight(p(), g.top))}
+                  onPointerEnter={(e) => lit.hover(e, purposeLight(p(), g.top))}
                   onPointerLeave={() => lit.off()}
                 >
                   <div {...stylex.attrs(s.roleHead)}>
@@ -504,9 +522,16 @@ function InPurposes(props: { roles: Role[] }) {
 
 // ---- A part ------------------------------------------------------------------------------------
 
-const BUILT: Record<BuiltKind, string> = { decision: "Decision", constraint: "Constraint", assumption: "Assumption" };
+/** A part's tab bodies, from Panel.tsx: what it does, what changed and how it's built, its questions, connections and files. */
+export interface PartTabs {
+  does: () => Element;
+  facts: () => Element;
+  questions: () => Element;
+  lines: () => Element;
+  files: () => Element;
+}
 
-export function PartWalk(props: { n: Node; reference: Element }) {
+export function PartWalk(props: { n: Node; tabs: PartTabs }) {
   const nav = useNav();
   const m = () => nav.model();
   const p = () => purposesOf(m());
@@ -515,47 +540,47 @@ export function PartWalk(props: { n: Node; reference: Element }) {
   const trail = (): Crumb[] => [prCrumb(m()), ...[...m().ancestors(n.id)].reverse().filter((x) => x !== sys()).map((x) => ({ label: m().nodes.get(x)?.name ?? x, to: part(x) }))];
   const tops = () => p().servedBy(n.id).length;
   const kids = () => m().children.get(n.id) ?? [];
+  const conn = createMemo(() => m().connections(n.id));
   return (
     <div data-perf="walk-part" data-id={n.id}>
       <Top trail={trail()} kind={`Part · ${tops()} ${tops() === 1 ? "purpose" : "purposes"}`} title={n.name} />
       <WalkText walked={partWalk(p(), n)} />
-      <InPurposes roles={p().roles(n.id)} />
-      <Show when={(n.built ?? []).length > 0}>
-        <section data-perf="built">
-          <H3>How it's built</H3>
-          <ul {...stylex.attrs(ui.list)}>
-            <For each={n.built ?? []}>
-              {(b) => (
-                <li {...stylex.attrs(s.fact)} data-perf="built-row" data-kind={b.kind}>
-                  <span {...stylex.attrs(s.factKey)}>{BUILT[b.kind]}</span>
-                  <span><Ticks text={b.text} /></span>
-                </li>
-              )}
-            </For>
-          </ul>
-        </section>
-      </Show>
-      <Show when={n.changeSummary}>
-        {(t) => (
-          <section data-perf="now-does">
-            <H3>What it now does</H3>
-            <p {...stylex.attrs(ui.p)}><Ticks text={t()} /></p>
-          </section>
-        )}
-      </Show>
-      <NextList
-        title="Inside it"
-        rows={kids().map((k) => ({
-          ...partRow(m(), k.id, k.changeSummary ?? k.summary),
-          name: (
-            <>
-              <Mark change={k.change} /> {k.name}
-            </>
-          ),
-        }))}
+      <PanelTabs
+        label="The part"
+        tabs={[
+          {
+            key: "overview",
+            label: "Overview",
+            body: () => (
+              <>
+                <InPurposes roles={p().roles(n.id)} />
+                <Show when={n.responsibilities.length > 0}>
+                  <section data-perf="does">
+                    <H3>What it does ({n.responsibilities.length})</H3>
+                    {props.tabs.does()}
+                  </section>
+                </Show>
+                {props.tabs.facts()}
+                <NextList
+                  title="Inside it"
+                  rows={kids().map((k) => ({
+                    ...partRow(m(), k.id, k.changeSummary ?? k.summary),
+                    name: (
+                      <>
+                        <Mark change={k.change} /> {k.name}
+                      </>
+                    ),
+                  }))}
+                />
+              </>
+            ),
+          },
+          conflictsTab(p().conflictsAt(part(n.id))),
+          { key: "questions", label: "Questions", count: n.questions.length, body: props.tabs.questions },
+          { key: "lines", label: "Connections", count: conn().out.length + conn().into.length, body: props.tabs.lines },
+          { key: "files", label: "Files", count: m().files(n.id).length, body: props.tabs.files },
+        ]}
       />
-      <Conflicts list={p().conflictsAt(part(n.id))} />
-      <Reference title="Questions, facets, files and evidence">{props.reference}</Reference>
     </div>
   );
 }
@@ -578,60 +603,73 @@ export function LineWalk(props: { edges: Edge[]; reference: Element }) {
     <div data-perf="walk-line">
       <Top trail={[prCrumb(m())]} kind={many() ? `Connection · ${props.edges.length} lines` : "Connection"} title={title()} />
       <WalkText walked={lineWalk(m(), props.edges)} />
-      <InPurposes roles={p().lineRoles(ids())} />
-      <Show when={!many()}>
-        <dl {...stylex.attrs(s.facts)} data-perf="line-facts">
-          <dt {...stylex.attrs(s.factKey)}>What flows</dt>
-          <dd {...stylex.attrs(s.factValue)} data-perf="line-flows">
-            <Show when={e().data} fallback={<>Nothing crosses it as data: <Ticks text={e().label} /></>}>
-              {(d) => (
-                <>
-                  <Ticks text={d().what} />, {DIRECTION[d().direction]}
-                </>
-              )}
-            </Show>
-          </dd>
-          <dt {...stylex.attrs(s.factKey)}>When</dt>
-          <dd {...stylex.attrs(s.factValue)} data-perf="line-when">
-            {WHEN[e().when]}
-            <Show when={e().occurs}>{(o) => <>: <Ticks text={o()} /></>}</Show>
-          </dd>
-          <Show when={(e().neededBy ?? []).length > 0}>
-            <dt {...stylex.attrs(s.factKey)}>Needed by</dt>
-            <dd {...stylex.attrs(s.factValue)} data-perf="line-needed">
-              <For each={e().neededBy ?? []}>
-                {(d, i) => (
-                  <>
-                    {i() > 0 ? "; " : ""}
-                    <Show
-                      when={d.purpose != null && p().byId.has(d.purpose) ? d.purpose : undefined}
-                      fallback={
-                        <Show when={d.node != null && m().nodes.has(d.node) ? d.node : undefined} fallback={<Ticks text={d.text} />}>
-                          {(id) => (
-                            <Pick to={part(id())} accent>
-                              <Ticks text={d.text} />
-                            </Pick>
+      <PanelTabs
+        label="The connection"
+        tabs={[
+          {
+            key: "overview",
+            label: "Overview",
+            body: () => (
+              <>
+                <InPurposes roles={p().lineRoles(ids())} />
+                <Show when={!many()}>
+                  <dl {...stylex.attrs(s.facts)} data-perf="line-facts">
+                    <dt {...stylex.attrs(s.factKey)}>What flows</dt>
+                    <dd {...stylex.attrs(s.factValue)} data-perf="line-flows">
+                      <Show when={e().data} fallback={<>Nothing crosses it as data: <Ticks text={e().label} /></>}>
+                        {(d) => (
+                          <>
+                            <Ticks text={d().what} />, {DIRECTION[d().direction]}
+                          </>
+                        )}
+                      </Show>
+                    </dd>
+                    <dt {...stylex.attrs(s.factKey)}>When</dt>
+                    <dd {...stylex.attrs(s.factValue)} data-perf="line-when">
+                      {WHEN[e().when]}
+                      <Show when={e().occurs}>{(o) => <>: <Ticks text={o()} /></>}</Show>
+                    </dd>
+                    <Show when={(e().neededBy ?? []).length > 0}>
+                      <dt {...stylex.attrs(s.factKey)}>Needed by</dt>
+                      <dd {...stylex.attrs(s.factValue)} data-perf="line-needed">
+                        <For each={e().neededBy ?? []}>
+                          {(d, i) => (
+                            <>
+                              {i() > 0 ? "; " : ""}
+                              <Show
+                                when={d.purpose != null && p().byId.has(d.purpose) ? d.purpose : undefined}
+                                fallback={
+                                  <Show when={d.node != null && m().nodes.has(d.node) ? d.node : undefined} fallback={<Ticks text={d.text} />}>
+                                    {(id) => (
+                                      <Pick to={part(id())} accent>
+                                        <Ticks text={d.text} />
+                                      </Pick>
+                                    )}
+                                  </Show>
+                                }
+                              >
+                                {(id) => (
+                                  <Pick to={{ kind: "purpose", ids: [id()] }} accent>
+                                    <PurposeDot id={id()} />
+                                    <Ticks text={d.text} />
+                                  </Pick>
+                                )}
+                              </Show>
+                            </>
                           )}
-                        </Show>
-                      }
-                    >
-                      {(id) => (
-                        <Pick to={{ kind: "purpose", ids: [id()] }} accent>
-                          <PurposeDot id={id()} />
-                          <Ticks text={d.text} />
-                        </Pick>
-                      )}
+                        </For>
+                      </dd>
                     </Show>
-                  </>
-                )}
-              </For>
-            </dd>
-          </Show>
-        </dl>
-      </Show>
-      <NextList title="The connections" rows={many() ? props.edges.map((x) => lineRow(m(), x, x.label)) : []} />
-      <Conflicts list={p().conflictsAt(sel())} />
-      <Reference title="Questions, facets, files and evidence">{props.reference}</Reference>
+                  </dl>
+                </Show>
+                <NextList title="The connections" rows={many() ? props.edges.map((x) => lineRow(m(), x, x.label)) : []} />
+              </>
+            ),
+          },
+          conflictsTab(p().conflictsAt(sel())),
+          { key: "details", label: "Questions and evidence", body: () => props.reference },
+        ]}
+      />
     </div>
   );
 }
@@ -663,7 +701,7 @@ export function UnclaimedWalk() {
                     lit.off();
                     nav.select(part(u.node));
                   }}
-                  onPointerEnter={() => lit.on({ nodes: [u.node], edges: [] })}
+                  onPointerEnter={(e) => lit.hover(e, { nodes: [u.node], edges: [] })}
                   onPointerLeave={() => lit.off()}
                 >
                   <span {...stylex.attrs(s.num)}>{i() + 1}</span>
@@ -767,10 +805,7 @@ const s = stylex.create({
   roleHead: { alignItems: "baseline", display: "flex" },
   roleLine: { marginInlineStart: 14 },
   subRoles: { gap: 6, paddingInlineStart: 14, marginTop: 4, },
-  fact: { gap: 8, alignItems: "baseline", display: "flex", lineHeight: 1.45 },
   facts: { margin: 0, gap: "4px 12px", display: "grid", gridTemplateColumns: "max-content 1fr", marginTop: 12 },
   factKey: { color: colors.muted, flexShrink: 0, fontSize: 12, fontWeight: 650, minWidth: 82 },
   factValue: { margin: 0, overflowWrap: "anywhere" },
-  reference: { marginTop: 22 },
-  referenceTitle: { fontWeight: 650 },
 });
