@@ -39,6 +39,7 @@ import { issueLabel, lineWalk, partWalk, purposesOf, sourcesOf, type Purposes, t
 import { PurposeDot } from "./PurposeDot";
 import { sameSel, type Sel } from "./state";
 import { Cue, Fold, Mark, Pick, Reveal, Ticks, ui } from "./ui";
+import { Tabbed, variant } from "./prototype-panel/PartVariants";
 
 /** A crumb of the trail: what it names and where it goes (undefined: the PR). */
 export interface Crumb {
@@ -295,6 +296,18 @@ export function PrWalk(props: { changes: Element; rest: Element }) {
   const p = () => purposesOf(m());
   const n = () => p().tops.length;
   const unclaimed = () => m().a.unclaimed.length;
+  const overview = () => (
+    <>
+      <NextList title="Its purposes, in order" rows={p().tops.map((q) => purposeRow(p(), q))} />
+      <Show when={unclaimed() > 0}>
+        <p {...stylex.attrs(ui.p, s.gap)}>
+          <Pick to={{ kind: "unclaimed" }} accent perf="to-unclaimed">
+            {unclaimed()} changed {unclaimed() === 1 ? "part serves" : "parts serve"} no purpose ›
+          </Pick>
+        </p>
+      </Show>
+    </>
+  );
   return (
     <div data-perf="walk-pr">
       <Top trail={[]} kind={n() ? `The whole PR · ${n()} ${n() === 1 ? "purpose" : "purposes"}` : "The whole PR · no purposes"} title={m().a.pr.title} />
@@ -303,19 +316,29 @@ export function PrWalk(props: { changes: Element; rest: Element }) {
         fallback={
           <>
             <WalkText walked={{ walk: m().a.walk, built: false }} />
-            <NextList title="Its purposes, in order" rows={p().tops.map((q) => purposeRow(p(), q))} />
-            <Show when={unclaimed() > 0}>
-              <p {...stylex.attrs(ui.p, s.gap)}>
-                <Pick to={{ kind: "unclaimed" }} accent perf="to-unclaimed">
-                  {unclaimed()} changed {unclaimed() === 1 ? "part serves" : "parts serve"} no purpose ›
-                </Pick>
-              </p>
+            {/* PROTOTYPE: C's tabs (`prototype-panel`). */}
+            <Show
+              when={variant() === "C"}
+              fallback={
+                <>
+                  {overview()}
+                  <Conflicts list={p().conflictsAt({ kind: "pr" })} />
+                  <Reference title="All changes, by kind">
+                    {props.changes}
+                    {props.rest}
+                  </Reference>
+                </>
+              }
+            >
+              <Tabbed
+                tabs={[
+                  { key: "overview", label: "Purposes", body: overview },
+                  { key: "conflicts", label: "Conflicts", count: p().conflictsAt({ kind: "pr" }).length, danger: true, body: () => <Conflicts list={p().conflictsAt({ kind: "pr" })} /> },
+                  { key: "changes", label: "All changes", body: () => props.changes },
+                  { key: "about", label: "Description and coverage", body: () => props.rest },
+                ]}
+              />
             </Show>
-            <Conflicts list={p().conflictsAt({ kind: "pr" })} />
-            <Reference title="All changes, by kind">
-              {props.changes}
-              {props.rest}
-            </Reference>
           </>
         }
       >
@@ -357,28 +380,52 @@ export function PurposeWalk(props: { id: string; reference: Element }) {
       const e = m().edges.get(st.ref);
       return e ? [lineRow(m(), e, st.line)] : [];
     });
+  const overview = () => <PurposeOverview q={q()} stops={stops()} fallback={fallback()} />;
   const fallback = (): Next[] => [...p().subs(props.id).map((sp) => purposeRow(p(), sp)), ...q().serves.filter((x) => m().nodes.has(x.node)).map((x) => partRow(m(), x.node, x.role))];
   return (
     <div data-perf="walk-purpose" data-id={props.id}>
       <Top trail={trail()} kind={`${sub() ? "Sub-purpose" : "Purpose"} · ${q().kind}`} title={q().name} purpose={props.id} />
       <WalkText walked={{ walk: q().walk, built: false }} />
-      <Show when={(q().rules ?? []).length > 0}>
+      <Show
+        when={variant() === "C"}
+        fallback={
+          <>
+            {overview()}
+            <Conflicts list={p().conflictsAt({ kind: "purpose", id: props.id })} />
+            <Reference title="Questions, facets, files and evidence">{props.reference}</Reference>
+          </>
+        }
+      >
+        <Tabbed
+          tabs={[
+            { key: "overview", label: "Overview", body: overview },
+            { key: "conflicts", label: "Conflicts", count: p().conflictsAt({ kind: "purpose", id: props.id }).length, danger: true, body: () => <Conflicts list={p().conflictsAt({ kind: "purpose", id: props.id })} /> },
+            { key: "parts", label: "Parts and lines", count: q().serves.length + q().carries.length, body: () => props.reference },
+          ]}
+        />
+      </Show>
+    </div>
+  );
+}
+
+function PurposeOverview(props: { q: Purpose; stops: Next[]; fallback: Next[] }) {
+  return (
+    <>
+      <Show when={(props.q.rules ?? []).length > 0}>
         <section data-perf="rules">
           <H3>Rules it sets</H3>
           <ul {...stylex.attrs(ui.list, s.rules)}>
-            <For each={q().rules ?? []}>{(r) => <RuleRow r={r} />}</For>
+            <For each={props.q.rules ?? []}>{(r) => <RuleRow r={r} />}</For>
           </ul>
         </section>
       </Show>
       <Show
-        when={stops().length > 0}
-        fallback={<NextList title="The journey" rows={fallback()} note="No journey was written for it: these are its sub-purposes, then the parts that serve it, each with its role." />}
+        when={props.stops.length > 0}
+        fallback={<NextList title="The journey" rows={props.fallback} note="No journey was written for it: these are its sub-purposes, then the parts that serve it, each with its role." />}
       >
-        <NextList title="The journey" rows={stops()} />
+        <NextList title="The journey" rows={props.stops} />
       </Show>
-      <Conflicts list={p().conflictsAt({ kind: "purpose", id: props.id })} />
-      <Reference title="Questions, facets, files and evidence">{props.reference}</Reference>
-    </div>
+    </>
   );
 }
 
@@ -574,10 +621,42 @@ export function LineWalk(props: { edges: Edge[]; reference: Element }) {
   const title = () => (many() ? `${props.edges.length} connections` : `${m().name(e().from)} → ${m().name(e().to)}`);
   const ids = () => props.edges.map((x) => x.id);
   const sel = (): Sel => ({ kind: "line", ids: ids() });
+  const overview = () => <LineOverview edges={props.edges} />;
   return (
     <div data-perf="walk-line">
       <Top trail={[prCrumb(m())]} kind={many() ? `Connection · ${props.edges.length} lines` : "Connection"} title={title()} />
       <WalkText walked={lineWalk(m(), props.edges)} />
+      <Show
+        when={variant() === "C"}
+        fallback={
+          <>
+            {overview()}
+            <Conflicts list={p().conflictsAt(sel())} />
+            <Reference title="Questions, facets, files and evidence">{props.reference}</Reference>
+          </>
+        }
+      >
+        <Tabbed
+          tabs={[
+            { key: "overview", label: "Overview", body: overview },
+            { key: "conflicts", label: "Conflicts", count: p().conflictsAt(sel()).length, danger: true, body: () => <Conflicts list={p().conflictsAt(sel())} /> },
+            { key: "details", label: "Questions and evidence", body: () => props.reference },
+          ]}
+        />
+      </Show>
+    </div>
+  );
+}
+
+function LineOverview(props: { edges: Edge[] }) {
+  const nav = useNav();
+  const m = () => nav.model();
+  const p = () => purposesOf(m());
+  const e = () => props.edges[0]!;
+  const many = () => props.edges.length > 1;
+  const ids = () => props.edges.map((x) => x.id);
+  return (
+    <>
       <InPurposes roles={p().lineRoles(ids())} />
       <Show when={!many()}>
         <dl {...stylex.attrs(s.facts)} data-perf="line-facts">
@@ -630,9 +709,7 @@ export function LineWalk(props: { edges: Edge[]; reference: Element }) {
         </dl>
       </Show>
       <NextList title="The connections" rows={many() ? props.edges.map((x) => lineRow(m(), x, x.label)) : []} />
-      <Conflicts list={p().conflictsAt(sel())} />
-      <Reference title="Questions, facets, files and evidence">{props.reference}</Reference>
-    </div>
+    </>
   );
 }
 

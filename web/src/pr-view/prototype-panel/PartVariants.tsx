@@ -153,7 +153,7 @@ function ConflictBox(props: { list: readonly Conflict[] }) {
  * Questions, compact: each question one quiet line with its answer under it at reading size, the
  * claims one click further ("N sources ›"). No bands, no rules.
  */
-function QuestionsCompact(props: { qs: Question[] }) {
+export function QuestionsCompact(props: { qs: Question[] }) {
   const nav = useNav();
   return (
     <Show when={props.qs.length > 0} fallback={<p {...stylex.attrs(ui.p, ui.muted)}>No questions were answered for it.</p>}>
@@ -297,35 +297,39 @@ export function PartB(props: { n: Node }) {
 
 // ---- C: tabs -----------------------------------------------------------------------------------
 
-type Tab = "overview" | "conflicts" | "questions" | "lines" | "files";
-// Kept across parts: moving to another part keeps the tab you were reading.
-const [tab, setTab] = createSignal<Tab>("overview");
+/** One tab: its key (shared across places, so moving keeps the tab you're on), label, count and body. */
+export interface TabDef {
+  key: string;
+  label: string;
+  count?: number;
+  danger?: boolean;
+  body: () => Element;
+}
 
-export function PartC(props: { n: Node }) {
-  const nav = useNav();
-  const m = () => nav.model();
-  const p = () => purposesOf(m());
-  const n = props.n;
-  const c = () => counts(m(), n);
-  const tabs = (): { key: Tab; label: string; count?: number; danger?: boolean }[] => [
-    { key: "overview", label: "Overview" },
-    { key: "conflicts", label: "Conflicts", count: c().conflicts, danger: true },
-    { key: "questions", label: "Questions", count: c().questions },
-    { key: "lines", label: "Connections", count: c().lines },
-    { key: "files", label: "Files", count: c().files },
-  ];
+// Kept across places: moving to another part (or the PR, a purpose, a line) keeps the tab you were
+// reading, when that place has it and it isn't empty; else Overview.
+const [tab, setTab] = createSignal("overview");
+
+/** C's tab strip and the chosen tab's body. */
+export function Tabbed(props: { tabs: TabDef[] }) {
+  // Block bodies: StyleX evaluates an expression-bodied arrow read inside `attrs`.
+  const usable = (t: TabDef) => {
+    return t.count !== 0;
+  };
+  const current = () => {
+    return props.tabs.find((t) => t.key === tab() && usable(t)) ?? props.tabs[0]!;
+  };
   return (
-    <div data-perf="walk-part" data-id={n.id} data-variant="C">
-      <Head n={n} />
+    <>
       <div role="tablist" {...stylex.attrs(s.tabs)}>
-        <For each={tabs()}>
+        <For each={props.tabs}>
           {(t) => (
             <button
               type="button"
               role="tab"
-              aria-selected={tab() === t.key ? "true" : "false"}
-              disabled={t.count === 0}
-              {...stylex.attrs(s.tab, tab() === t.key && s.tabOn)}
+              aria-selected={current().key === t.key ? "true" : "false"}
+              disabled={!usable(t)}
+              {...stylex.attrs(s.tab, current().key === t.key && s.tabOn)}
               onClick={() => setTab(t.key)}
             >
               {t.label}
@@ -337,30 +341,57 @@ export function PartC(props: { n: Node }) {
         </For>
       </div>
       <div role="tabpanel" {...stylex.attrs(s.tabBody)}>
-        <Show when={tab() === "overview"}>
-          <InPurposes roles={p().roles(n.id)} />
-          <Show when={n.responsibilities.length > 0}>
-            <H3>What it does ({n.responsibilities.length})</H3>
-            <Responsibilities n={n} />
-          </Show>
-          <H3>What changed</H3>
-          <Changes n={n} />
-          <Inside n={n} />
-        </Show>
-        <Show when={tab() === "conflicts"}>
-          <Conflicts list={p().conflictsAt(part(n.id))} />
-        </Show>
-        <Show when={tab() === "questions"}>
-          <QuestionsCompact qs={n.questions} />
-        </Show>
-        <Show when={tab() === "lines"}>
-          <Connections n={n} />
-        </Show>
-        <Show when={tab() === "files"}>
-          <Paths n={n} />
-          <FilesGrid n={n} />
+        <Show when={current()} keyed>
+          {(t) => t.body()}
         </Show>
       </div>
+    </>
+  );
+}
+
+export function PartC(props: { n: Node }) {
+  const nav = useNav();
+  const m = () => nav.model();
+  const p = () => purposesOf(m());
+  const n = props.n;
+  const c = () => counts(m(), n);
+  return (
+    <div data-perf="walk-part" data-id={n.id} data-variant="C">
+      <Head n={n} />
+      <Tabbed
+        tabs={[
+          {
+            key: "overview",
+            label: "Overview",
+            body: () => (
+              <>
+                <InPurposes roles={p().roles(n.id)} />
+                <Show when={n.responsibilities.length > 0}>
+                  <H3>What it does ({n.responsibilities.length})</H3>
+                  <Responsibilities n={n} />
+                </Show>
+                <H3>What changed</H3>
+                <Changes n={n} />
+                <Inside n={n} />
+              </>
+            ),
+          },
+          { key: "conflicts", label: "Conflicts", count: c().conflicts, danger: true, body: () => <Conflicts list={p().conflictsAt(part(n.id))} /> },
+          { key: "questions", label: "Questions", count: c().questions, body: () => <QuestionsCompact qs={n.questions} /> },
+          { key: "lines", label: "Connections", count: c().lines, body: () => <Connections n={n} /> },
+          {
+            key: "files",
+            label: "Files",
+            count: c().files,
+            body: () => (
+              <>
+                <Paths n={n} />
+                <FilesGrid n={n} />
+              </>
+            ),
+          },
+        ]}
+      />
     </div>
   );
 }
