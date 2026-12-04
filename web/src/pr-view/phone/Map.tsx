@@ -152,6 +152,9 @@ export function createMap(o: { ctl: () => PhoneCtl; drawer: Accessor<number> }) 
       if (!it || untrack(c.glide)) return;
       if (isOpen(it)) return title ? ctl.foldBlock(it.id) : ctl.showBlock(it.id);
       if (it.folded) return ctl.openBlock(it.id);
+      // A pick is placed for itself: a placement still waiting (an open's fit, due when its glide
+      // lands) is for what was there before, and would leave the pick at the block's zoom.
+      want = undefined;
       if (it.node) {
         if (double && opensIn(m(), it)) return ctl.openInside(it.node.id, true);
         return ctl.pick(part(it.node.id));
