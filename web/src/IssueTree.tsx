@@ -41,7 +41,7 @@ import type { Related } from "./bindings/Related";
 import type { Repo } from "./bindings/Repo";
 import { createColumns } from "./columns";
 import { opens, opensKey, opensNow, setOpens, type Opens } from "./expand";
-import { CardLayer, createCard, createRowFocus, keepsSelection, ListHead, PULSE_AFTER_MS, ROW_HEIGHT, Row, widthsOf, type Card, type Cols, type TreeLook } from "./IssueList";
+import { BusyTrace, CardLayer, createCard, createRowFocus, keepsSelection, ListHead, PULSE_AFTER_MS, ROW_HEIGHT, Row, widthsOf, type Card, type Cols, type TreeLook } from "./IssueList";
 import { cx, cxTable } from "./cx";
 import { applyNextAtOnce, createHeld } from "./held";
 import { touch } from "./keys";
@@ -454,7 +454,9 @@ export function IssueTree(props: { search: string; openId?: number }) {
     <>
       <div ref={column} {...stylex.attrs(s.column, widthsOf(cols))}>
         <ListHead cols={cols} time={time().head} />
-        <div {...stylex.attrs(s.frame, pulse() && s.pulse)} data-perf="list-frame" aria-busy={pulse() ? "true" : undefined}>
+        {/* As the list's: the busy trace sits on a frame outside the rows' Loading boundary, which
+            holds the old rows while the next view loads. */}
+        <div {...stylex.attrs(s.frame)} data-perf="list-frame" aria-busy={pulse() ? "true" : undefined}>
           <Loading fallback={<div {...stylex.attrs(s.scroller)} data-perf="tree" aria-busy="true" />}>
             <Nodes
               nodes={withMoves(page().nodes, moves())}
@@ -472,6 +474,9 @@ export function IssueTree(props: { search: string; openId?: number }) {
               card={card}
             />
           </Loading>
+          <Show when={pulse()}>
+            <BusyTrace />
+          </Show>
         </div>
       </div>
       <CardLayer card={card} search={props.search} />
@@ -1005,11 +1010,6 @@ function Lead(props: { node: TreeNode; dragged: boolean; drags: boolean; onToggl
   );
 }
 
-const pulseOutline = stylex.keyframes({
-  from: { outlineColor: "transparent" },
-  to: { outlineColor: colors.accent },
-});
-
 const s = stylex.create({
   column: {
     containerType: "inline-size",
@@ -1023,10 +1023,7 @@ const s = stylex.create({
     display: "flex",
     flexDirection: "column",
     flexGrow: 1,
-    outlineColor: "transparent",
-    outlineOffset: -2,
-    outlineStyle: "solid",
-    outlineWidth: 2,
+    position: "relative",
     minHeight: 0,
   },
   scroller: {
@@ -1041,13 +1038,6 @@ const s = stylex.create({
   dragging: {
     cursor: "grabbing",
     userSelect: "none",
-  },
-  pulse: {
-    animationDirection: "alternate",
-    animationDuration: "0.6s",
-    animationIterationCount: "infinite",
-    animationName: pulseOutline,
-    animationTimingFunction: "ease-in-out",
   },
   sizer: (height: number) => ({
     position: "relative",

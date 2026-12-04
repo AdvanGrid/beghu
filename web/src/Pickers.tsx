@@ -1,4 +1,5 @@
-// The detail's pickers: Labels, Assignees and Milestone each open one under their property row. A
+// The detail's pickers: Labels, Assignees and Milestone each open one beside their row's values,
+// level with the row, so it reads as that row's and covers neither its values nor its name. A
 // chunk of its own, loaded the first time one opens (IssuePanel.tsx); it brings the writes code
 // with it, since every pick is a write. The create form (CreateIssue.tsx) opens the same pickers
 // on its draft (`DraftPicker`), where a pick only changes the draft.
@@ -261,73 +262,75 @@ function PickerOn(props: {
   /** The active option's id, if there is such an option. */
   const activeId = () => (active() < items().length ? `${listId()}-${active()}` : undefined);
   return (
-    <div
-      ref={root}
-      role="dialog"
-      aria-label={`Pick ${kind().noun}`}
-      data-perf="picker"
-      data-prop={props.prop}
-      data-keys="picker"
-      {...stylex.attrs(s.pop)}
-      onKeyDown={onKeyDown}
-      onFocusOut={onFocusOut}
-      // A press on what isn't a control here (the filter's margin, the Loading or error note, the
-      // options and the list's gaps) would focus the issue's scroller, which takes focus, and so
-      // close it: the focus stays where it is. The filter box and the buttons take theirs.
-      onPointerDown={(e) => {
-        if (!(e.target as Element).closest("input, button")) e.preventDefault();
-      }}
-    >
-      <input
-        ref={input}
-        type="text"
-        role="combobox"
-        aria-expanded="true"
-        aria-autocomplete="list"
-        aria-controls={list() ? listId() : undefined}
-        aria-activedescendant={activeId()}
-        aria-label={`Filter ${kind().noun}`}
-        placeholder={`Filter ${kind().noun}`}
-        value={text()}
-        onInput={(e) => {
-          setText(e.currentTarget.value);
-          setActive(0);
+    <span {...stylex.attrs(s.at)}>
+      <div
+        ref={root}
+        role="dialog"
+        aria-label={`Pick ${kind().noun}`}
+        data-perf="picker"
+        data-prop={props.prop}
+        data-keys="picker"
+        {...stylex.attrs(s.pop)}
+        onKeyDown={onKeyDown}
+        onFocusOut={onFocusOut}
+        // A press on what isn't a control here (the filter's margin, the Loading or error note, the
+        // options and the list's gaps) would focus the issue's scroller, which takes focus, and so
+        // close it: the focus stays where it is. The filter box and the buttons take theirs.
+        onPointerDown={(e) => {
+          if (!(e.target as Element).closest("input, button")) e.preventDefault();
         }}
-        {...stylex.attrs(s.filter)}
-      />
-      <Errored
-        fallback={(err, reset) => (
-          <p {...stylex.attrs(s.note)} role="alert">
-            Couldn't load the {kind().noun}: {whyNot(err())} ·{" "}
-            <button
-              type="button"
-              {...stylex.attrs(s.link)}
-              onClick={() => {
-                if (err() instanceof SessionEnded) return signIn();
-                forgetFailure(kind().read);
-                reset();
-              }}
-            >
-              Retry
-            </button>
-          </p>
-        )}
       >
-        <Loading fallback={<p {...stylex.attrs(s.note)} aria-busy="true">Loading…</p>}>
-          <Options
-            prop={props.prop}
-            d={props.d}
-            text={text()}
-            active={active()}
-            id={listId()}
-            listed={(shown) => setList(() => shown)}
-            choose={choose}
-            busy={props.busy}
-            hover={setActive}
-          />
-        </Loading>
-      </Errored>
-    </div>
+        <input
+          ref={input}
+          type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-autocomplete="list"
+          aria-controls={list() ? listId() : undefined}
+          aria-activedescendant={activeId()}
+          aria-label={`Filter ${kind().noun}`}
+          placeholder={`Filter ${kind().noun}`}
+          value={text()}
+          onInput={(e) => {
+            setText(e.currentTarget.value);
+            setActive(0);
+          }}
+          {...stylex.attrs(s.filter)}
+        />
+        <Errored
+          fallback={(err, reset) => (
+            <p {...stylex.attrs(s.note)} role="alert">
+              Couldn't load the {kind().noun}: {whyNot(err())} ·{" "}
+              <button
+                type="button"
+                {...stylex.attrs(s.link)}
+                onClick={() => {
+                  if (err() instanceof SessionEnded) return signIn();
+                  forgetFailure(kind().read);
+                  reset();
+                }}
+              >
+                Retry
+              </button>
+            </p>
+          )}
+        >
+          <Loading fallback={<p {...stylex.attrs(s.note)} aria-busy="true">Loading…</p>}>
+            <Options
+              prop={props.prop}
+              d={props.d}
+              text={text()}
+              active={active()}
+              id={listId()}
+              listed={(shown) => setList(() => shown)}
+              choose={choose}
+              busy={props.busy}
+              hover={setActive}
+            />
+          </Loading>
+        </Errored>
+      </div>
+    </span>
   );
 }
 
@@ -405,6 +408,18 @@ function Options(props: {
 // Every value here is one the app already uses where it could be: StyleX's one stylesheet is
 // first-load CSS.
 const s = stylex.create({
+  // Where a picker opens: the rest of the line after the row's last value, as a flex item of the
+  // row's values. Its margin takes back the row's gap, so it fits on any line and opening moves
+  // nothing.
+  at: {
+    alignSelf: "stretch",
+    flexBasis: 0,
+    flexGrow: 1,
+    flexShrink: 0,
+    marginInlineStart: -4,
+    position: "relative",
+    minWidth: 0,
+  },
   pop: {
     borderColor: colors.line,
     borderRadius: 6,
@@ -418,8 +433,9 @@ const s = stylex.create({
     flexDirection: "column",
     position: "absolute",
     zIndex: 10,
-    left: 0,
-    top: "100%",
+    // Just after the last value, or against the row's right edge where that leaves it no room.
+    left: "min(4px, 100% - 300px)",
+    top: -4,
     width: 300,
   },
   filter: {
