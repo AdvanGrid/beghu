@@ -1,11 +1,21 @@
 // The browser suite: full Chromium against the production build, each action timed from its
 // input event to the frame that shows the right outcome (probe.ts), with the right rows taken
 // from the API beforehand. Beside the timings it counts what a page load and each action cost:
-// the request depth of the first load (cold and warm), its bytes (gzip), the list fetches a load
-// makes (the stream open's reset refetches it: measured, with no exemption), the round trips of
-// a filter and of opening an issue, the refetch batches of a push, the rows rendered while
+// the request depth of the first load (cold and warm), its bytes (gzip), the PR view's modules it
+// mustn't fetch (in any chunk, the entry's included) and the view's chunks' own bytes (gzip), the list fetches a load makes (the stream open's
+// reset refetches it: measured, with no exemption), the round trips of a filter and of opening
+// an issue, the refetch batches of a push, the rows rendered while
 // scrolling and the long tasks meanwhile.
+//
+// The PR view's canvas (#182), on the tiled analyses (#2627's shape at 1×, and 3×; uploaded on
+// the first sample that needs them, unless the stack has them): a cold navigation to the frame
+// with the top-level drawing, and the round trips chained before it; from the PR panel's link in
+// a warm app to the drawing; a revisit's bytes for the analysis; and a double-click on a block to
+// the frame its glide starts in, with the long tasks from the click to the glide's end.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { type Browser, type BrowserContext, type CDPSession, type Page, chromium } from "playwright-core";
+import { ensureTiles, type Tile } from "./analyses.ts";
 import { expected, fetchRaw, Session, settle } from "./http.ts";
 import { probe, type Check, type Outcome } from "./probe.ts";
 import { control, type Stack } from "./stack.ts";
@@ -15,6 +25,64 @@ import { sleep } from "./stats.ts";
 const VIEWPORT = { width: 1280, height: 800 };
 /** How long a page goes without an API request before its load or action counts as done. */
 const QUIET_MS = 1000;
+
+/** The PR view's source module, as the Vite manifest keys it (web/src/router.tsx imports it lazily). */
+const VIEW_MODULE = "src/pr-view/View.tsx";
+
+/**
+ * The PR view's chunks (`/assets/…`) in a web build: its module's and those it imports
+ * statically, at any depth, the entry's aside (first-load JS). None in a build from before the
+ * view (main, when this tree is compared with it): its gates go unmeasured there.
+ */
+export function viewChunks(web: string): string[] {
+  const path = join(web, ".vite", "manifest.json");
+  if (!existsSync(path)) return [];
+  const manifest = JSON.parse(readFileSync(path, "utf8")) as Record<string, { file: string; isEntry?: boolean; imports?: string[] }>;
+  if (!manifest[VIEW_MODULE]) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const todo = [VIEW_MODULE];
+  for (let k = todo.pop(); k !== undefined; k = todo.pop()) {
+    const m = manifest[k];
+    if (!m || m.isEntry || seen.has(k)) continue;
+    seen.add(k);
+    out.push(`/${m.file}`);
+    todo.push(...(m.imports ?? []));
+  }
+  return out;
+}
+
+/** The PR view's own source (`src/pr-view/`) and the Analyse module it shares with the PR panel. */
+const isViewModule = (m: string) => m.startsWith("src/pr-view/") || m === "src/Analyse.tsx";
+
+/**
+ * The PR view's modules (`isViewModule`) in the chunks `fetched` (`/assets/…` paths), the entry
+ * included: from the build's module list (`.vite/modules.json`, web/vite.config.ts `moduleList`),
+ * each chunk's source modules. Undefined for a build without the list (main, when this tree is
+ * compared with it): the gate goes unmeasured there. Throws if the list names no `src/pr-view/`
+ * module in the view's own chunks (`viewChunks`): its module ids no longer match the paths this
+ * looks for (or the view's chunks are gone), and a count of none would pass for nothing.
+ */
+export function viewModulesIn(web: string, fetched: string[]): { found: string[]; chunks: number } | undefined {
+  const path = join(web, ".vite", "modules.json");
+  if (!existsSync(path)) return undefined;
+  const list = JSON.parse(readFileSync(path, "utf8")) as Record<string, string[]>;
+  const own = viewChunks(web);
+  if (!own.some((url) => list[url.replace(/^\//, "")]?.some((m) => m.startsWith("src/pr-view/")))) {
+    throw new Error(
+      `browser.cold.pr-view-modules: ${path} lists no src/pr-view/ module in the PR view's own chunks (${own.join(", ") || "none in the manifest"}), so the gate can't tell view code from the rest: check web/vite.config.ts moduleList's paths`,
+    );
+  }
+  const found: string[] = [];
+  let chunks = 0;
+  for (const url of new Set(fetched)) {
+    const modules = list[url.replace(/^\//, "")];
+    if (!modules) continue;
+    chunks++;
+    for (const m of modules) if (isViewModule(m)) found.push(`${url}: ${m}`);
+  }
+  return { found, chunks };
+}
 
 export function launch(): Promise<Browser> {
   return chromium.launch({ channel: "chromium", headless: true });
@@ -108,9 +176,10 @@ const strip = (u: string) => u.split("#")[0]!;
 /**
  * The load's depth: the longest chain of network round trips, each request one deeper than what
  * started it, a cache hit adding none. Only the first request for each URL begun before the list
- * was ready counts (the stream's reset refetch comes after, from the stream).
+ * was ready counts (the stream's reset refetch comes after, from the stream). `only`: the chains
+ * to the URLs it picks alone (what a drawing waits on), not every request begun before.
  */
-function depth(reqs: Map<string, Req>, readyAt: number): { depth: number; chain: string[] } {
+function depth(reqs: Map<string, Req>, readyAt: number, only?: (url: string) => boolean): { depth: number; chain: string[] } {
   const firsts = new Map<string, Req>();
   for (const r of reqs.values()) {
     const u = strip(r.url);
@@ -131,6 +200,7 @@ function depth(reqs: Map<string, Req>, readyAt: number): { depth: number; chain:
   };
   let best = { depth: 0, chain: [] as string[] };
   for (const u of firsts.keys()) {
+    if (only && !only(u)) continue;
     const d = of(u, new Set());
     if (d.depth > best.depth) best = d;
   }
@@ -201,7 +271,15 @@ export async function browserProbes(c: BrowserCtx): Promise<Probe[]> {
 
   probes.push({
     name: "browser.cold",
-    gates: ["browser.cold.ms", "browser.cold.depth", "browser.load.list-fetches", "browser.first-load.kb", "browser.first-load.html.kb"],
+    gates: [
+      "browser.cold.ms",
+      "browser.cold.depth",
+      "browser.load.list-fetches",
+      "browser.first-load.kb",
+      "browser.first-load.html.kb",
+      "browser.cold.pr-view-modules",
+      "browser.pr-view.kb",
+    ],
     async sample(): Promise<Sample> {
       // Live and write samples reorder the list: what it should show is read again each time.
       const top = await expected(c.session);
@@ -241,6 +319,27 @@ export async function browserProbes(c: BrowserCtx): Promise<Probe[]> {
           values["browser.first-load.kb"] = total / 1024;
           values["browser.first-load.html.kb"] = html / 1024;
           evidence["browser.first-load.kb"] = sizes;
+          // The PR view's code is its own route's: none of its modules loads with the list, in its
+          // chunks or inlined into another (the entry's included).
+          const fetchedPaths = all.filter((r) => r.url.startsWith(c.stack.url)).map((r) => new URL(r.url).pathname);
+          const modules = viewModulesIn(c.stack.build.web, fetchedPaths);
+          if (modules) {
+            values["browser.cold.pr-view-modules"] = modules.found.length;
+            evidence["browser.cold.pr-view-modules"] = modules.found.length ? modules.found : [`none in the ${modules.chunks} chunks fetched`];
+          }
+          const view = viewChunks(c.stack.build.web);
+          if (view.length > 0) {
+            let bytes = 0;
+            const each: string[] = [];
+            for (const chunk of view) {
+              const a = await fetchRaw(`${c.stack.url}${chunk}`);
+              if (a.status !== 200) throw new Error(`${chunk}: ${a.status}`);
+              bytes += a.wire.length;
+              each.push(`${chunk} ${(a.wire.length / 1024).toFixed(1)}`);
+            }
+            values["browser.pr-view.kb"] = bytes / 1024;
+            evidence["browser.pr-view.kb"] = each;
+          }
           coldCounted = true;
         }
         return { values, evidence };
@@ -483,5 +582,231 @@ export async function browserProbes(c: BrowserCtx): Promise<Probe[]> {
     },
   });
 
+  probes.push(...prViewProbes(c));
+  return probes;
+}
+
+/** How long a PR view sample may wait for its drawing (the first can wait on the server's first read). */
+const DRAWING_MS = 120_000;
+/** The canvas's glide (web/src/pr-view/canvas/Canvas.tsx `GLIDE_MS`), and a frame's margin. */
+const GLIDE_MS = 420;
+/**
+ * The block browser.pr-block-open(-3x) opens: beghu#191's fake GitHub's `src`, drawn as a block
+ * that opens, in view, in each tile's start view: the PR's fold plan (#183), inside the fake
+ * GitHub crate the plan opens. (Before the plan opened again after grouping it opened the server
+ * crate, which the plan now opens itself; before the fold, the analysis-wasm crate, which the
+ * fold puts in the tiles' group of libraries.)
+ */
+const OPENED = "crates-fake-github.src";
+/** The part browser.pr-codeview-3x goes to the code view at, from the fold: the same block. */
+const CODE_VIEW_AT = OPENED;
+/** A long task, as the Long Tasks API reports one. */
+const LONG_TASK_MS = 50;
+
+/**
+ * Where block `id` is on the canvas, by its ID: drawn as a block (one that opens, with `opens`),
+ * wholly in view above the bottom bar. Or why not, for the probe to fail on: a change to the start
+ * view can't change what's measured.
+ */
+async function blockInView(page: Page, id: string, opens: boolean): Promise<{ x: number; y: number } | string> {
+  return page.evaluate(
+    ([id, opens]) => {
+      const vp = document.querySelector<HTMLElement>('[data-perf="canvas-viewport"]')!.getBoundingClientRect();
+      const el = document.querySelector<HTMLElement>(`[data-perf="block"][data-id="${id}"]:not([data-grid])`);
+      if (!el) return `${id} isn't drawn as a block`;
+      if (opens && !(el.textContent ?? "").includes("double-click")) return `${id} isn't drawn as a block that opens`;
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 && r.left >= vp.left && r.top >= vp.top && r.right <= vp.right && r.bottom <= vp.bottom - 60)) return `${id} isn't in view`;
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    },
+    [id, opens] as const,
+  );
+}
+
+/** The PR view's gates (#182), on the tiled analyses. */
+function prViewProbes(c: BrowserCtx): Probe[] {
+  let tilesP: Promise<Tile[]> | undefined;
+  const tile = async (name: "tiled-1x" | "tiled-3x") => {
+    tilesP ??= ensureTiles(c.stack, c.session);
+    const t = (await tilesP).find((x) => x.name === name);
+    if (!t) throw new Error(`no ${name} analysis`);
+    return t;
+  };
+  const viewOf = (t: Tile) => `/${t.repo}/pull/${t.number}/view`;
+  const probes: Probe[] = [];
+  const view = viewChunks(c.stack.build.web);
+  let depthCounted = false;
+  let bytesCounted = false;
+
+  // A cold navigation to the view: navigation start to the frame with the top-level drawing.
+  for (const [name, which] of [
+    ["browser.pr-cold", "tiled-1x"],
+    ["browser.pr-cold-3x", "tiled-3x"],
+  ] as const) {
+    const gates = which === "tiled-1x" ? [`${name}.ms`, `${name}.depth`] : [`${name}.ms`];
+    probes.push({
+      name,
+      gates,
+      async sample(): Promise<Sample> {
+        const t = await tile(which);
+        const ctx = await c.browser.newContext({ viewport: VIEWPORT, baseURL: c.stack.url, storageState: c.state });
+        try {
+          await ctx.addInitScript(probe, { kind: "drawing", analysis: t.analysis } as Check);
+          const page = await ctx.newPage();
+          const cdp = await ctx.newCDPSession(page);
+          const reqs = await network(cdp);
+          await page.goto(viewOf(t));
+          const at = await outcome(page, DRAWING_MS);
+          const values: Record<string, number> = { [`${name}.ms`]: at.t };
+          const evidence: Record<string, string[]> = {};
+          if (which === "tiled-1x" && !depthCounted) {
+            // The round trips the drawing waits on: the graph's and the view's chunks' chains
+            // (the claims come after the graph, and the drawing never waits for them).
+            const graph = `/api/${t.repo}/pulls/${t.number}/analysis`;
+            const d = depth(reqs, at.date, (u) => new URL(u).pathname === graph || view.includes(new URL(u).pathname));
+            values[`${name}.depth`] = d.depth;
+            evidence[`${name}.depth`] = [d.chain.join(" → ")];
+            depthCounted = true;
+          }
+          return { values, evidence };
+        } finally {
+          await ctx.close();
+        }
+      },
+    });
+  }
+
+  // The PR panel's link to the view in a warm app, to the drawing; then a revisit's bytes.
+  probes.push({
+    name: "browser.pr-open",
+    gates: ["browser.pr-open.ms", "browser.pr-warm.kb"],
+    async sample(): Promise<Sample> {
+      const t = await tile("tiled-1x");
+      const page = await c.warm.newPage();
+      try {
+        await page.goto(`/${t.repo}/pull/${t.number}`);
+        const link = page.locator(`[data-perf="analyse-main"][href="${viewOf(t)}"]`);
+        await link.waitFor({ timeout: DRAWING_MS });
+        const r = await act(page, { kind: "drawing", analysis: t.analysis }, () => link.click());
+        const values: Record<string, number> = { "browser.pr-open.ms": r.ms };
+        const evidence: Record<string, string[]> = {};
+        if (!bytesCounted) {
+          // A revisit: the graph revalidated (a 304), the claims from the cache. Their bodies'
+          // bytes on the wire.
+          await sleep(QUIET_MS);
+          const again = await c.warm.newPage();
+          try {
+            const cdp = await c.warm.newCDPSession(again);
+            const got = new Map<string, { url: string; status: number; cached: boolean; bytes: number }>();
+            await cdp.send("Network.enable");
+            cdp.on("Network.requestWillBeSent", (e) => {
+              const u = new URL(e.request.url);
+              if (u.pathname.includes("/analysis")) got.set(e.requestId, { url: u.pathname, status: 0, cached: false, bytes: 0 });
+            });
+            cdp.on("Network.requestServedFromCache", (e) => {
+              const g = got.get(e.requestId);
+              if (g) g.cached = true;
+            });
+            cdp.on("Network.responseReceived", (e) => {
+              const g = got.get(e.requestId);
+              if (!g) return;
+              g.status = e.response.status;
+              g.cached ||= !!(e.response.fromDiskCache || e.response.fromPrefetchCache || e.response.fromServiceWorker);
+            });
+            cdp.on("Network.dataReceived", (e) => {
+              const g = got.get(e.requestId);
+              if (g) g.bytes += e.encodedDataLength;
+            });
+            await again.addInitScript(probe, null);
+            await again.goto(viewOf(t));
+            await again.evaluate((x) => window.__perf.arm(x), { kind: "drawing", analysis: t.analysis } as Check);
+            await outcome(again, DRAWING_MS);
+            await sleep(QUIET_MS);
+            const all = [...got.values()];
+            if (!all.some((g) => g.url.endsWith("/claims"))) throw new Error("the revisit never asked for the claims");
+            values["browser.pr-warm.kb"] = all.reduce((n, g) => n + g.bytes, 0) / 1024;
+            evidence["browser.pr-warm.kb"] = all.map((g) => `${g.url} ${g.cached ? "cache" : g.status} ${(g.bytes / 1024).toFixed(1)}`);
+          } finally {
+            await again.close();
+          }
+          bytesCounted = true;
+        }
+        return { values, evidence };
+      } finally {
+        await page.close();
+      }
+    },
+  });
+
+  // "Code view at ‹part›" on the 3x tile, from the fold's start view (#183): from the click to the
+  // frame layout A's glide starts in, opened down to the part (the old start view's drawing, and
+  // more). The part is picked first, as a reader does: its click selects it and keeps the fold.
+  probes.push({
+    name: "browser.pr-codeview-3x",
+    gates: ["browser.pr-codeview-3x.ms"],
+    async sample(): Promise<Sample> {
+      const t = await tile("tiled-3x");
+      const page = await c.warm.newPage();
+      try {
+        await page.goto(viewOf(t));
+        await page.evaluate((x) => window.__perf.arm(x), { kind: "drawing", analysis: t.analysis } as Check);
+        await outcome(page, DRAWING_MS);
+        // The same block each sample and each run, in view: if it isn't, the probe fails.
+        const at = await blockInView(page, CODE_VIEW_AT, false);
+        if (typeof at === "string") throw new Error(`browser.pr-codeview-3x: ${at}`);
+        await page.mouse.click(at.x, at.y);
+        const go = page.locator('[data-perf="code-view-at"]');
+        await go.waitFor({ timeout: DRAWING_MS });
+        await sleep(QUIET_MS);
+        const n = Number((await page.locator('[data-perf="canvas-viewport"]').getAttribute("data-glide")) ?? 0) + 1;
+        const r = await act(page, { kind: "glide", n }, () => go.click());
+        if (!(await page.locator('[data-perf="back-to-fold"]').count())) throw new Error("browser.pr-codeview-3x: the code view didn't open");
+        return { values: { "browser.pr-codeview-3x.ms": r.ms } };
+      } finally {
+        await page.close();
+      }
+    },
+  });
+
+  // A double-click on a block to the frame its glide starts in (the clicked block's first click
+  // selects it), and the long tasks from the click to the glide's end. The block is OPENED, a
+  // part of beghu#191's recording that every tile draws in the start view (the PR's fold plan,
+  // #183).
+  for (const [name, which] of [
+    ["browser.pr-block-open", "tiled-1x"],
+    ["browser.pr-block-open-3x", "tiled-3x"],
+  ] as const) {
+    probes.push({
+      name,
+      gates: [`${name}.ms`, `${name}.long-tasks`],
+      async sample(): Promise<Sample> {
+        const t = await tile(which);
+        const page = await c.warm.newPage();
+        try {
+          await page.goto(viewOf(t));
+          await page.evaluate((x) => window.__perf.arm(x), { kind: "drawing", analysis: t.analysis } as Check);
+          await outcome(page, DRAWING_MS);
+          // The same block each sample and each run, by its ID: a change to the start view can't
+          // change what's measured. It must be in view and open: if it isn't, the probe fails.
+          const target = await blockInView(page, OPENED, true);
+          if (typeof target === "string") throw new Error(`${name}: ${target}`);
+          await sleep(QUIET_MS);
+          const n = Number((await page.locator('[data-perf="canvas-viewport"]').getAttribute("data-glide")) ?? 0) + 1;
+          const since = await page.evaluate(() => performance.now());
+          await page.mouse.move(target.x, target.y, { steps: 1 });
+          const r = await act(page, { kind: "glide", n }, () => page.mouse.dblclick(target.x, target.y));
+          await sleep(GLIDE_MS + 200);
+          const long = await page.evaluate((t0) => window.__perf.longTasks.filter((l) => l.start >= t0).map((l) => l.duration), since);
+          const over = long.filter((d) => d > LONG_TASK_MS);
+          return {
+            values: { [`${name}.ms`]: r.ms, [`${name}.long-tasks`]: over.length },
+            evidence: { [`${name}.long-tasks`]: [`opening ${OPENED}`, ...over.map((d) => `${Math.round(d)} ms`)] },
+          };
+        } finally {
+          await page.close();
+        }
+      },
+    });
+  }
   return probes;
 }

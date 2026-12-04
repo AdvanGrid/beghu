@@ -75,3 +75,44 @@ export function kindOf(cls: string): Kind | undefined {
   return Object.hasOwn(KIND, scope) ? KIND[scope] : undefined;
 }
 
+/**
+ * Pieces cut at their newlines into lines, for code shown a line at a time (the PR view's
+ * evidence, with its line numbers): a span a newline cuts closes at the end of its line and opens
+ * again, with its kind, at the start of the next. The newlines themselves go.
+ */
+export function splitLines(list: Piece[]): Piece[][] {
+  type Span = { kind: Kind | undefined; children: Piece[] };
+  const out: Piece[][] = [[]];
+  // The spans open on the current line, outermost first.
+  let open: Span[] = [];
+  const into = () => (open.length ? open.at(-1)!.children : out.at(-1)!);
+  const newline = () => {
+    const line: Piece[] = [];
+    out.push(line);
+    let parent = line;
+    open = open.map((sp) => {
+      const again: Span = { kind: sp.kind, children: [] };
+      parent.push(again);
+      parent = again.children;
+      return again;
+    });
+  };
+  const visit = (list: Piece[]) => {
+    for (const p of list) {
+      if (typeof p === "string") {
+        p.split("\n").forEach((seg, i) => {
+          if (i > 0) newline();
+          if (seg) into().push(seg);
+        });
+        continue;
+      }
+      const sp: Span = { kind: p.kind, children: [] };
+      into().push(sp);
+      open.push(sp);
+      visit(p.children);
+      open.pop();
+    }
+  };
+  visit(list);
+  return out;
+}

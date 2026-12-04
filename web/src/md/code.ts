@@ -1,5 +1,6 @@
 // Fenced code blocks: the box, a header bar naming a labelled block's language (code icon,
-// linguist dot, name), and highlighting.
+// linguist dot, name), and highlighting; and the PR view's evidence, highlighted a line at a time
+// (`highlightLines`), which loads this module only when a snippet shows.
 //
 // highlight.js colours a block once its language's code has loaded: its core and that one
 // language, each a chunk of its own, loaded the first time a block needs them. Only highlight.js's
@@ -11,7 +12,7 @@
 import * as stylex from "@stylexjs/stylex";
 import type { HLJSApi, LanguageFn } from "highlight.js";
 import { colors, fonts } from "../tokens.stylex";
-import { type Kind, type Piece, pieces } from "./hljs";
+import { type Kind, type Piece, pieces, splitLines } from "./hljs";
 import { icon } from "./icons";
 import { hl, lang, md } from "./tokens.stylex";
 
@@ -343,20 +344,59 @@ function tokens(html: string): DocumentFragment | undefined {
   const read = pieces(html);
   if (read === undefined) return undefined;
   const out = document.createDocumentFragment();
-  const build = (into: ParentNode, list: Piece[]): void => {
-    for (const piece of list) {
-      if (typeof piece === "string") {
-        into.append(piece);
-        continue;
-      }
-      const span = document.createElement("span");
-      if (piece.kind) span.className = TOKEN_CLASS[piece.kind];
-      build(span, piece.children);
-      into.append(span);
-    }
-  };
   build(out, read);
   return out;
+}
+
+/** Pieces as DOM, into `into`: text, and spans with their kind's class. */
+function build(into: ParentNode, list: Piece[]): void {
+  for (const piece of list) {
+    if (typeof piece === "string") {
+      into.append(piece);
+      continue;
+    }
+    const span = document.createElement("span");
+    if (piece.kind) span.className = TOKEN_CLASS[piece.kind];
+    build(span, piece.children);
+    into.append(span);
+  }
+}
+
+/**
+ * The label a file's name gives its language, as a block's label would: its extension (`go`,
+ * `tsx`, `rs`), or the whole name for the few files named for their language (`Makefile`).
+ * Undefined for a name with neither.
+ */
+function labelOfPath(path: string): string | undefined {
+  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  if (name === "makefile" || name === "gnumakefile") return "makefile";
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1) : undefined;
+}
+
+/**
+ * Code from the file at `path`, coloured as its extension's language, a list of nodes per line
+ * (for the PR view's evidence, whose lines each carry their number): what `highlight` does for a
+ * block, a line at a time. Undefined, and nothing loaded, for a language outside the common set;
+ * undefined too if the language fails to load (the next call tries again) or the colouring isn't
+ * the same text, line for line.
+ */
+export async function highlightLines(text: string, path: string): Promise<Node[][] | undefined> {
+  const label = labelOfPath(path);
+  const name = label === undefined ? undefined : languageOf(label);
+  if (name === undefined) return undefined;
+  const h = await loadLanguage(name).catch(() => undefined);
+  if (!h) return undefined;
+  const read = pieces(h.highlight(text, { language: name, ignoreIllegals: true }).value);
+  if (read === undefined) return undefined;
+  const plain = text.split("\n");
+  const lines = splitLines(read).map((line) => {
+    const out = document.createDocumentFragment();
+    build(out, line);
+    return out;
+  });
+  if (lines.length !== plain.length || lines.some((l, i) => l.textContent !== plain[i])) return undefined;
+  return lines.map((l) => [...l.childNodes]);
 }
 
 const tok = stylex.create({

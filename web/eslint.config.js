@@ -30,6 +30,32 @@ export default [
     rules: { "beghu/no-colour-literals": "off" },
   },
   {
+    // The order of actions lens's chunk takes what it uses of the view's as one `kit`
+    // (order/Order.tsx `Kit`): a value imported back from the view's modules makes Rolldown keep a
+    // namespace helper in highlight.js's chunk, which the view then loads on every open. Types are
+    // free. state.ts is the view's own (the canvas imports it), so it's the view's too.
+    files: ["src/pr-view/order/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex: "^\\.\\./(?!\\.\\./)",
+              allowTypeImports: true,
+              message: "The order lens takes the view's modules through its kit (order/Order.tsx `Kit`); import their types only.",
+            },
+            {
+              regex: "^\\./state$",
+              allowTypeImports: true,
+              message: "order/state.ts is in the view's chunk: take it through the kit (order/Order.tsx `Kit`); import its types only.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ["src/**/*.css"],
     language: "css/css",
     plugins: { css, beghu },

@@ -10,6 +10,10 @@ Fake GitHub, the server and Vite in the background in fixture mode (50k issues b
 no GitHub account. Read the logs with `./dev-ctl logs` and `./dev-ctl grep`; avoid `logs -f`,
 which never exits. `./dev-ctl` is TypeScript run directly by Node (23.6 or newer).
 
+The server's crate and binary are `beghu-server` (`cargo test -p beghu-server`). `beghu` is the
+CLI (`crates/cli`): `./dev-ctl cli <args…>` runs it against the stack, and `./dev-ctl login
+<user>` signs it in as well as printing the browser's sign-in URL.
+
 ## Checks
 
 CI runs all of these; run them before you commit:
@@ -28,11 +32,20 @@ CI runs all of these; run them before you commit:
   (CI's three suites at their absolute limits) before a PR. CI's `perf` check runs the suites on
   every PR that touches them and comments the table
 - In `web/`: `npm ci --ignore-scripts`, then `npm run typecheck`, `npm run lint` (StyleX's rules and the colour,
-  `class`/`style` and CSS-import rules in `eslint-rules.js`), `npm run test:lint` (those rules'
-  and the highlight.js output reader's Node tests) and
+  `class`/`style` and CSS-import rules in `eslint-rules.js`), `npm run test:lint` (those rules',
+  the highlight.js output reader's and our layout's rules' Node tests) and
   `npx vite build` (which also prerenders the public site, `web/site/`, in its own Node process)
 - `cargo test` regenerates `web/src/bindings/` (the server's wire types, through ts-rs): commit it
   with the Rust change
+- `cargo run -p fixture --bin pr-fixtures -- layout` after changing the tiler or the recorded
+  analysis: it rewrites the layout suite's committed graphs (`fixtures/pr-view/layout/`), which
+  `cargo test -p fixture` holds to the tiler's output
+- `cargo run -p analysis-fixtures -- check` after changing the analysis crate or anything in
+  `fixtures/pr-view/` (CI's `pr-view-fixtures` job): the full validator, snippet check included,
+  on every committed recording and case against the real commits, read by SHA from this clone.
+  The recordings (`fixtures/pr-view/beghu-<n>/`) are written by `./dev-ctl analysis record` and
+  never edited by hand; `cargo test -p analysis-fixtures` (the coverage test) says which feature
+  needs a hand-written case in `fixtures/pr-view/cases/`, and which case a recording now covers
 - npm installs run no install scripts: always `npm ci --ignore-scripts` (CI, the `Dockerfile`
   and `./dev-ctl` do). After changing a lockfile, `npm audit signatures` in that directory checks
   the packages' registry signatures, as CI does. A new package that needs its install script is
@@ -49,12 +62,18 @@ CI runs all of these; run them before you commit:
   deployers verify the image against (`docs/deploy.md`, "The published image"): don't rename it
   or add a trigger
 - The browser suite, against a running stack: `./dev-ctl start --scale 1k`, then
-  `npm --prefix web run e2e` (set `DEV_APP_PORT` as for `./dev-ctl` if you changed it)
+  `npm --prefix web run e2e` (set `DEV_APP_PORT` as for `./dev-ctl` if you changed it). It runs in
+  Chromium, and the PR view's phone specs also in WebKit (`phone-webkit`, iOS Safari's stand-in):
+  `npx playwright install --with-deps chromium webkit` in `web/`, as CI does. A host without
+  WebKit's system libraries runs the phone specs in Chromium's mobile emulation (`phone`) and
+  leaves `phone-webkit` to CI. A real iPhone (Safari) and Android phone, in both themes, stay a
+  manual check on the PR view's build checklist (#186)
 
 ## Rules
 
 - **SQL lives only in the database crates**: `crates/sqlcheck`, `crates/dbrt`, `crates/mirror-db`,
-  `crates/control-db` and `crates/fake-db` (Fake GitHub's truth). Add a named query to a schema
+  `crates/control-db`, `crates/fake-db` (Fake GitHub's truth) and `crates/analysis-db` (each
+  account's analysis runs and analyses, migrated in place only). Add a named query to a schema
   crate's `queries/` (or a migration to its `migrations/`) and call the function the build
   generates for it. Clippy fails on rusqlite `prepare`/`execute`/`query_*`/`pragma*` anywhere
   else.
@@ -101,19 +120,37 @@ CI runs all of these; run them before you commit:
   Fake GitHub behind it (`crates/server/tests/`, whose `common` harness starts both on a fresh
   data dir with the 1k fixture), Fake GitHub's own HTTP and control surfaces, and the browser
   (`web/e2e/`, Playwright against the `./dev-ctl` stack). Set state up through Fake GitHub or the
-  fixture, never by writing to a mirror directly.
+  fixture, never by writing to a mirror directly. An analysis reaches a stack only through an
+  analysis run (`Stack::upload_recorded` in the harness, `./dev-ctl analyse`), never by seeding an
+  `analyses.db`; every account's starts empty. The beghu CLI is a seam too: `crates/cli/tests/`
+  runs the built `beghu` binary as a subprocess against the same `common` harness, checking its
+  stdout, stderr, exit codes and the files it writes (in a temporary folder, with its own
+  `BEGHU_CREDENTIALS`), and its self-update replaces a temporary copy of the binary, never
+  `target/`'s.
 - **The allowed exceptions**, each saying why in its file: md-ast's GFM spec conformance run
   (`crates/md-ast/src/gfm_spec.rs`, 670 examples scored on comrak's HTML), md-ast's work counts
   (`crates/md-ast/src/scaling.rs`), the server's render cache tests (the `tests`
   module of `crates/server/src/markdown.rs`), which count renders no HTTP answer shows, the
   web's highlight.js output reader under hostile input (`web/src/md/hljs.test.ts`), which only
-  ever sees highlight.js's own escaped output through the app, and the keys module's unit test
+  ever sees highlight.js's own escaped output through the app, and its `splitLines`, which cuts
+  that output into a snippet's numbered lines (a multi-line string, comment or template literal
+  split and reopened on each line, every line's text exactly the source's), and the keys module's unit test
   (`web/src/keys.test.ts`), which covers what the browser suite can't drive: a Mac's Cmd and Alt,
   AltGr, non-Latin layouts and input-method composition (the suite runs one platform and layout),
   what the setup page records for a Mac's Cmd and Option keys (dead keys included) and a non-Latin
   layout's letters, and the areas of touchpoints no view offers yet. Rebinding itself (swaps,
-  refusals, sequences, other tabs) goes through the setup page (`web/e2e/prefs.spec.ts`). Both
-  web tests run under `npm run test:lint`.
+  refusals, sequences, other tabs) goes through the setup page (`web/e2e/prefs.spec.ts`). And
+  our layout's rules test (`web/src/pr-view/layout/layout.test.ts`), which checks the engine's
+  rules (no overlaps, groups packed from the top, every line routed once and laid one way, no
+  line through a part, trunks exactly where lines share a stretch, an open or fold moving only
+  what it pushes, anchors that hold through a fold) on the committed synthetic graph, a dense
+  scope and random graphs: they're geometry no HTTP answer or page shows. And the order of
+  actions lens's drawing rules (`web/src/pr-view/order/sequence.test.ts`), which check its pure
+  layout (every step drawn once with its own number, shown rows never overlapping, hidden rows
+  waiting where they grow out of, every row kept in one fixed order whatever is open, lifelines
+  rolled up to the zoom level and a split one's children side by side, every label inside its
+  row) on every committed scenario, at every zoom level and both directions: geometry too. The
+  four web tests run under `npm run test:lint`.
 - **Perf budgets are owner-reviewed.** `perf-budgets.toml` holds every gate's limit with a reason
   (CODEOWNERS). A new gate gets its budget in the same change, calibrated from a measured run
   (+15% for timings, +5% for bytes, exact for counts); a limit never moves just to pass a PR.

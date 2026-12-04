@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettl
 import { revalidate, useLocation } from "@solidjs/router";
 import { Dynamic } from "@solidjs/web";
 import { SessionEnded, forgetRemembered, getIssues, getMe, getTree, signIn, signInUrl } from "./api";
+import { isViewPath } from "./analysis";
 import { atOfPath, idAt } from "./at";
 import { FilterBar } from "./FilterBar";
 import { IssueList } from "./IssueList";
@@ -31,10 +32,12 @@ const AccountMenu = lazy(() => import("./AccountMenu"), { export: "AccountMenu" 
 
 /**
  * The app: a header over the list, with the open issue's panel (the route's content) beside the
- * list, or under it below 900 px. The root `Errored` sends a signed-out tab to sign in. The panel
+ * list, or under it below 900 px; or, on a PR view's path, the PR view alone (the route's
+ * content, full screen under the header, with no list: a cold load of the view fetches none). The root `Errored` sends a signed-out tab to sign in. The panel
  * has boundaries of its own, so while its code loads, or if that fails, the list carries on. The
- * bottom bar holds the status slot. The tab's live stream opens with the app. One banner at a
- * time shows under the header. Leaving on purpose (a sign-out or a switch) blanks the whole app
+ * bottom bar holds the status slot. On a PR view below 720 px (the phone's, #186) the header and
+ * the bottom bar give the view the whole screen: it has its own top bar, and a phone has no keys
+ * to hint. The tab's live stream opens with the app. One banner at a time shows under the header. Leaving on purpose (a sign-out or a switch) blanks the whole app
  * first, header and banners included, so no frame of a page restored from the back-forward cache
  * shows the old account. Once beghu runs another build, the next navigation loads the document
  * afresh (build.ts).
@@ -53,20 +56,23 @@ export function Root(props: { children?: Element }) {
       if (prev && (now.search !== prev.search || (now.path !== undefined && now.path !== prev.path))) forgetRemembered();
     },
   );
+  const view = () => isViewPath(location.pathname);
   return (
-    <div aria-hidden={leaving() ? "true" : undefined} {...stylex.attrs(s.app, leaving() && s.blank)}>
+    <div aria-hidden={leaving() ? "true" : undefined} {...stylex.attrs(s.app, view() && s.appView, leaving() && s.blank)}>
       <Errored fallback={(err) => <RootFailure error={err()} />}>
-        <Header />
+        <Header view={view()} />
         <Banner />
         <main {...stylex.attrs(s.main)}>
-          <div {...stylex.attrs(s.listPane)} data-perf="list-pane">
-            <List />
-          </div>
+          <Show when={!view()}>
+            <div {...stylex.attrs(s.listPane)} data-perf="list-pane">
+              <List />
+            </div>
+          </Show>
           <Errored fallback={(err, reset) => <PanelFailure error={err()} reset={reset} />}>
             <Loading fallback={<div {...stylex.attrs(s.panelSlot)} aria-busy="true" />}>{props.children}</Loading>
           </Errored>
         </main>
-        <StatusBar />
+        <StatusBar view={view()} />
       </Errored>
     </div>
   );
@@ -133,9 +139,9 @@ const Hints = lazy(
  * the import before the sync state. Its right side shows the quick keys for where the focus is
  * (Hints.tsx).
  */
-function StatusBar() {
+function StatusBar(props: { view: boolean }) {
   return (
-    <footer {...stylex.attrs(s.bar)}>
+    <footer {...stylex.attrs(s.bar, props.view && s.offOnPhone)} data-perf="app-footer">
       <span role="status" data-perf="status" {...stylex.attrs(s.status)}>
         <Show
           when={overlay()?.Status}
@@ -189,7 +195,7 @@ export function reloadOnce(target: string): boolean {
 /**
  * The panel failed outside its own boundaries: its code didn't load (the URL reloads once, then
  * offers Retry), or something else broke in it. The notice names what the panel held: an issue,
- * repo picking, the create form or preferences. The list stays usable, and opening anything else
+ * repo picking, the create form, preferences or the PR view. The list stays usable, and opening anything else
  * tries again.
  */
 function PanelFailure(props: { error: unknown; reset: () => void }) {
@@ -200,8 +206,8 @@ function PanelFailure(props: { error: unknown; reset: () => void }) {
   return (
     <div {...stylex.attrs(s.panelSlot)} aria-busy={reloading ? "true" : undefined}>
       <Show when={!reloading}>
-        <Show when={PAGES[location.pathname]} fallback={<IssueNotice error={props.error} retry={props.reset} />}>
-          {(what) => <PageNotice what={what()} error={props.error} retry={props.reset} />}
+        <Show when={PAGES[location.pathname] ?? (isViewPath(location.pathname) ? "the PR view" : undefined)} fallback={<IssueNotice error={props.error} retry={props.reset} />}>
+          {(what) => <PageNotice what={what()} error={props.error} retry={props.reset} out={isViewPath(location.pathname) ? location.pathname.replace(/\/view$/, "") : undefined} />}
         </Show>
       </Show>
     </div>
@@ -232,8 +238,12 @@ export function IssueNotice(props: { error: unknown; retry: () => void }) {
 /** The panel's pages besides an issue, by path: what each is called in its failure notice. */
 const PAGES: Record<string, string> = { "/repos": "repo picking", "/new": "the create form", "/prefs": "preferences" };
 
-/** A page's code couldn't load (repo picking, the create form, preferences): says so, with Retry (or, signed out, goes to sign in). */
-function PageNotice(props: { what: string; error: unknown; retry: () => void }) {
+/**
+ * A page's code couldn't load (repo picking, the create form, preferences, the PR view): says so,
+ * with Retry (or, signed out, goes to sign in). The PR view's also leads back to the PR (`out`):
+ * on a phone there's no header to leave by.
+ */
+function PageNotice(props: { what: string; error: unknown; retry: () => void; out?: string }) {
   return (
     <Failure error={props.error}>
       <p {...stylex.attrs(s.notice)} role="alert">
@@ -241,14 +251,24 @@ function PageNotice(props: { what: string; error: unknown; retry: () => void }) 
         <button type="button" {...stylex.attrs(s.link)} onClick={() => props.retry()}>
           Retry
         </button>
+        <Show when={props.out}>
+          {(out) => (
+            <>
+              {" · "}
+              <a href={out()} {...stylex.attrs(s.link)} data-perf="view-failed-out">
+                Back to the PR
+              </a>
+            </>
+          )}
+        </Show>
       </p>
     </Failure>
   );
 }
 
-function Header() {
+function Header(props: { view: boolean }) {
   return (
-    <header {...stylex.attrs(s.header)}>
+    <header {...stylex.attrs(s.header, props.view && s.offOnPhone)} data-perf="app-header">
       <span {...stylex.attrs(s.brand)}>beghu</span>
       <span {...stylex.attrs(s.spacer)} />
       <a href="/repos" {...stylex.attrs(s.headerLink)} data-perf="repos-link">
@@ -427,8 +447,11 @@ const s = stylex.create({
   blank: {
     visibility: "hidden",
   },
+  // The page covers the screen (index.html's `viewport-fit=cover`): the app keeps out of a phone's
+  // notch and home indicator by their insets, each 0 on a screen without them.
   app: {
     backgroundColor: colors.bg,
+    boxSizing: "border-box",
     color: colors.fg,
     display: "flex",
     flexDirection: "column",
@@ -436,6 +459,18 @@ const s = stylex.create({
     fontSize: 13,
     lineHeight: 1.4,
     height: "100dvh",
+    paddingBottom: "env(safe-area-inset-bottom)",
+    paddingLeft: "env(safe-area-inset-left)",
+    paddingRight: "env(safe-area-inset-right)",
+    paddingTop: "env(safe-area-inset-top)",
+  },
+  // The phone's PR view reaches the screen's foot: its drawer keeps its own rows clear of it.
+  appView: {
+    paddingBottom: { default: "env(safe-area-inset-bottom)", [media.phone]: 0 },
+  },
+  // The header and the bottom bar on the PR view: not on a phone's, which has its own top bar.
+  offOnPhone: {
+    display: { default: "flex", [media.phone]: "none" },
   },
   header: {
     gap: 12,

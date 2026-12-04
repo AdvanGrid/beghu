@@ -55,6 +55,13 @@ async function item(page: Page, repo: string, number: number, kind: "issue" | "p
   return { owner: "acme", repo, number, kind, id: d.id };
 }
 
+/**
+ * An item the fixture's history seed passes over (crates/fake-github/src/history.rs, `seed`: those
+ * numbered 3, 8, 13, … up to 58), whose history is only what a test does to it. Deeper claims, as
+ * `--repeat-each` copies make, reach seeded ones.
+ */
+const unseeded = (r: Issue) => r.number % 5 !== 3 || r.number > 58;
+
 /** Opens `it` at its URL, then turns Diff on, and waits for the diff (or, with `shows`, that). */
 async function openDiff(page: Page, it: Where, shows = diff(page)): Promise<void> {
   await page.goto(issueUrl(it));
@@ -217,6 +224,15 @@ test("unchanged runs fold, one at a time or all; ↑ ↓ and n Shift+N step thro
   await expect(at).toHaveText(`2 / ${total}`);
   await page.keyboard.press("Shift+N");
   await expect(at).toHaveText(`1 / ${total}`);
+  // A step brings its change to the panel's middle, smoothly. The body scrolls on from there once
+  // it has landed: a scroll set while the step's is on its way cancels it from wherever it was,
+  // and 400 px on from the previous change is past the end of the diff.
+  await expect
+    .poll(async () => {
+      const [c, p] = [(await current.boundingBox())!, (await detail(page).boundingBox())!];
+      return Math.abs(c.y + c.height / 2 - (p.y + p.height / 2));
+    })
+    .toBeLessThanOrEqual(1);
   // The header sticks under the title bar while the body scrolls.
   await detail(page).evaluate((el) => (el.scrollTop += 400));
   await expect(page.locator('[data-perf="sticky-head"]')).toBeVisible();
@@ -387,7 +403,8 @@ test("Diff can't be turned on while the description's edit is on its way, and ca
 
 test("the history read failing shows why in the post, with Retry; the body changing on GitHub reads it again, the ends kept", { tag: "@alone" }, async ({ page }) => {
   // An issue of this test's own, edited on GitHub: its history isn't in the mirror for this body.
-  const issue: Issue = await claimBelowTheTop(page);
+  // One the fixture seeds no history on, so its ticks are this test's edits alone.
+  const issue: Issue = await claimBelowTheTop(page, unseeded);
   try {
     const first = unique("First rewrite of the description");
     await fake("/edit", { repo: `${issue.owner}/${issue.repo}`, number: issue.number, body: first });
