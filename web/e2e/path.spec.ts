@@ -2,14 +2,15 @@
 // AdvanGrid/beghu#191 (v2, which `./dev-ctl start` and `reset` upload for tomsj): picks adding
 // columns, cutting back by an earlier pick and by the trail, the staircase and ✓; a part's
 // responsibility to the parts that use it, and the panel's "used by" lighting them; tab switches
-// both ways with a selection (Path restarting at it, the canvas opening down to it); `path=`
+// both ways with a selection (Path keeping its trail and offering "Start Path here", #219; the
+// canvas opening down to it); `path=`
 // restored from a link, and Back and Forward; the Lines menu hiding lines, with the column's
 // note; a purpose as the root (its stops in walk order, then the rest folded, dots, the parts that
 // don't serve it faded and last, its lines in its colour); the unclaimed parts; a partly drawn
 // part's rest row; the PR's top-level parts without purposes; the key; and both themes. And the
 // review's (#203): a setting's change keeping the URL's trail; users counted by the line's owner,
 // as the column lists them under the Lines menu; the columns as named groups, focus after a pick;
-// stepping through the panel's "used by" users; layout A's order whatever the canvas draws; old
+// stepping through the panel's "used by" users (one Back leaves them); layout A's order whatever the canvas draws; old
 // IDs forwarded on the trail (a cold link, Show it); `path=` typed and encoded for any ID; a
 // hover a cut took away; the Lines menu's counts by what the current column hangs on; `path=`
 // only when worth restoring; the tabs' panel and arrow keys. And beside the order of actions
@@ -131,9 +132,9 @@ test("Picks add columns beside each other, each starting level with the card it 
   await expect.poll(() => param(page, "path")).toBe("pr,purpose:analysis-run,part:crates-analysis-db.src");
   expect(param(page, "sel")).toBe("part:crates-analysis-db.src");
   expect(await columns(page)).toBe(3);
-  // A pick follows a link: the panel offers the way back to the purpose it came from.
+  // The way back is the browser's Back (#219): the panel has no came-from link of its own.
   const came = panel(page).locator('[data-perf="came-from"]');
-  await expect(came).toHaveText(`← ${run.name}`);
+  await expect(came).toHaveCount(0);
   await expect(src).toHaveAttribute("data-picked", "");
   await expect(src.locator('[data-perf="path-seen"]')).toHaveText("✓");
   const first = cards(page, 2).first();
@@ -179,9 +180,6 @@ test("Picks add columns beside each other, each starting level with the card it 
   await page.locator('[data-perf="path-crumb"][data-crumb="0"]').click();
   await expect.poll(() => param(page, "path")).toBeNull();
   expect(param(page, "sel")).toBeNull();
-  // A crumb followed too: the PR's panel offers the way back to the part.
-  await expect(came).toHaveText(/^← /);
-  await expect(came).toContainText(nodeOf(V2, "crates-server.src.analyses.runs").name);
   expect(await columns(page)).toBe(1);
   await expect(purposeCard(page, 0, "purpose:analysis-run")).toHaveAttribute("data-seen", "");
   // Back walks the picks, as the panel's trail does.
@@ -253,7 +251,7 @@ test("A part's card lists its responsibilities; picking one gives a column of th
   expect(Math.abs(r.y + r.height / 2 - (u.y + 74 / 2))).toBeLessThan(3);
 });
 
-test("Tab switches keep the selection: Path restarts at one it doesn't show; the canvas opens down to one inside a folded block", async ({ context }) => {
+test("Tab switches keep the selection: Path starts at it with no trail, keeps a trail that doesn't show it; the canvas opens down to one inside a folded block", async ({ context }) => {
   const page = await signIn(context);
   await open(page, "?sel=part:crates-server.src.analyses.runs");
   const title = await panel(page).locator("h2").first().textContent();
@@ -278,7 +276,6 @@ test("Tab switches keep the selection: Path restarts at one it doesn't show; the
   const it = viewport(page).locator(`[data-item="crates-mirror-db.queries"]:not([hidden] *)`);
   await expect(it).toBeVisible();
   await expect(it).toHaveAttribute("data-selected", "");
-  await expect(page.locator('[data-perf="canvas-undoes"]')).toContainText("opened down to");
   // Brought into view once its glide lands.
   await expect
     .poll(async () => {
@@ -301,12 +298,50 @@ test("Tab switches keep the selection: Path restarts at one it doesn't show; the
   await expect.poll(() => param(page, "sel")).toBe("part:crates-mirror-db.queries");
 
   // A selection Path doesn't show, picked in the panel while Path is on (the whole PR, from its
-  // trail; Path's root is runs.rs): Path restarts there.
+  // trail; Path's root is runs.rs): Path keeps its trail (#219), and offers to start there.
   await panel(page).locator('[data-perf="walk-trail"] [data-perf="crumb"]').first().click();
   await expect.poll(() => param(page, "sel")).toBeNull();
+  expect(param(page, "path")).toBe(trail);
+  expect(await columns(page)).toBe(4);
+  await expect(page.locator('[data-perf="path-off"]')).toContainText("The whole PR isn't on this path");
+  await page.locator('[data-perf="path-start-here"]').click();
   await expect.poll(() => param(page, "path")).toBeNull();
   expect(await columns(page)).toBe(1);
   await expect(cards(page, 0).first()).toHaveAttribute("data-kind", "purpose");
+  await expect(page.locator('[data-perf="path-off"]')).toHaveCount(0);
+});
+
+test("A focus set outside Path that its trail doesn't show keeps the trail: the bar offers Start Path here, one entry; a trail with no picks is written out rather than re-rooted", async ({ context }) => {
+  const page = await signIn(context);
+  await open(page, "?tab=path&sel=part:crates-analysis-db.src");
+  // Path rooted at the focus, nothing picked: no `path=` yet.
+  await expect(card(page, 0, "crates-analysis-db.src")).toHaveAttribute("data-selected", "");
+  expect(param(page, "path")).toBeNull();
+  // A pick in the panel off the trail (the part's parent, up its trail): the trail's root is
+  // written out, so the trail stays as it was, and the bar names the focus.
+  const parent = nodeOf(V2, "crates-analysis-db");
+  await panel(page).locator('[data-perf="walk-trail"] [data-perf="crumb"]').last().click();
+  await expect.poll(() => param(page, "sel")).toBe("part:crates-analysis-db");
+  expect(param(page, "path")).toBe("part:crates-analysis-db.src");
+  await expect(card(page, 0, "crates-analysis-db.src")).toBeVisible();
+  const off = page.locator('[data-perf="path-off"]');
+  await expect(off).toHaveText(`${parent.name} isn't on this path · Start Path here`);
+  // The same from the canvas's tab: back on Path, the trail and the bar are as they were.
+  await page.locator('[data-perf="tab-canvas"]').click();
+  await expect.poll(() => param(page, "tab")).toBeNull();
+  await page.locator('[data-perf="tab-path"]').click();
+  await expect.poll(() => param(page, "tab")).toBe("path");
+  expect(param(page, "path")).toBe("part:crates-analysis-db.src");
+  await expect(off).toBeVisible();
+  // Start Path here: the trail at the focus, as one entry, which Back undoes.
+  await page.locator('[data-perf="path-start-here"]').click();
+  await expect.poll(() => param(page, "path")).toBeNull();
+  await expect(card(page, 0, "crates-analysis-db")).toHaveAttribute("data-selected", "");
+  await expect(off).toHaveCount(0);
+  await page.goBack();
+  await expect.poll(() => param(page, "path")).toBe("part:crates-analysis-db.src");
+  expect(param(page, "sel")).toBe("part:crates-analysis-db");
+  await expect(off).toBeVisible();
 });
 
 test("path= from a link restores the trail, its picks and its ✓; a pick the analysis doesn't have cuts it there", async ({ context }) => {
@@ -623,6 +658,9 @@ test("The panel's used by: a click selects the first user and keeps the row lit;
   await expect(step).toHaveCount(0);
   expect(param(page, "sel")).toBe(`part:${users.at(-1)}`);
   await expect(card(page, 1, users[0]!)).not.toHaveAttribute("data-lit", "");
+  // The stepping was one history entry (its first step; the rest replaced it): one Back leaves it.
+  await page.goBack();
+  await expect.poll(() => param(page, "sel")).toBe("part:crates-analysis-db.src");
   // Another pick ends it too.
   await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=part:crates-analysis-db.src,uses:crates-analysis-db.src/store");
   await row.locator('[data-perf="used-by"]').click();
