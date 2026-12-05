@@ -368,10 +368,10 @@ export function Path(props: { shown: () => boolean }) {
       <Trail root={out().trail.root} picks={picks()} cut={cut} label={label} />
       <Show when={off()}>
         <div {...stylex.attrs(s.off)} role="status" data-perf="path-off">
-          <span>{focusName(m(), nav.sel())} isn't on this path</span>
+          <span>{focusName(m(), nav.sel())} isn't on this path</span>{" "}
           <span {...stylex.attrs(s.muted)} aria-hidden="true">
             ·
-          </span>
+          </span>{" "}
           <button type="button" {...stylex.attrs(s.crumb)} data-perf="path-start-here" onClick={startHere}>
             Start Path here
           </button>

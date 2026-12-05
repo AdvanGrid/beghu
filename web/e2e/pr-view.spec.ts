@@ -353,12 +353,18 @@ test("A step's panel: previous and next, and the whole flow", async ({ context }
   await expect(st).toContainText(`${sc.title} · step 2 of ${sc.steps.length}`);
   await expect(st.locator("h2")).toHaveText(sc.steps[1].action);
   await expect(st.locator('[data-perf="flow"] [aria-current="step"]')).toContainText(sc.steps[1].action);
+  const entries = await page.evaluate(() => history.length);
   await st.getByRole("button", { name: "Next →" }).click();
   await expect.poll(() => selOf(page)).toBe(`step:${bare}/3`);
   await expect(st.locator("h2")).toHaveText(sc.steps[2].action);
   await st.getByRole("button", { name: "← Previous" }).click();
   await st.getByRole("button", { name: "← Previous" }).click();
   await expect(st.getByRole("button", { name: "← Previous" })).toBeDisabled();
+  // Previous and Next are one history entry (#219): the first a new one, the rest replace it.
+  await expect.poll(() => selOf(page)).toBe(`step:${bare}/1`);
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(`step:${bare}/2`);
 });
 
 test("Back and forward walk the picks; a setting replaces its entry and stays through picks", async ({ context }) => {

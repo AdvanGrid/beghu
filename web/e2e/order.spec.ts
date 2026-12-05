@@ -565,8 +565,9 @@ test("a step folded in a pill, reached from another scenario, shows with its pil
   await expect.poll(() => param(page, "sel")).toBe(`step:${bare(fetch.id)}/${at + 1}`);
   await expect(pillOf(page, fetch, at)).toHaveAttribute("aria-expanded", "true");
 
-  // Back to the part, then to the first scenario's step: its pill open again.
-  for (let n = 0; n <= at; n++) await page.goBack();
+  // Back to the part (j's steps are one entry, #219: the first a new entry, the rest replace it),
+  // then to the first scenario's step: its pill open again.
+  await page.goBack();
   await expect.poll(() => param(page, "sel")).toMatch(/^part:/);
   await expect(drawing(page)).toHaveAttribute("data-drawn", fetch.id);
   await page.goBack();
@@ -576,7 +577,8 @@ test("a step folded in a pill, reached from another scenario, shows with its pil
   await settle(page);
   expect(await drawnStep(page, 1)).toBe(true);
   // Forward to the other's step: its pill open too.
-  for (let n = 0; n <= at + 1; n++) await page.goForward();
+  await page.goForward();
+  await page.goForward();
   await expect.poll(() => param(page, "sel")).toBe(`step:${bare(fetch.id)}/${at + 1}`);
   await expect(drawing(page)).toHaveAttribute("data-drawn", fetch.id);
   await expect(pillOf(page, fetch, at)).toHaveAttribute("aria-expanded", "true");

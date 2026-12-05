@@ -852,3 +852,34 @@ test("a block opened on the phone stays open across 720 px and back, as a phone 
   await expect(item(page, box)).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator('[data-perf="phone-back"]')).toBeVisible();
 });
+
+test("a purpose's fold keeps its scope (`at`) and its canvas across 720 px, and Back walks the same entries at both widths", async ({ page }) => {
+  const at = tops[1]!;
+  const slug = `purpose:${at.id.replace(/^purpose:/, "")}`;
+  await open(page, `?sel=${encodeURIComponent(slug)}`);
+  await expect(title(page)).toHaveText(at.name);
+  // A part picked on the purpose's fold: the scope stays the purpose, which the URL says.
+  const first = page.locator('[data-perf="block"]:not([hidden] *):not([data-grid])').first();
+  const id = (await first.getAttribute("data-item"))!;
+  await tapItem(page, id);
+  await expect.poll(() => selOf(page)).toBe(`part:${id}`);
+  const picked = selOf(page);
+  const atOf = () => new URL(page.url()).searchParams.get("at");
+  expect(atOf()).toBe(slug);
+  // Turned: the desktop's view, the same scope and focus.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(page.locator('[data-perf="tab-canvas"]')).toBeVisible();
+  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${at.name}`);
+  expect(selOf(page)).toBe(picked);
+  expect(atOf()).toBe(slug);
+  // Back at the desktop's width: the entry the phone made before the pick.
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(slug);
+  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${at.name}`);
+  // And Forward, back on the phone.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(drawer(page)).toBeVisible();
+  await page.goForward();
+  await expect.poll(() => selOf(page)).toBe(picked);
+  expect(atOf()).toBe(slug);
+});

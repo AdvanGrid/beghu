@@ -491,8 +491,16 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   /** Path's tab has been on: it stays mounted (hidden under the canvas), keeping its ✓ marks. */
   const [pathShown, setPathShown] = createSignal(false);
 
+  /**
+   * The state last written this tick: the URL's own shows it only once the write settles, so a
+   * second move in the same tick builds on this, not on the state the first replaced.
+   */
+  let written: ViewState | undefined;
+  const latest = () => written ?? st();
   /** Writes `next` to the URL as `how` says (nav.ts `HISTORY`); `stepping` names a run of steps. */
   const go = (next: ViewState, how: History, stepping?: string) => {
+    if (!written) queueMicrotask(() => (written = undefined));
+    written = next;
     const url = location.pathname + writeState({ ...next, at: atParam(next.at, next.sel, untrack(model)) }, untrack(outside));
     // An entry begun this tick pushes with the URL's change.
     if (pending) {
@@ -514,7 +522,7 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
    * at the focus being left) is written out, so Path keeps it rather than re-rooting (§6).
    */
   const keepTrail = (to: Sel | undefined): string | undefined => {
-    const now = st();
+    const now = latest();
     if (now.path !== undefined || !untrack(pathShown)) return now.path;
     const was = untrack(sel);
     return sameSel(was, to) ? undefined : trailParam({ root: rootOf(was), picks: [] }, to);
@@ -523,7 +531,7 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   const focus = (to: Sel | undefined, at: Scope, how: History, stepping?: string) => {
     setNote(undefined);
     if (sameSel(to, untrack(sel)) && sameScope(at, untrack(scope))) return;
-    go({ ...st(), path: keepTrail(to), sel: to, at }, how, stepping);
+    go({ ...latest(), path: keepTrail(to), sel: to, at }, how, stepping);
   };
 
   const nav: Nav = {
@@ -538,10 +546,11 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     },
     codeView: (id) => focus(part(id), { kind: "code" }, HISTORY.scope),
     rescope: (at) => {
-      if (!sameScope(at, untrack(scope))) go({ ...st(), at }, HISTORY.setting);
+      // Not over a move made this tick: the canvas looks again once it lands.
+      if (!written && !sameScope(at, untrack(scope))) go({ ...st(), at }, HISTORY.setting);
     },
     tab: (tab: Tab) => {
-      const now = st();
+      const now = latest();
       if (tab === now.tab) return;
       // Path's trail, if it has one, rides along; back on Path, a focus it doesn't show leaves it as
       // it is, offering to start there (path/Path.tsx).
@@ -550,12 +559,12 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     walk: (path, to, replace = false) => {
       setNote(undefined);
       const at = pickScope(to, untrack(scope), untrack(model), (s) => canvas.draws(s));
-      go({ ...st(), path, sel: to, at }, replace ? HISTORY.setting : HISTORY.focus);
+      go({ ...latest(), path, sel: to, at }, replace ? HISTORY.setting : HISTORY.focus);
     },
-    set: (key: Replacing, value: string | undefined) => go({ ...st(), at: untrack(scope), [key]: value }, HISTORY.setting),
+    set: (key: Replacing, value: string | undefined) => go({ ...latest(), at: untrack(scope), [key]: value }, HISTORY.setting),
     setAll: (values, push = false) => {
       if ("sel" in values) setNote(undefined);
-      go({ ...st(), at: untrack(scope), ...values }, push ? HISTORY.focus : HISTORY.setting);
+      go({ ...latest(), at: untrack(scope), ...values }, push ? HISTORY.focus : HISTORY.setting);
     },
     entry: () => {
       if (pending) return;
