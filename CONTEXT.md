@@ -235,6 +235,14 @@ _Avoid_: Issue, problem, finding
 The PR view's one drawing of the code view, where parts open in place as frames. The order of actions and a purpose's fold are drawn on it too.
 _Avoid_: Drawn graph, Clusters, diagram
 
+**Scope**:
+Within what the PR view stands: the whole PR, a purpose, the unclaimed parts, or the code view. The canvas draws it (a place's fold, or layout A in the code view) and the crumb starts at it. It's the URL's `at`, left out at its default, the focus's place. Picking a purpose or the unclaimed parts sets it; a pick the scope's fold can't draw moves it to the code view.
+_Avoid_: Place (for the code view too), mode, level
+
+**Focus**:
+What the PR view's panel reads about: a part, line, purpose, conflict, step, group or boundary, or nothing. It's the URL's `sel`. Not Focus view, the list's mode, nor keyboard focus.
+_Avoid_: Selection (in the PR view), current item
+
 **Path**:
 The PR view's second explorer: columns of cards, one per pick, each holding what the picked card connects to.
 _Avoid_: Columns view, drill-down
