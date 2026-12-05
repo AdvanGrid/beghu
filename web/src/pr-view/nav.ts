@@ -34,7 +34,6 @@
 // writes joins it. A setting's replace never resets the canvas, Order or Path.
 import { createContext, useContext } from "solid-js";
 import type { Model } from "./model";
-import { placeOf, purposesOf, selOfPlace } from "./purposes";
 import { sameScope, type Place, type Replacing, type Scope, type Sel, type Tab, type ViewState } from "./state";
 
 /** What a move does to the history: the table above. */
@@ -100,16 +99,25 @@ export function useNav(): Nav {
   return n;
 }
 
+// These read the model, not purposes.ts: an import of it here moves it out of the view's chunk
+// into one of its own (Rolldown), which costs the view's bytes.
+
 /** Whether the analysis can draw a place's fold: it has purposes (unclaimed parts, for those). */
 export function folds(m: Model, pl: Place): boolean {
   if (pl.kind === "unclaimed") return m.a.unclaimed.length > 0;
-  const p = purposesOf(m);
-  return p.tops.length > 0 && (pl.kind === "pr" || p.byId.has(pl.id));
+  return m.a.purposes.length > 0 && (pl.kind === "pr" || m.purposes.has(pl.id));
+}
+
+/** The place a focus stands on, if it's one: nothing (the PR), one purpose, the unclaimed parts (purposes.ts `placeOf`). */
+function placeOf(sel: Sel | undefined, m: Model): Place | undefined {
+  if (!sel) return { kind: "pr" };
+  if (sel.kind === "purpose" && sel.ids.length === 1 && m.purposes.has(sel.ids[0]!)) return { kind: "purpose", id: sel.ids[0]! };
+  return sel.kind === "unclaimed" ? { kind: "unclaimed" } : undefined;
 }
 
 /** `at`'s default for focus `sel`: its place, if it's one, else the PR; the code view when the analysis can't fold there. */
 export function defaultScope(sel: Sel | undefined, m: Model): Scope {
-  const pl = placeOf(sel, purposesOf(m));
+  const pl = placeOf(sel, m);
   if (pl && folds(m, pl)) return pl;
   return folds(m, { kind: "pr" }) ? { kind: "pr" } : { kind: "code" };
 }
@@ -130,14 +138,14 @@ export function atParam(at: Scope | undefined, sel: Sel | undefined, m: Model): 
  * nothing); else `now`, unless its fold can't draw `sel` (`draws`), which is the code view's.
  */
 export function pickScope(sel: Sel | undefined, now: Scope, m: Model, draws: (sel: Sel) => boolean): Scope {
-  const pl = placeOf(sel, purposesOf(m));
+  const pl = placeOf(sel, m);
   if (pl) return folds(m, pl) ? pl : defaultScope(undefined, m);
   if (sel && now.kind !== "code" && !draws(sel)) return { kind: "code" };
   return now;
 }
 
 /** The focus a scope stands for: a purpose, the unclaimed parts; nothing at the PR and in the code view. */
-export const selOfScope = (s: Scope): Sel | undefined => (s.kind === "code" ? undefined : selOfPlace(s));
+export const selOfScope = (s: Scope): Sel | undefined => (s.kind === "code" || s.kind === "pr" ? undefined : s.kind === "unclaimed" ? s : { kind: "purpose", ids: [s.id] });
 
 /** The run of steps the step panel's Previous and Next and Order's j/k make: its first a new entry, the rest replace it. */
 export const STEPS = "steps";
