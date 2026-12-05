@@ -5,7 +5,7 @@
 // file, which resets every place. Nothing retries by itself. The drawing, the walkthrough and the
 // counts (from the graph's claim stubs) never wait on them.
 import * as stylex from "@stylexjs/stylex";
-import { createContext, createEffect, createMemo, createSignal, Errored, For, Loading, Show, useContext, type Accessor } from "solid-js";
+import { createContext, createEffect, createMemo, createSignal, Errored, For, Loading, Show, untrack, useContext, type Accessor } from "solid-js";
 import { request } from "../api";
 import type { Claims } from "../analysis";
 import type { Claim, Evidence } from "../bindings/analysis";
@@ -22,6 +22,8 @@ export interface ClaimsRead {
   retry: () => void;
   /** Which read is current: changes with each retry and each new claims file (Show it). */
   attempt: Accessor<string>;
+  /** The current read's claims by ID, as a promise, outside any boundary (a click's). */
+  load: () => Promise<Map<string, Claim>>;
 }
 
 const ClaimsContext = createContext<ClaimsRead>();
@@ -32,14 +34,15 @@ export function createClaims(url: Accessor<string>): ClaimsRead {
   // One read per URL and attempt: a failed memo runs again for each new place that reads it,
   // which must not fetch again (no retry loop); only Retry does.
   let read: { url: string; attempt: number; claims: Promise<Map<string, Claim>> } | undefined;
-  const byId = createMemo(() => {
+  const current = () => {
     const at = { url: url(), attempt: attempt() };
     if (read?.url !== at.url || read.attempt !== at.attempt) {
       read = { ...at, claims: request<Claims>(at.url).then((file) => new Map(file.claims.map((c) => [c.id, c]))) };
     }
     return read.claims;
-  });
-  return { byId, retry: () => setAttempt((n) => n + 1), attempt: () => `${url()}#${attempt()}` };
+  };
+  const byId = createMemo(current);
+  return { byId, retry: () => setAttempt((n) => n + 1), attempt: () => `${url()}#${attempt()}`, load: () => untrack(current) };
 }
 
 export function ClaimsProvider(props: { read: ClaimsRead; children: import("solid-js").Element }) {
@@ -50,6 +53,11 @@ function useClaims(): ClaimsRead {
   const c = useContext(ClaimsContext);
   if (!c) throw new Error("claims read outside the PR view");
   return c;
+}
+
+/** The claims by ID, as a promise, for a click that needs them (a conflict's agent prompt). */
+export function useClaimsLoad(): () => Promise<Map<string, Claim>> {
+  return useClaims().load;
 }
 
 /**

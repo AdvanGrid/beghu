@@ -802,6 +802,46 @@ test("A shared cause's group comes first, its questions each with two rows; a st
   await expect(p.locator('[data-perf="conflicts"] [data-perf="conflict"]')).toHaveCount(a.conflicts.filter((c: Json) => c.touches.nodes.some((n: string) => n === k.touches.nodes[0] || n.startsWith(`${k.touches.nodes[0]}.`) || k.touches.nodes[0].startsWith(`${n}.`))).length);
 });
 
+test("A conflict's Copy agent prompt copies it whole: the PR and its commits, the question, the cause, each side with its claims' evidence, and what to do", async ({ context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const page = await signIn(context);
+  const a = await serve(page, "shared-cause");
+  await open(page);
+  await tab(page, "conflicts");
+  const k = a.conflicts[0];
+  const q = panel(page).locator(`[data-perf="conflict"][data-id="${k.id}"]`);
+  const button = q.locator('[data-perf="conflict-prompt"]');
+  await expect(button).toHaveText("Copy agent prompt");
+  await button.click();
+  await expect(button).toHaveText("Copied");
+  const prompt: string = await page.evaluate(() => navigator.clipboard.readText());
+  expect(prompt).toContain(`pull request ${a.pr.repo}#${a.pr.number}, "${a.pr.title}" (${a.pr.url})`);
+  expect(prompt).toContain(`- Head: \`${a.pr.headSha}\``);
+  expect(prompt).toContain(`- Base (the merge base): \`${a.pr.baseSha}\``);
+  expect(prompt).toContain(`## The question: ${k.question}`);
+  expect(prompt).toContain("Kind: stated vs code.");
+  expect(prompt).toContain(a.causes.find((c: Json) => c.id === k.cause).text);
+  // Each side whole, its claims with their evidence: code lines with their snippet, quotes quoted.
+  for (const s of [k.a, k.b]) {
+    expect(prompt).toContain(`says "${s.says}"`);
+    expect(prompt).toContain(s.text);
+    for (const id of s.claims) {
+      const c = claimOf(a, id);
+      expect(prompt).toContain(c.text);
+      for (const e of c.evidence) {
+        if (e.kind === "code") {
+          expect(prompt).toContain(`\`${e.path}:${e.start}-${e.end}\` at ${e.side}: ${e.note}`);
+          expect(prompt).toContain(e.snippet.split("\n")[0]);
+        } else expect(prompt).toContain(`> ${e.quote.trim().split("\n")[0]}`);
+      }
+    }
+  }
+  expect(prompt).toContain(`git checkout ${a.pr.headSha}`);
+  expect(prompt).toContain("Don't change any files or push anything until asked.");
+  // "Copied" gives way to the label again.
+  await expect(button).toHaveText("Copy agent prompt");
+});
+
 test("A conflict names each source once: two sides from the PR description under one name, their quotes unnamed; the answers line up at 320 and 600 px", async ({ context }) => {
   const page = await signIn(context);
   // The recorded-fixture question's code side made a second description side, with two quotes.
