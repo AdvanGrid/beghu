@@ -281,7 +281,7 @@ export function Order(props: { kit: Kit }) {
     if (e.target instanceof window.Element && e.target.closest("[data-chrome]")) return;
     const el = hit(e.target);
     if (!el) {
-      nav.select(undefined);
+      nav.clear();
       return;
     }
     // A double-click's second click is the double-click's.
@@ -321,7 +321,9 @@ export function Order(props: { kit: Kit }) {
     if (!scn || !scn.steps.length) return;
     const i = untrack(selStep);
     const n = i === undefined ? (dir > 0 ? 0 : scn.steps.length - 1) : Math.max(0, Math.min(scn.steps.length - 1, i + dir));
-    if (n !== i) nav.select({ kind: "step", scenario: scn.id, n: n + 1 });
+    // The run of steps the panel's Previous and Next make too (nav.ts `STEPS`, not imported: the
+    // Kit's note): its first a new entry, the rest replace it.
+    if (n !== i) nav.select({ kind: "step", scenario: scn.id, n: n + 1 }, "steps");
   };
   touch("nextStep", () => stepTo(1));
   touch("previousStep", () => stepTo(-1));
@@ -348,7 +350,7 @@ export function Order(props: { kit: Kit }) {
       const pill = s.rows.find((r) => r.kind === "pill" && r.open && r.shown && r.steps.includes(i));
       if (pill) {
         togglePill(pill.key);
-        nav.select(undefined);
+        nav.clear();
         focusSoon(pill.key);
         return;
       }
@@ -364,7 +366,7 @@ export function Order(props: { kit: Kit }) {
   );
   touch("canvasEscape", () => {
     if (untrack(keyPin) !== undefined) return setKeyPin(undefined);
-    nav.select(undefined);
+    nav.clear();
   });
 
   // The drawing on screen, for the tests: its scenario and direction once the DOM holds them.

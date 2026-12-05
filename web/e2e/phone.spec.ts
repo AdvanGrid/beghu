@@ -601,26 +601,27 @@ test("Back restores each step in turn: opens, picks, Open inside, Up, a jump to 
   await expect(page.locator('[data-perf="phone-back"]')).toHaveCount(0);
 });
 
-test("a link followed in Details: Back alone leads back while the entry before is where it came from; ← too once a step that keeps the selection is between", async ({ page }) => {
+test("a link followed in Details: the top bar's Back is the way back, past a step that keeps the selection too; Details has no ← of its own", async ({ page }) => {
   const at = tops[1]!;
   await open(page, `?sel=purpose:${encodeURIComponent(at.id.replace(/^purpose:/, ""))}`);
   await page.locator('[data-perf="phone-tab-details"]').tap();
+  // The panel's came-from link went with #219: Back is that link, at every width.
   const came = panel(page).locator('[data-perf="came-from"]');
   await panel(page).locator('[data-perf="walk-next"] [data-perf="next-row"]').first().tap();
   await expect.poll(() => selOf(page)).toMatch(/^part:/);
   const landed = selOf(page);
-  // The top bar's Back goes where ← would: one way back, not two.
   await expect(page.locator('[data-perf="phone-back"]')).toBeVisible();
-  await expect(panel(page)).toBeVisible();
   await expect(came).toHaveCount(0);
-  // A jump to Details is a step of its own that keeps the selection: Back now goes to the part's
-  // Elements, so ← offers the purpose, past it.
+  // A jump to Details is a step of its own that keeps the selection: Back twice to the purpose.
   await page.locator('[data-perf="phone-tab-elements"]').tap();
   await elements(page).locator('[data-perf="phone-details"]').tap();
   await expect(page.locator('[data-perf="phone-tab-details"]')).toHaveAttribute("aria-selected", "true");
   expect(selOf(page)).toBe(landed);
-  await expect(came).toHaveText(`← ${at.name}`);
-  await came.tap();
+  await expect(came).toHaveCount(0);
+  await page.locator('[data-perf="phone-back"]').tap();
+  await expect(page.locator('[data-perf="phone-tab-elements"]')).toHaveAttribute("aria-selected", "true");
+  expect(selOf(page)).toBe(landed);
+  await page.locator('[data-perf="phone-back"]').tap();
   await expect.poll(() => selOf(page)).toBe(`purpose:${at.id.replace(/^purpose:/, "")}`);
   await expect(title(page)).toHaveText(at.name);
   await expect(page.locator('[data-perf="phone-back"]')).toHaveCount(0);

@@ -4,7 +4,8 @@
 // a cold open (one read of the graph, the claims after it, no list), the top bar, the PR panel's
 // PR view into the view and its ← back with the list's view kept, every place the
 // panel shows (the PR, a part, a line, a step, a claim and its evidence), back and forward through
-// picks, the graph failing and its Retry (and a migration's own message), the claims failing in
+// picks, the scope (`at`, #219: round-tripping, winning over `sel`, the code view kept by a reload,
+// a pick the fold can't draw), the graph failing and its Retry (and a migration's own message), the claims failing in
 // every place with one Retry, the skeleton while they're on their way, v1's IDs forwarding on v2
 // (merged, dropped, unknown), and both themes. Since the walkthrough (#183, purposes.spec.ts),
 // each place's panel here is its reference, folded at the walk's end (`reference` opens it).
@@ -386,6 +387,75 @@ test("Back and forward walk the picks; a setting replaces its entry and stays th
   await page.goForward();
   await expect.poll(() => selOf(page)).toBe(lineSel);
   await expect(panel(page).locator('[data-perf="walk-line"]')).toBeVisible();
+});
+
+test("The scope (`at`, #219): it round-trips and wins over `sel`; a link without it reads as before; one the analysis can't fold, a reload in the code view", async ({ context }) => {
+  const page = await signIn(context, "tomsj");
+  const tops = V2.purposes.filter((p: Json) => !p.parent);
+  const [a, b] = [tops[0], tops[1]];
+  const atOf = () => new URL(page.url()).searchParams.get("at");
+  const trail = page.locator('[data-perf="fold-trail"]');
+  const drawn = () => expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  const served = page.locator('[data-perf="canvas-viewport"] [data-serve]');
+  // A link written before `at`: the purpose's own fold, `at` left out at its default.
+  await open(page, `?sel=${a.id}`);
+  await drawn();
+  await expect(trail).toHaveText(`All purposes › ${a.name}`);
+  expect(atOf()).toBeNull();
+  // `at` and `sel` that disagree: A's fold, B in the panel; a reload draws the same.
+  await open(page, `?at=${a.id}&sel=${b.id}`);
+  await drawn();
+  await expect(trail).toHaveText(`All purposes › ${a.name}`);
+  await expect(panel(page).locator('[data-perf="walk-title"]')).toHaveText(b.name);
+  await page.reload();
+  await drawn();
+  await expect(trail).toHaveText(`All purposes › ${a.name}`);
+  expect(atOf()).toBe(a.id);
+  expect(selOf(page)).toBe(b.id);
+  // The code view by `at` alone, kept by a reload, its trail a way back to the fold.
+  await open(page, "?at=code");
+  await drawn();
+  await expect(trail).toHaveText("All purposes › Code view");
+  await expect(served).toHaveCount(0);
+  await page.reload();
+  await drawn();
+  expect(atOf()).toBe("code");
+  await expect(trail).toHaveText("All purposes › Code view");
+  await expect(served).toHaveCount(0);
+  await trail.getByRole("button", { name: "All purposes" }).click();
+  await expect.poll(atOf).toBeNull();
+  await expect(trail).toHaveText("All purposes");
+  await expect(served.first()).toBeVisible();
+  // A purpose this analysis doesn't have, nothing carried: the code view.
+  await open(page, "?at=purpose:e2e-no-such-purpose");
+  await drawn();
+  await expect(trail).toHaveText("All purposes › Code view");
+});
+
+test("A pick the scope's fold can't draw moves the scope to the code view in its own entry; Back returns to the fold", async ({ context }) => {
+  const page = await signIn(context, "tomsj");
+  const atOf = () => new URL(page.url()).searchParams.get("at");
+  const trail = page.locator('[data-perf="fold-trail"]');
+  // A line into a store, which the PR's fold (Modules and services: code parts only) can't draw.
+  const e = V2.edges.find((x: Json) => x.from === "crates-mirror-db.queries" && x.to === "store-mirrors");
+  const store = V2.nodes.find((n: Json) => n.id === "store-mirrors");
+  await open(page, `?sel=line:${encodeURIComponent(e.id)}`);
+  await expect(trail).toHaveText("All purposes");
+  await tab(page, "details");
+  const before = await page.evaluate(() => history.length);
+  await panel(page).getByRole("button", { name: store.name, exact: true }).first().click();
+  await expect.poll(() => selOf(page)).toBe("part:store-mirrors");
+  expect(atOf()).toBe("code");
+  await expect(trail).toHaveText("All purposes › Code view");
+  // One entry: the pick and the scope together.
+  expect(await page.evaluate(() => history.length)).toBe(before + 1);
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(`line:${e.id}`);
+  expect(atOf()).toBeNull();
+  await expect(trail).toHaveText("All purposes");
+  await page.goForward();
+  await expect.poll(atOf).toBe("code");
+  expect(selOf(page)).toBe("part:store-mirrors");
 });
 
 test("A setting replaces its history entry, normalised, and the panel follows it", async ({ context }) => {

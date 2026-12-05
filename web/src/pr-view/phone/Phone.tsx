@@ -14,11 +14,12 @@
 // - What the drawer shows: the selection, and the block it's about. An open part shown as a block
 //   ("Inside ‹part›", from Open inside or a tap on its frame) is the phone's own; while a line is
 //   picked (its chip), Elements keeps showing what it showed, the chip lit.
-// - Every step is a browser history entry (View.tsx `PhoneSteps`): a pick (map or list), opening
-//   or folding a block, Open inside, Up, a jump to Details (a line's chip, a part's Details
-//   button), and a purpose fold. Each entry keeps the map's view, the tab and what the drawer was
-//   about, so Back (the phone's or the top bar's) restores them with the canvas. The settings
-//   (lens, Show, Colour by, Lines) aren't steps, nor is switching tabs by hand. A double tap that
+// - Every step is a browser history entry (View.tsx `PhoneSteps`; nav.ts's rules, the desktop's
+//   too since #219): a pick (map or list), opening or folding a block, Open inside, Up, a jump to
+//   Details (a line's chip, a part's Details button), and a purpose fold (`at=`, as on desktop).
+//   Each entry keeps the map's view, the tab and what the drawer was about, so Back (the phone's
+//   or the top bar's) restores them with the canvas. The settings (lens, Show, Colour by, Lines)
+//   aren't steps, nor is switching tabs by hand. A double tap that
 //   opens inside a part is one step with the pick its first tap made: Back goes to before both.
 // - The drawer's tabs are ARIA tabs (one tab stop, the arrow keys, Home and End switch), over one
 //   tab panel; its handle says whether the drawer is up past its peek (`aria-expanded`). Its
@@ -230,7 +231,8 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
       const joins = double && picked?.id === id && performance.now() - picked.at < 2 * DOUBLE_MS;
       if (joins) atLeastHalf();
       else step();
-      c.open(id, id);
+      if (joins) c.inEntry(() => c.open(id, id));
+      else c.open(id, id);
       setInside(id);
       nav.select(part(id));
       map.want({ kind: "fit", id });

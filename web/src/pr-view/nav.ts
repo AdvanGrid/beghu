@@ -1,51 +1,95 @@
-// Moving around the PR view: picks change the selection (a history entry each, desktop's rule;
-// the phone's is slice 12's), a tab switch pushes one too, and the view-wide settings (lens,
-// Show, Colour by, Boxes, Outlines, Lines) replace the current entry. Every move keeps the
-// history entry's state: the PR panel's place the view's ← link goes back to. A pick that follows
-// a link (in the panel, or Path's) also records where it came from in its entry's state, so the
-// panel can offer the way back, after a reload too.
+// Moving around the PR view (#219): each axis of reading an analysis has one owner in the URL,
+// and one way back, the browser's history, at every width.
+//
+// - The scope (`at`, state.ts `Scope`): within what. The PR, a purpose, the unclaimed parts, or
+//   the code view. The canvas draws it and nothing else decides it: its default, left out of the
+//   URL, is the focus's place when the focus is one place, else the PR (`defaultScope`), and the
+//   code view when the analysis can't fold. An explicit `at` wins over the focus; one the analysis
+//   can't fold reads as the code view (`readScope`).
+// - The focus (`sel`): about what. What the panel reads about.
+// - A pick (`pickScope`): a purpose or the unclaimed parts (or the PR) sets both the scope and the
+//   focus, from anywhere; anything else sets only the focus, unless the scope's fold can't draw it
+//   (a part outside the purpose's fold, one the lens leaves out, one inside a part outside the
+//   diff), which moves the scope to the code view in the same entry. A background click and
+//   Escape set the focus to the scope (`selOfScope`) and never change it.
+//
+// The history rules, the one place they're written (§7). View.tsx's `go` applies them, for the
+// desktop and the phone alike:
+//
+// | Move                                                              | History                 |
+// | ----------------------------------------------------------------- | ----------------------- |
+// | the scope, the focus, the tab; an open or fold, Open inside, Fold | a new entry (`entry`)   |
+// | to groups, Start over; Start Path here                            |                         |
+// | the lens, Show, Colour by, Boxes, Outlines, Lines; `scenario` and | replaces it (`replace`) |
+// | `chapter` as a setting                                            |                         |
+// | stepping through users, j/k and Previous/Next through steps       | the first step a new    |
+// |                                                                   | entry, then replaces    |
+// |                                                                   | (`stepping`)            |
+// | the panel's tab; hovering, lighting, pinning a legend row         | none                    |
+//
+// An entry carries the canvas's snapshot (canvas/store.ts `snapshot`; on the phone the map's view
+// and the drawer's too), kept as the entry is left: Back and Forward restore the drawing with the
+// focus, and never push. A move that changes the canvas and the focus at once (an open-down with
+// its pick, Backspace's fold and pick) is one entry: `entry` begins it, and whatever the tick
+// writes joins it. A setting's replace never resets the canvas, Order or Path.
 import { createContext, useContext } from "solid-js";
 import type { Model } from "./model";
-import type { Replacing, Sel, Tab, ViewState } from "./state";
+import { placeOf, purposesOf, selOfPlace } from "./purposes";
+import { sameScope, type Place, type Replacing, type Scope, type Sel, type Tab, type ViewState } from "./state";
+
+/** What a move does to the history: the table above. */
+export type History = "entry" | "replace" | "stepping";
+
+export const HISTORY = {
+  scope: "entry",
+  focus: "entry",
+  tab: "entry",
+  depth: "entry",
+  startPath: "entry",
+  setting: "replace",
+  stepping: "stepping",
+} as const satisfies Record<string, History>;
 
 export interface Nav {
   /** The view's state, from its URL. */
   state: () => ViewState;
-  /** The selection the view shows: the URL's, forwarded to this analysis. */
+  /** The focus the view shows: the URL's, forwarded to this analysis. */
   sel: () => Sel | undefined;
+  /** The scope the view stands in: the URL's `at` (or its default), forwarded, as the analysis can fold it. */
+  scope: () => Scope;
+  model: () => Model;
   /**
-   * Selects `sel` (undefined: the PR), as a new history entry. `follow`: the reader followed a
-   * link to it (the panel's, Path's), so the entry records where they came from (`came`).
+   * A pick of `sel` (undefined: the PR): a new entry, the scope as `pickScope` says. `stepping`
+   * names a run of steps (a responsibility's users, a scenario's steps): its first is a new entry,
+   * the rest replace it.
    */
-  select: (sel: Sel | undefined, follow?: boolean) => void;
+  select: (sel: Sel | undefined, stepping?: string) => void;
+  /** The focus back to the scope (a background click, Escape), the scope kept: a new entry. */
+  clear: () => void;
+  /** "Code view at ‹part›": the code view, opened down to `part`, focused on it, as a new entry. */
+  codeView: (part: string) => void;
+  /** The scope moved without a pick (the fold can't draw a cold link's focus): in place of the current entry. */
+  rescope: (scope: Scope) => void;
   /** Switches the tab, as a new history entry. */
   tab: (tab: Tab) => void;
   /**
-   * Sets Path's trail (`path=`; undefined: Path starts at the selection) and the selection its
-   * pick makes, as one new history entry; `replace`, in place of the current one.
+   * Sets Path's trail (`path=`; undefined: Path starts at the focus) and the focus its pick makes,
+   * as one new history entry; `replace`, in place of the current one.
    */
-  walk: (path: string | undefined, sel: Sel | undefined, replace?: boolean, follow?: boolean) => void;
+  walk: (path: string | undefined, sel: Sel | undefined, replace?: boolean) => void;
   /** Sets a view-wide setting (undefined: its default), in place of the current entry. */
   set: (key: Replacing, value: string | undefined) => void;
   /**
-   * Sets several view-wide settings at once, in place of the current entry; with `sel`, the
-   * selection with them (a scenario picked drops another's step). `push`: as a new entry, a pick's.
+   * Sets several view-wide settings at once, in place of the current entry; with `sel`, the focus
+   * with them (a scenario picked drops another's step), the scope kept. `push`: as a new entry.
    */
   setAll: (values: Partial<Record<Replacing, string | undefined>> & { sel?: Sel | undefined }, push?: boolean) => void;
-  model: () => Model;
   /**
-   * Where the reader came from to this entry by following a link (`select`'s `follow`), if they
-   * did and it isn't where they are: that place (undefined: the PR), forwarded to this analysis,
-   * and the way back there, the browser's Back to its entry (the entries since kept the
-   * selection). None on the phone when that's the entry before: its top bar's Back goes there.
+   * Makes what follows (this tick) one new history entry, even if the URL doesn't change: an open
+   * or fold, with the pick it makes if it makes one. The canvas's snapshot is kept for the entry
+   * being left.
    */
-  came: () => Came | undefined;
-}
-
-/** Where a followed link was followed from. */
-export interface Came {
-  sel: Sel | undefined;
-  back: () => void;
+  entry: () => void;
 }
 
 export const NavContext = createContext<Nav>();
@@ -55,6 +99,48 @@ export function useNav(): Nav {
   if (!n) throw new Error("used outside the PR view");
   return n;
 }
+
+/** Whether the analysis can draw a place's fold: it has purposes (unclaimed parts, for those). */
+export function folds(m: Model, pl: Place): boolean {
+  if (pl.kind === "unclaimed") return m.a.unclaimed.length > 0;
+  const p = purposesOf(m);
+  return p.tops.length > 0 && (pl.kind === "pr" || p.byId.has(pl.id));
+}
+
+/** `at`'s default for focus `sel`: its place, if it's one, else the PR; the code view when the analysis can't fold there. */
+export function defaultScope(sel: Sel | undefined, m: Model): Scope {
+  const pl = placeOf(sel, purposesOf(m));
+  if (pl && folds(m, pl)) return pl;
+  return folds(m, { kind: "pr" }) ? { kind: "pr" } : { kind: "code" };
+}
+
+/** The scope the URL's `at` (forwarded) and focus stand in: `at`, else its default; one the analysis can't fold reads as the code view. */
+export function readScope(at: Scope | undefined, sel: Sel | undefined, m: Model): Scope {
+  const s = at ?? defaultScope(sel, m);
+  return s.kind === "code" || folds(m, s) ? s : { kind: "code" };
+}
+
+/** `at` as the URL writes it with focus `sel`: absent at its default. */
+export function atParam(at: Scope | undefined, sel: Sel | undefined, m: Model): Scope | undefined {
+  return at === undefined || sameScope(at, defaultScope(sel, m)) ? undefined : at;
+}
+
+/**
+ * The scope a pick of `sel` leaves the view in, from scope `now`: a place's own (the PR's for
+ * nothing); else `now`, unless its fold can't draw `sel` (`draws`), which is the code view's.
+ */
+export function pickScope(sel: Sel | undefined, now: Scope, m: Model, draws: (sel: Sel) => boolean): Scope {
+  const pl = placeOf(sel, purposesOf(m));
+  if (pl) return folds(m, pl) ? pl : defaultScope(undefined, m);
+  if (sel && now.kind !== "code" && !draws(sel)) return { kind: "code" };
+  return now;
+}
+
+/** The focus a scope stands for: a purpose, the unclaimed parts; nothing at the PR and in the code view. */
+export const selOfScope = (s: Scope): Sel | undefined => (s.kind === "code" ? undefined : selOfPlace(s));
+
+/** The run of steps the step panel's Previous and Next and Order's j/k make: its first a new entry, the rest replace it. */
+export const STEPS = "steps";
 
 /** What `ids` name in `m`, selected together: parts, lines or purposes (the first's kind). */
 export function selOf(m: Model, ids: string[]): Sel {

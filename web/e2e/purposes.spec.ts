@@ -1,14 +1,16 @@
 // The purpose view (#183) in a real browser: the panel's walkthrough at the PR, a purpose, a
 // sub-purpose, a part and a line, with its source chips (an issue's `#N` too), "Stated, not
-// found in code" and "N couldn't be determined"; the way back to where a link was followed
-// from, across Show it too; Rules it sets; conflict cards, opening a row, a shared cause's card and hovering
+// found in code" and "N couldn't be determined"; Back as the way back to where a link was
+// followed from, and the scope (`at`, #219) forwarded by Show it; Rules it sets; conflict cards, opening a row, a shared cause's card and hovering
 // one, and nothing left lit once the selection moves; the canvas's fold plan for the PR and a
 // purpose (dots, "N of M parts serve it", the purpose's own lines strong in its colour, rest
-// blocks, groups, Back and Start over over the plan, the same plan after a reload), within 16
+// blocks, groups, Back (history entries) and Start over over the plan, a scope's opens kept for a
+// later pick of it, the same plan after a reload), within 16
 // blocks on the 3× tiled analysis at the PR and every purpose; a line between two closed blocks
 // whose parts that serve nothing meet, and a pick of one the fold drops; picks of parts the fold
 // doesn't draw, and of a part inside a group the plan folds; Outside the diff,
-// within the budget; Code view at a part and back; Show it under the fold; the unclaimed parts;
+// within the budget; Code view at a part (`at=code`, a background click and Escape keeping it)
+// and Back to the fold; Show it under the fold; the unclaimed parts;
 // the fallback; both themes' purpose colours and the panel's and canvas's tokens; and the
 // server's claim stubs against the ones the cases are served with.
 //
@@ -32,6 +34,9 @@ const VIEW = "/AdvanGrid/beghu/pull/191/view";
 const viewport = (page: Page) => page.locator('[data-perf="canvas-viewport"]');
 const panel = (page: Page) => page.locator('[data-perf="view-panel"]');
 const selOf = (page: Page) => new URL(page.url()).searchParams.get("sel");
+/** The URL's scope (`at`, #219): absent at its default, the focus's place. */
+const atOf = (page: Page) => new URL(page.url()).searchParams.get("at");
+const startOver = (page: Page) => page.locator('[data-perf="canvas-start-over"]');
 /** An ID as a CSS attribute value (a group's holds quotes). */
 const attr = (id: string) => id.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 /** A drawn item, not hidden. */
@@ -220,7 +225,7 @@ test("A purpose's fold: its blocks within 16, how much of each serves it, the do
   await expect(rest).toContainText(/\d+ other \w+don't serve it/);
   expect(await rest.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("dashed");
   await rest.dispatchEvent("dblclick");
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeDisabled();
+  await expect(startOver(page)).toBeDisabled();
   // A rest block carries the dots of the purposes its parts serve: other purposes', never this one's.
   const restDots = await viewport(page).locator('[data-perf="rest"]:not([hidden] *)').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.dots ?? ""));
   expect(restDots.some((d) => d !== "")).toBe(true);
@@ -237,92 +242,165 @@ test("A purpose's fold: its blocks within 16, how much of each serves it, the do
   await expect(page.locator('[data-perf="legend-row"][data-row="line:carried"]')).toContainText("Strong, in its colour: the purpose's own lines");
   await expect(page.locator('[data-perf="legend-row"][data-row="dots"]')).toContainText("● Dots: the purposes it serves (the panel names them)");
 
-  // Opens and folds lay over the plan: Back undoes one, Start over returns to the plan.
-  await expect(page.locator('[data-perf="canvas-start-over"]')).toBeDisabled();
+  // Opens and folds lay over the plan: Back undoes one (each is a history entry, #219), Start
+  // over returns to the plan, an entry of its own.
+  await expect(startOver(page)).toBeDisabled();
   const opens = viewport(page).locator('[data-perf="block"]:not([hidden] *)', { hasText: "double-click ▸" }).first();
   const opened = (await opens.getAttribute("data-item"))!;
   await opens.dblclick();
   await settled(page);
   await expect(item(page, opened)).toHaveAttribute("data-perf", "frame");
-  await expect(page.locator('[data-perf="canvas-undoes"]')).toContainText("undoes: opened");
-  await page.locator('[data-perf="canvas-back"]').click();
+  await page.goBack();
   await settled(page);
   expect(await blockIds(page)).toEqual(plan);
   await item(page, opened).dblclick();
   await settled(page);
-  await page.locator('[data-perf="canvas-start-over"]').click();
+  await startOver(page).click();
   await settled(page);
   expect(await blockIds(page)).toEqual(plan);
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeDisabled();
+  await expect(startOver(page)).toBeDisabled();
 
-  // A click on the background goes back to the purpose, not to nothing.
+  // A click on the background sets the focus to the purpose, not to nothing; the scope stays.
   await parts.first().click();
   await expect.poll(() => selOf(page)).toMatch(/^part:/);
+  expect(atOf(page)).toBe(at.id);
   expect(await blockIds(page)).toEqual(plan);
   const bg = await backgroundPoint(page);
   await page.mouse.click(bg.x, bg.y);
   await expect.poll(() => selOf(page)).toBe(at.id);
+  expect(atOf(page)).toBeNull();
 
-  // Standing on another purpose starts afresh: its own plan, no Back.
+  // Standing on another purpose draws its own plan; coming back to this one by a pick draws it as
+  // the reader left it (#219 §4).
   await item(page, opened).dblclick();
   await settled(page);
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeEnabled();
+  await expect(startOver(page)).toBeEnabled();
   await p.locator('[data-perf="crumb"]').first().click();
   await expect.poll(() => selOf(page)).toBeNull();
   await page.locator('[data-perf="walk-next"] [data-perf="next-row"]').nth(2).click();
   await expect.poll(() => selOf(page)).toBe(tops[2].id);
   await settled(page);
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeDisabled();
+  await expect(startOver(page)).toBeDisabled();
   await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${tops[2].name}`);
   expect((await blockIds(page)).length).toBeLessThanOrEqual(16);
+  await page.locator('[data-perf="fold-trail"] button', { hasText: "All purposes" }).click();
+  await expect.poll(() => selOf(page)).toBeNull();
+  await page.locator('[data-perf="walk-next"] [data-perf="next-row"]').nth(1).click();
+  await expect.poll(() => selOf(page)).toBe(at.id);
+  await settled(page);
+  await expect(item(page, opened)).toHaveAttribute("data-perf", "frame");
+  await expect(startOver(page)).toBeEnabled();
 });
 
-test("Code view at a part and back: layout A opened down to it, then the fold as it was", async ({ context }) => {
+test("Code view at a part and back: layout A opened down to it (`at=code`), then Back to the fold as it was", async ({ context }) => {
   const page = await signIn(context);
   const at = tops[1];
   await open(page, `?sel=${at.id}`, { fit: true });
-  // An open of the reader's own, which the way back keeps.
+  // An open of the reader's own, which Back keeps.
   const opens = viewport(page).locator('[data-perf="block"]:not([hidden] *)', { hasText: "double-click ▸" }).first();
   const opened = (await opens.getAttribute("data-item"))!;
   await opens.dblclick();
   await settled(page);
   const before = await blockIds(page);
-  // Picking a part keeps the canvas as it is.
+  // Picking a part keeps the canvas as it is, and the scope: `at` now says it.
   const leaf = viewport(page).locator('[data-perf="block"]:not([hidden] *)', { hasNotText: "double-click ▸" }).first();
   const id = (await leaf.getAttribute("data-item"))!;
   await leaf.click();
   await expect.poll(() => selOf(page)).toBe(`part:${id}`);
+  expect(atOf(page)).toBe(at.id);
   expect(await blockIds(page)).toEqual(before);
   const go = page.locator('[data-perf="code-view-at"]');
   await expect(go).toHaveText(`Code view at ${nodeOf(V2, id).name} ›`);
   await go.click();
   await settled(page);
-  // Layout A, opened down to the part, which is selected.
-  const back = page.locator('[data-perf="back-to-fold"]');
-  await expect(back).toHaveText(`← Back to ${at.name}`);
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveCount(0);
+  // Layout A, opened down to the part, which is selected; the scope is the code view, which the
+  // trail says. There's no "← Back to" of its own: Back and the trail's All purposes cover it.
+  await expect.poll(() => atOf(page)).toBe("code");
+  expect(selOf(page)).toBe(`part:${id}`);
+  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText("All purposes › Code view");
+  await expect(page.locator('[data-perf="back-to-fold"]')).toHaveCount(0);
   await expect(item(page, id)).toHaveAttribute("data-selected", "");
   await expect(viewport(page).locator("[data-serve]")).toHaveCount(0);
   for (const a of V2.nodes.find((n: Json) => n.id === id).parent === "system" ? [] : [nodeOf(V2, id).parent]) await expect(item(page, a)).toHaveAttribute("data-perf", "frame");
-  // Back to the fold, as it was: its open kept, the purpose stood on.
-  await back.click();
+  // A background click and Escape keep the code view: the focus goes to the scope, nothing.
+  const bg = await backgroundPoint(page);
+  await page.mouse.click(bg.x, bg.y);
+  await expect.poll(() => selOf(page)).toBeNull();
+  expect(atOf(page)).toBe("code");
+  await expect(viewport(page).locator("[data-serve]")).toHaveCount(0);
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(`part:${id}`);
+  await viewport(page).focus();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => selOf(page)).toBeNull();
+  expect(atOf(page)).toBe("code");
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(`part:${id}`);
+  // Back to the fold, as it was: its open kept, the part still the focus.
+  await page.goBack();
   await settled(page);
-  await expect.poll(() => selOf(page)).toBe(at.id);
+  await expect.poll(() => atOf(page)).toBe(at.id);
+  expect(selOf(page)).toBe(`part:${id}`);
   expect(await blockIds(page)).toEqual(before);
   await expect(item(page, opened)).toHaveAttribute("data-perf", "frame");
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeEnabled();
 
-  // A double-click on a part with nothing inside goes to the code view too; picking the purpose returns.
+  // A double-click on a part with nothing inside goes to the code view too; picking the purpose
+  // returns to its fold as the reader left it.
   await viewport(page).locator(`[data-item="${attr(id)}"]`).dblclick();
   await settled(page);
-  await expect(back).toBeVisible();
+  await expect.poll(() => atOf(page)).toBe("code");
   await expect.poll(() => selOf(page)).toBe(`part:${id}`);
   // The part's panel names the purpose it serves: standing on it returns to its fold.
   await panel(page).locator(`[data-perf="in-purpose"][data-id="${at.id}"] button`).first().click();
   await expect.poll(() => selOf(page)).toBe(at.id);
+  expect(atOf(page)).toBeNull();
   await settled(page);
-  await expect(back).toHaveCount(0);
   expect(await blockIds(page)).toEqual(before);
+});
+
+test("Back and the canvas stay in step (#219): a part, then another scope, then Back draws the fold as it was; a lens switch and back keeps its opens; Back after a reload", async ({ context }) => {
+  const page = await signIn(context);
+  const at = tops[1];
+  await open(page, `?sel=${at.id}`, { fit: true });
+  const opens = viewport(page).locator('[data-perf="block"]:not([hidden] *)', { hasText: "double-click ▸" }).first();
+  const opened = (await opens.getAttribute("data-item"))!;
+  await opens.dblclick();
+  await settled(page);
+  const before = await blockIds(page);
+  // A part of the fold, then the PR (another scope, from the panel's trail).
+  const leaf = viewport(page).locator('[data-perf="block"]:not([hidden] *)', { hasNotText: "double-click ▸" }).first();
+  const id = (await leaf.getAttribute("data-item"))!;
+  await leaf.click();
+  await expect.poll(() => selOf(page)).toBe(`part:${id}`);
+  await panel(page).locator('[data-perf="walk-trail"] [data-perf="crumb"]').first().click();
+  await expect.poll(() => selOf(page)).toBeNull();
+  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText("All purposes");
+  // Back: the part, on the purpose's fold as it was, its open kept.
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(`part:${id}`);
+  await settled(page);
+  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${at.name}`);
+  expect(await blockIds(page)).toEqual(before);
+  await expect(item(page, opened)).toHaveAttribute("data-perf", "frame");
+  // A lens switch replaces the entry and never resets the canvas: back on Modules, the open is kept.
+  const lens = page.locator('[data-perf="picker-lens"]');
+  await lens.selectOption("data");
+  await expect.poll(() => new URL(page.url()).searchParams.get("lens")).toBe("data");
+  await settled(page);
+  await lens.selectOption("modules");
+  await expect.poll(() => new URL(page.url()).searchParams.get("lens")).toBeNull();
+  await settled(page);
+  await expect(item(page, opened)).toHaveAttribute("data-perf", "frame");
+  expect(await blockIds(page)).toEqual(before);
+  // After a reload, Back to an entry with no snapshot: its scope's fold, opened down to its focus.
+  await page.reload();
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  // (The double-click's first click picked the block it opened.)
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(`part:${opened}`);
+  await settled(page);
+  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${at.name}`);
+  await expect(item(page, opened)).toHaveAttribute("data-selected", "");
 });
 
 test("A part's walkthrough: its purposes by top-level purpose, What it now does, Inside it, the rest in tabs", async ({ context }) => {
@@ -477,83 +555,47 @@ test("Stated, not found in code: only when no claim behind the walk has code evi
   await expect(text.locator('[data-perf="only-stated"]')).toHaveCount(0);
 });
 
-test("A link followed in the panel says where it came from: ← back there, as the browser's Back, after a reload too, and past entries that kept the selection", async ({ context }) => {
+test("A link followed in the panel: the browser's Back is the way back (no ← of the panel's own), after a reload and past a tab switch", async ({ context }) => {
   const page = await signIn(context);
   const at = tops[1];
   await open(page, `?sel=${at.id}`);
   const p = panel(page);
+  // The panel's came-from link went with #219: Back is that link.
   const came = p.locator('[data-perf="came-from"]');
-  // Opened from a URL: nowhere to go back to.
-  await expect(came).toHaveCount(0);
-  // A journey row lands on a part: the code path's trail stays, and the way back is above it.
+  // A journey row lands on a part: the scope stays the purpose, which the URL now says.
   const row = p.locator('[data-perf="walk-next"] [data-perf="next-row"]').first();
   await row.click();
   await expect.poll(() => selOf(page)).toMatch(/^part:/);
   const landed = selOf(page);
-  await expect(came).toHaveText(`← ${at.name}`);
-  await expect(came).toHaveAttribute("aria-label", `Back to ${at.name}`);
-  await expect(p.locator('[data-perf="walk-trail"]')).toHaveAttribute("aria-label", "Up from here");
-  await expect(p.locator('[data-perf="walk-trail"] [data-perf="crumb"]').first()).toHaveText("#191");
-  // It's kept in the history entry: a reload keeps it.
-  await page.reload();
-  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
-  await expect(came).toHaveText(`← ${at.name}`);
-  // The entry before is the purpose: ← is the browser's Back, so Forward returns to the part.
-  await came.click();
-  await expect.poll(() => selOf(page)).toBe(at.id);
+  expect(atOf(page)).toBe(at.id);
   await expect(came).toHaveCount(0);
+  await expect(p.locator('[data-perf="walk-trail"] [data-perf="crumb"]').first()).toHaveText("#191");
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(at.id);
   await page.goForward();
   await expect.poll(() => selOf(page)).toBe(landed);
-  await expect(came).toHaveText(`← ${at.name}`);
-  // Entries between that keep the selection (to Path and back: the panel and its way back stay):
-  // ← is still the browser's Back, to the purpose's own entry, which offers no ← to the part.
+  // A tab switch is an entry of its own, which keeps the focus.
   const tabOf = () => new URL(page.url()).searchParams.get("tab");
   await page.locator('[data-perf="tab-path"]').click();
   await expect.poll(tabOf).toBe("path");
-  await expect(came).toHaveText(`← ${at.name}`);
   await page.locator('[data-perf="tab-canvas"]').click();
   await expect.poll(tabOf).toBeNull();
-  await came.click();
-  await expect.poll(() => selOf(page)).toBe(at.id);
-  await expect(came).toHaveCount(0);
-  // Forward walks the same entries again: the part, on Path, back on the canvas.
-  await page.goForward();
-  await expect.poll(() => selOf(page)).toBe(landed);
-  await page.goForward();
+  // After a reload, Back still walks the entries: an entry with no snapshot draws its scope's fold.
+  await page.reload();
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await page.goBack();
   await expect.poll(tabOf).toBe("path");
-  await page.goForward();
+  await page.goBack();
   await expect.poll(tabOf).toBeNull();
-  await expect(came).toHaveText(`← ${at.name}`);
-
-  // The trail already names where a link came from: no ← (the PR's purposes, from the PR).
-  await open(page);
-  await p.locator('[data-perf="walk-next"] [data-perf="next-row"]').first().click();
-  await expect.poll(() => selOf(page)).toBe(tops[0].id);
-  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText("#191");
-  await expect(came).toHaveCount(0);
-  // Up the trail to the PR: it says where it came from, as the PR has no trail.
-  await p.locator('[data-perf="crumb"]').first().click();
-  await expect.poll(() => selOf(page)).toBeNull();
-  await expect(came).toHaveText(`← ${tops[0].name}`);
-
-  // From several lines selected: ← names them as their title does.
-  const two = at.carries.slice(0, 2).map((x: Json) => x.edge as string);
-  expect(two.length).toBe(2);
-  await open(page, `?sel=line:${two.join(",")}`);
-  await expect(p.locator('[data-perf="walk-title"]')).toHaveText("2 connections");
-  await p.locator('[data-perf="walk-next"] [data-perf="next-row"]').first().click();
-  await expect.poll(() => selOf(page)).toBe(`line:${two[0]}`);
-  await expect(came).toHaveText("← 2 connections");
-  await expect(came).toHaveAttribute("aria-label", "Back to 2 connections");
-
-  // A pick on the canvas isn't a link followed in the panel: no ←.
-  await open(page, `?sel=${at.id}`, { fit: true });
-  await viewport(page).locator('[data-perf="block"]:not([hidden] *)').first().click();
-  await expect.poll(() => selOf(page)).toMatch(/^part:/);
+  expect(selOf(page)).toBe(landed);
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(at.id);
+  await page.locator('[data-perf="tab-canvas"]').waitFor();
+  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${at.name}`);
   await expect(came).toHaveCount(0);
 });
 
-test("← names and goes back to where Show it forwarded the place it came from", async ({ context }) => {
+test("Show it forwards the scope as it forwards the focus: a renamed purpose's `at`, and an old link to it", async ({ context }) => {
   const page = await signIn(context);
   const at = tops[1];
   const to = "purpose:e2e-renamed";
@@ -563,20 +605,32 @@ test("← names and goes back to where Show it forwarded the place it came from"
     x.carried.push({ kind: "renamed", was: at.id, now: [to], cause: "correction", reason: "test rename", claims: [] });
   });
   await open(page, `?sel=${at.id}`);
-  const came = panel(page).locator('[data-perf="came-from"]');
   await panel(page).locator('[data-perf="walk-next"] [data-perf="next-row"]').first().click();
   await expect.poll(() => selOf(page)).toMatch(/^part:/);
   const landed = selOf(page);
-  await expect(came).toHaveText(`← ${at.name}`);
+  expect(atOf(page)).toBe(at.id);
   const pill = page.locator('[data-perf="newer"]');
   await expect(pill).toBeVisible({ timeout: 20_000 });
   await pill.getByRole("button", { name: "Show it" }).click();
   await expect(page.locator('[data-perf="view-body"]')).toHaveAttribute("data-analysis", "e2e-newer-v2");
   expect(selOf(page)).toBe(landed);
-  await expect(came).toHaveText("← Renamed purpose");
-  await came.click();
+  // The scope went where the rename took it, and says so once.
+  await expect.poll(() => atOf(page)).toBe(to);
+  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText("All purposes › Renamed purpose");
+  await expect(panel(page).locator('[data-perf="forward-note"]')).toContainText("was renamed to Renamed purpose");
+  // Back to the purpose's own entry: its old ID forwards too, one note for `sel` and `at` alike.
+  await page.goBack();
   await expect.poll(() => selOf(page)).toBe(to);
+  expect(atOf(page)).toBeNull();
   await expect(panel(page).locator('[data-perf="walk-title"]')).toHaveText("Renamed purpose");
+  await expect(panel(page).locator('[data-perf="forward-note"]')).toHaveCount(1);
+  // An old link naming both: one note.
+  await open(page, `?at=${at.id}&sel=${at.id}`);
+  await expect.poll(() => selOf(page)).toBe(to);
+  expect(atOf(page)).toBeNull();
+  const note = panel(page).locator('[data-perf="forward-note"]');
+  await expect(note).toBeVisible();
+  expect(((await note.textContent()) ?? "").split("was renamed").length - 1).toBe(1);
 });
 
 test("A walk's claims with no evidence: N couldn't be determined ›, each with where it looked; an undetermined claim in a source box says where it looked too", async ({ context }) => {
@@ -946,31 +1000,31 @@ test("A line between two closed blocks that serve the place is drawn, though onl
   expect((await lineBetween(page, P, Q).getAttribute("data-members"))!.split(" ").sort()).toEqual([...across].sort());
 
   // A pick of one of those lines, which the PR's fold (the same members, so the same plan) drops:
-  // the fold opens down to both its ends, each pulled out of its rest block, and draws it; one
-  // Back step.
+  // the fold opens down to both its ends, each pulled out of its rest block, and draws it, in the
+  // link's own entry; Start over returns to the plan.
   const e = V2.edges.find((x: Json) => x.id === across[0]);
   await open(page, `?sel=line:${encodeURIComponent(e.id)}`, { fit: true });
   await settled(page);
-  await expect(page.locator('[data-perf="canvas-undoes"]')).toContainText("undoes: opened down to");
   for (const end of [e.from, e.to]) await expect(item(page, end)).toHaveAttribute("data-perf", /^(block|frame)$/);
   expect(await drawnMembers(page)).toContain(e.id);
-  await page.locator('[data-perf="canvas-back"]').click();
+  await startOver(page).click();
   await settled(page);
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeDisabled();
+  await expect(startOver(page)).toBeDisabled();
   for (const end of [e.from, e.to]) await expect(item(page, end)).toHaveCount(0);
   expect(await drawnMembers(page)).not.toContain(e.id);
 });
 
 test("A pick of a part the fold draws only inside a rest block or a closed block opens the fold down to it; one it can't draw goes to the code view", async ({ context }) => {
   const page = await signIn(context);
-  // A cold link to a part in the PR's fold's rest block: pulled out of it, a block of its own, one Back step.
+  // A cold link to a part in the PR's fold's rest block: pulled out of it, a block of its own, in
+  // the link's entry; Start over puts it back.
   const none = V2.nodes.find((x: Json) => x.parent === "system" && x.change === "unchanged" && x.kind === "library");
   await open(page, `?sel=part:${none.id}`);
   await settled(page);
   await expect(item(page, none.id)).toHaveAttribute("data-perf", "block");
   await expect(item(page, none.id)).toHaveAttribute("data-selected", "");
-  await expect(page.locator('[data-perf="canvas-undoes"]')).toContainText(`undoes: opened down to ${none.name}`);
-  await page.locator('[data-perf="canvas-back"]').click();
+  expect(atOf(page)).toBeNull();
+  await startOver(page).click();
   await settled(page);
   await expect(item(page, none.id)).toHaveCount(0);
 
@@ -1021,13 +1075,15 @@ test("Outside the diff stays within the budget: 29 parts only a conflict reaches
   expect(cut).toBe("bench");
   await open(page, `?sel=part:${cut}`);
   await settled(page);
-  await expect(page.locator('[data-perf="back-to-fold"]')).toBeVisible();
+  // The link reads as the code view (#219: `at=code`, in place of its entry).
+  await expect.poll(() => atOf(page)).toBe("code");
+  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText("All purposes › Code view");
   await expect(viewport(page).locator("[data-serve]")).toHaveCount(0);
   await page.locator('[data-perf="show-lonely"]').click();
   await expect(item(page, cut)).toHaveAttribute("data-selected", "");
 });
 
-test("Show it under the fold: the newer analysis's plan for the place, the reader's own opens and pulled-out parts kept, a fresh Back history", async ({ context }) => {
+test("Show it under the fold: the newer analysis's plan for the place, the reader's own opens and pulled-out parts kept", async ({ context }) => {
   const page = await signIn(context);
   const v1 = await serveNewer(page, "v1");
   const at = "purpose:analysis-run";
@@ -1045,13 +1101,12 @@ test("Show it under the fold: the newer analysis's plan for the place, the reade
   await item(page, opened!).dblclick();
   await settled(page);
   await expect(item(page, opened!)).toHaveAttribute("data-perf", "frame");
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeEnabled();
+  await expect(startOver(page)).toBeEnabled();
 
   await pill.getByRole("button", { name: "Show it" }).click();
   await expect(page.locator('[data-perf="view-body"]')).toHaveAttribute("data-analysis", "e2e-newer-v1");
   await settled(page);
   await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${q1.name}`);
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeDisabled();
   await expect(item(page, opened!)).toHaveAttribute("data-perf", "frame");
   // Every block is v1's, each holding a member of v1's purpose.
   for (const b of await viewport(page).locator('[data-perf="block"]:not([hidden] *)').all()) {
@@ -1076,11 +1131,9 @@ test("Show it under the fold: the newer analysis's plan for the place, the reade
   await open(tab, `?sel=part:${none.id}`);
   await settled(tab);
   await expect(item(tab, none.id)).toHaveAttribute("data-perf", "block");
-  await expect(tab.locator('[data-perf="canvas-undoes"]')).toContainText(`undoes: opened down to ${none.name}`);
   await tab.locator('[data-perf="newer"]').getByRole("button", { name: "Show it" }).click();
   await expect(tab.locator('[data-perf="view-body"]')).toHaveAttribute("data-analysis", "e2e-newer-v1");
   await settled(tab);
-  await expect(tab.locator('[data-perf="canvas-back"]')).toBeDisabled();
   await expect(item(tab, none.id)).toHaveAttribute("data-perf", "block");
   await expect(item(tab, none.id)).toHaveAttribute("data-selected", "");
 });
@@ -1097,7 +1150,6 @@ test("Show it onto an analysis with no backed purpose: the canvas goes to layout
   await expect(page.locator('[data-perf="fold-bar"]')).toHaveCount(0);
   await expect(viewport(page).locator("[data-serve]")).toHaveCount(0);
   await expect(viewport(page).locator("[data-fold]")).toHaveCount(0);
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeDisabled();
   await expect(panel(page).locator('[data-perf="unbacked"]')).toBeVisible();
 });
 
@@ -1169,7 +1221,7 @@ test.describe("the 3× tiled analysis", () => {
     await g.dblclick();
     await settled(page);
     await expect(item(page, gid)).toHaveAttribute("data-perf", "frame");
-    await page.locator('[data-perf="canvas-back"]').click();
+    await page.goBack();
     await settled(page);
     await expect(item(page, gid)).toHaveAttribute("data-perf", "group-block");
     // Fold to groups keeps the dots and how much each block serves; Start over returns to the plan.
@@ -1191,7 +1243,7 @@ test.describe("the 3× tiled analysis", () => {
     }
   });
 
-  test("A pick of a part inside a group the plan folds unfolds the group, down to it: one Back step", async ({ context }) => {
+  test("A pick of a part inside a group the plan folds unfolds the group, down to it: one entry with the pick", async ({ context }) => {
     test.setTimeout(120_000);
     const page = await signIn(context);
     await upload(page);
@@ -1209,11 +1261,10 @@ test.describe("the 3× tiled analysis", () => {
     await settled(page);
     await expect(item(page, gid)).toHaveAttribute("data-perf", "frame");
     await expect(item(page, id)).toHaveAttribute("data-selected", "");
-    await expect(page.locator('[data-perf="canvas-undoes"]')).toContainText("undoes: opened down to");
-    await page.locator('[data-perf="canvas-back"]').click();
+    await page.goBack();
     await settled(page);
+    await expect.poll(() => selOf(page)).toBe(`group:${gid}`);
     await expect(item(page, gid)).toHaveAttribute("data-perf", "group-block");
-    await expect(page.locator('[data-perf="canvas-back"]')).toBeDisabled();
   });
 });
 
@@ -1276,7 +1327,7 @@ test("The fallback: unbacked leads the PR's panel, its tabs open on All changes,
   // Layout A: no fold bar and its hint, its parts with no lines (this case's lines are all build
   // lines) in the grid it shows when asked, none saying how much of it serves a purpose.
   await expect(page.locator('[data-perf="fold-bar"]')).toHaveCount(0);
-  await expect(page.locator('[data-perf="canvas-undoes"]')).toHaveText("Opens and folds you make can be undone here");
+  await expect(page.locator('[data-perf="canvas-hint"]')).toHaveText("Click selects; double-click opens. Back undoes an open or fold");
   await page.locator('[data-perf="show-lonely"]').click();
   await expect(viewport(page).locator('[data-perf="block"]:not([hidden] *)').first()).toBeVisible();
   await expect(viewport(page).locator("[data-serve]")).toHaveCount(0);

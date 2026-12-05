@@ -34,7 +34,7 @@ const block = (page: Page, id: string) => page.locator(`[data-perf="block"][data
 const blocks = (page: Page) => page.locator('[data-perf="block"]:not([hidden] *):not([data-grid])');
 const selOf = (page: Page) => new URL(page.url()).searchParams.get("sel");
 const param = (page: Page, k: string) => new URL(page.url()).searchParams.get(k);
-const undoes = (page: Page) => page.locator('[data-perf="canvas-undoes"]');
+const startOver = (page: Page) => page.locator('[data-perf="canvas-start-over"]');
 
 /** v2 as an analysis with no backed purpose: the canvas starts in layout A. */
 function layoutA(g: Json): void {
@@ -314,7 +314,6 @@ test("Boxes: a Shared box for a part with several values, its Group panel with e
   await shared.locator('[data-perf="frame-title"]').click();
   await expect(page.locator('[data-perf="group-block"][data-id="box:changed:inside-product:*shared"]')).toBeVisible();
   await expect(block(page, "crates-server")).toHaveCount(0);
-  await expect(undoes(page)).toHaveText("undoes: folded Shared: 2 Product area");
 });
 
 test("Outlines: rings in the values' colours, a legend row per value", async ({ context }) => {
@@ -352,15 +351,15 @@ test("The Lines menu: counts at this level, test lines on, and the no-lines grid
   await expect(lonely).toHaveText(`Hide ${n} parts with no lines`);
 });
 
-test("Opening in place, folding by the title, Back, Start over and Fold to groups", async ({ context }) => {
+test("Opening in place, folding by the title, Back and Forward, Start over and Fold to groups", async ({ context }) => {
   const page = await signIn(context);
   await open(page);
   const server = nodeOf("crates-server");
   const kids = V2.nodes.filter((n: Json) => n.parent === "crates-server");
+  await expect(startOver(page)).toBeDisabled();
   await block(page, "crates-server").dblclick();
   const frame = page.locator('[data-perf="frame"][data-id="crates-server"]');
   await expect(frame.locator('[data-perf="frame-title"]')).toHaveText(`▾ ${server.name}`);
-  await expect(undoes(page)).toHaveText(`undoes: opened ${server.name}`);
   // Mid-glide the contents are still growing out of the block's corner: their places are read once it lands.
   await settled(page);
   for (const k of kids) {
@@ -373,29 +372,44 @@ test("Opening in place, folding by the title, Back, Start over and Fold to group
   await frame.locator('[data-perf="frame-title"]').click();
   await expect(block(page, "crates-server")).toBeVisible();
   await expect(item(page, kids[0].id)).toHaveCount(0);
-  await expect(undoes(page)).toHaveText(`undoes: folded ${server.name}`);
-  // Back undoes the fold, then the open.
-  await page.locator('[data-perf="canvas-back"]').click();
+  // Each open and fold is a history entry (#219): Back undoes the fold, Forward redoes it, and the
+  // entry under them is the open.
+  await page.goBack();
   await expect(frame).toBeVisible();
-  await expect(undoes(page)).toHaveText(`undoes: opened ${server.name}`);
-  // Start over: the starting state, nothing to undo.
-  await page.locator('[data-perf="canvas-start-over"]').click();
+  await page.goForward();
   await expect(block(page, "crates-server")).toBeVisible();
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeDisabled();
+  await expect(frame).toHaveCount(0);
+  await page.goBack();
+  await expect(frame).toBeVisible();
+  // Start over: the starting state, one entry; Back undoes it.
+  await startOver(page).click();
+  await expect(block(page, "crates-server")).toBeVisible();
+  await expect(startOver(page)).toBeDisabled();
+  await page.goBack();
+  await expect(frame).toBeVisible();
+  await expect(startOver(page)).toBeEnabled();
+  await page.goForward();
+  await expect(block(page, "crates-server")).toBeVisible();
 
-  // Fold to groups: the columns as blocks; one opened brings its boxes out folded; Back undoes it.
+  // Fold to groups: the columns as blocks; one opened brings its boxes out folded; Back undoes both.
   await page.locator('[data-perf="fold-to-groups"]').click();
   await expect(page.locator('[data-perf="group-block"]:not([hidden] *)')).toHaveCount(2);
   await expect(blocks(page)).toHaveCount(0);
-  await expect(undoes(page)).toHaveText("undoes: folded to groups");
   await page.locator('[data-perf="group-block"][data-id="column:changed"]').dblclick();
   await expect(item(page, "column:changed").locator('[data-perf="frame-title"]')).toHaveText("▾ Changed");
   await expect(page.locator('[data-perf="group-block"][data-id="box:changed:folder:crates"]')).toBeVisible();
-  await expect(undoes(page)).toHaveText("undoes: opened Changed");
-  await page.locator('[data-perf="canvas-back"]').click();
-  await page.locator('[data-perf="canvas-back"]').click();
+  // The double-click's first click picked the column (an entry of its own), then it opened.
+  await page.goBack();
+  await expect(page.locator('[data-perf="group-block"][data-id="column:changed"]')).toBeVisible();
+  await expect.poll(() => selOf(page)).toBe("group:column:changed");
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe("part:crates-server");
+  await expect(page.locator('[data-perf="group-block"][data-id="column:changed"]')).toBeVisible();
+  await page.goBack();
   await expect(block(page, "crates-server")).toBeVisible();
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeDisabled();
+  await expect(startOver(page)).toBeDisabled();
+  // The canvas has no Back of its own any more: the browser's is the one way back.
+  await expect(page.locator('[data-perf="canvas-back"]')).toHaveCount(0);
 });
 
 /**
@@ -558,7 +572,7 @@ test("Parts come back whole after fold → Back and fold → open, and the click
   await title.click();
   await settled(page);
   const folded = (await item(page, "crates-server").boundingBox())!;
-  await page.locator('[data-perf="canvas-back"]').click();
+  await page.goBack();
   // Back glides about the block it undoes: it stays where it was.
   await expect(page.locator('[data-perf="canvas-lines"]')).toHaveAttribute("data-gliding", "");
   const going = (await item(page, "crates-server").boundingBox())!;
@@ -575,25 +589,39 @@ test("Parts come back whole after fold → Back and fold → open, and the click
   // And under reduced motion, which snaps.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await title.click();
-  await page.locator('[data-perf="canvas-back"]').click();
+  await expect(block(page, "crates-server")).toBeVisible();
+  await page.goBack();
   await allWhole();
   await settled(page);
   await noSkins(page);
 });
 
-test("A selection inside a folded block opens down to it, as one Back step", async ({ context }) => {
+test("A selection inside a folded block opens down to it, in the pick's own entry", async ({ context }) => {
   const page = await signIn(context);
   const deep = V2.nodes.find((n: Json) => n.parent && V2.nodes.find((p: Json) => p.id === n.parent)?.parent === "crates-server");
+  // A cold link: the open-down is the entry's own.
   await open(page, `?sel=part:${deep.id}`);
   await expect(block(page, deep.id)).toBeVisible();
   await expect(block(page, deep.id)).toHaveAttribute("data-selected", "");
   await expect(page.locator('[data-perf="frame"][data-id="crates-server"]')).toBeVisible();
   await expect(page.locator(`[data-perf="frame"][data-id="${deep.parent}"]`)).toBeVisible();
-  await expect(undoes(page)).toContainText("undoes: opened down to");
-  await page.locator('[data-perf="canvas-back"]').click();
+  // Start over, then the same part picked from the panel's next level: Back from it goes to before
+  // the pick, folded again, in one step (#219: an open-down belongs to its pick's entry).
+  await startOver(page).click();
   await expect(block(page, "crates-server")).toBeVisible();
-  // The selection stays: Back walks opens, not picks.
-  expect(selOf(page)).toBe(`part:${deep.id}`);
+  await block(page, "crates-server").click();
+  await expect.poll(() => selOf(page)).toBe("part:crates-server");
+  await panel(page).locator(`[data-perf="next-row"]`).filter({ hasText: nodeOf(deep.parent).name }).first().click();
+  await expect.poll(() => selOf(page)).toBe(`part:${deep.parent}`);
+  await expect(page.locator('[data-perf="frame"][data-id="crates-server"]')).toBeVisible();
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe("part:crates-server");
+  await expect(block(page, "crates-server")).toBeVisible();
+  await expect(page.locator('[data-perf="frame"][data-id="crates-server"]')).toHaveCount(0);
+  // Forward: the pick with its open-down, as it was.
+  await page.goForward();
+  await expect.poll(() => selOf(page)).toBe(`part:${deep.parent}`);
+  await expect(page.locator('[data-perf="frame"][data-id="crates-server"]')).toBeVisible();
 });
 
 test("A double-click on a line glides to its far end and selects it", async ({ context }) => {
@@ -763,11 +791,9 @@ test("The keyboard: Tab lands on the changed column, arrows select the nearest p
   await expect.poll(active).toBe("crates-server");
   await page.keyboard.press("Enter");
   await expect(page.locator('[data-perf="frame"][data-id="crates-server"]')).toBeVisible();
-  await expect(undoes(page)).toHaveText(`undoes: opened ${nodeOf("crates-server").name}`);
   await settled(page);
   await page.keyboard.press("Enter");
   await expect(block(page, "crates-server")).toBeVisible();
-  await expect(undoes(page)).toHaveText(`undoes: folded ${nodeOf("crates-server").name}`);
   // What a screen reader hears of a block: a button named by its face and how to open it, not
   // expanded, current while selected. A pointerless click on it while it's selected opens it (a
   // screen reader's browse mode sends Enter as one), and the open frame is expanded.
@@ -789,7 +815,6 @@ test("The keyboard: Tab lands on the changed column, arrows select the nearest p
   await server.dispatchEvent("click");
   const serverFrame = page.locator('[data-perf="frame"][data-id="crates-server"]');
   await expect(serverFrame).toBeVisible();
-  await expect(undoes(page)).toHaveText(`undoes: opened ${nodeOf("crates-server").name}`);
   await expect(serverFrame).toHaveAttribute("aria-expanded", "true");
   await expect(serverFrame).toHaveAttribute("aria-current", "true");
   await expect(serverFrame).toHaveAttribute("aria-label", /, Enter folds$/);

@@ -22,13 +22,16 @@
 // Under the fold (#183, fold.ts) the drawing is the place's fold plan: each block says how much of
 // it serves the place and carries a dot per top-level purpose it serves (the stood-on one's
 // larger), groups and rest blocks stand for what's left out, the place's own lines are strong in
-// its purpose's colour and the rest faint. A click on the background goes back to the place, not
-// to nothing; a double-click on a part with nothing inside to open goes to the code view at it.
+// its purpose's colour and the rest faint. A click on the background (or Escape) sets the focus to
+// the scope (#219: the purpose or the unclaimed parts; nothing at the PR's fold and in the code
+// view), never changing it; a double-click on a part with nothing inside to open goes to the code
+// view at it (`at=code`). Every open and fold is a history entry (canvas/store.ts); Backspace's
+// fold and the pick it makes are one.
 //
 // Gestures: a click selects (a block, a frame's body, a line), and on the selected block, if it
 // has parts inside, opens it; a click on a frame's title folds it; a double-click opens a block
 // with parts inside, or glides to a line's far end and selects it; a click on the background
-// clears the selection; a drag on the background, or Space + drag anywhere, pans; Ctrl/Cmd +
+// sets the focus to the scope; a drag on the background, or Space + drag anywhere, pans; Ctrl/Cmd +
 // scroll zooms round the pointer, and scroll pans. Mid-glide nothing in the drawing takes the
 // pointer. Keys are touchpoints (keys.ts, the `canvas` area): + − 0 Fit, Backspace out one level,
 // Escape, the arrows to the nearest part, ] and [ through the selected part's lines. Each block is
@@ -74,7 +77,7 @@ import { arrow, countAt, rounded, tipOf } from "./paths";
 import type { DLine, Item, Scene } from "./scene";
 import { useCanvas } from "./store";
 import { FoldBar, StepBar, Toolbar, ZoomBar } from "./Bars";
-import { purposesOf, selOfPlace } from "../purposes";
+import { purposesOf } from "../purposes";
 import { PURPOSE_DOT } from "../PurposeDot";
 import { drawnFolders } from "../Panel";
 import { columnGroup } from "../layout/graph";
@@ -798,9 +801,9 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
   };
 
   // A selection made elsewhere (the panel, back and forward, a link) opens down to it if it's
-  // inside a folded block, and comes into view if it's off screen. While Path's tab is on, the
-  // canvas waits: back on it, it opens down to the selection then (one Back step) and brings it
-  // into view, once its viewport has its size again.
+  // inside a folded block, as part of the entry that made it, and comes into view if it's off
+  // screen. While Path's tab is on, the canvas waits: back on it, it opens down to the selection
+  // then (in the tab's entry) and brings it into view, once its viewport has its size again.
   let waiting = false;
   /** Back from Path: the selection comes wholly into view once its open-down lands, not only when off screen. */
   let wholly = false;
@@ -868,11 +871,8 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
       if (frame?.node) nav.select(part(frame.node.id));
     }
   };
-  /** Back to the place the fold stands on (the PR, a purpose, the unclaimed parts); in layout A, to nothing. */
-  const clearSel = () => {
-    const f = untrack(scene).fold;
-    nav.select(f ? selOfPlace(f.place) : undefined);
-  };
+  /** The focus back to the scope (a purpose, the unclaimed parts; nothing at the PR and in the code view), the scope kept (#219). */
+  const clearSel = () => nav.clear();
   const local = (e: { clientX: number; clientY: number }) => {
     const r = viewport.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -1122,7 +1122,7 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     const it = scene().items.get(el.dataset.item!);
     if (it && opensIn(m(), it)) c.open(it.id);
     // Under the fold, a part with nothing inside to open: the code view at it.
-    else if (it?.node && scene().fold && !isOpen(it) && !it.grid) c.codeView(it.node.id);
+    else if (it?.node && scene().fold && !isOpen(it) && !it.grid) nav.codeView(it.node.id);
   };
   const onWheel = (e: WheelEvent) => {
     // Over the legend or a card, the wheel scrolls it (Ctrl/Cmd + scroll still zooms the drawing,
@@ -1235,6 +1235,8 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     let f: string | undefined = open(id) ? id : sc.items.get(id)?.parent;
     while (f !== undefined && !open(f)) f = sc.items.get(f)?.parent;
     if (f === undefined) return;
+    // The fold and the pick, one history entry.
+    nav.entry();
     c.fold(f);
     selectItem(f);
   });
@@ -1253,7 +1255,7 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     if (it.grid) return;
     if (isOpen(it)) c.fold(it.id);
     else if (opensIn(m(), it)) c.open(it.id);
-    else if (it.node && untrack(scene).fold) c.codeView(it.node.id);
+    else if (it.node && untrack(scene).fold) nav.codeView(it.node.id);
   };
   touch("openFold", () => {
     // Opens a block with parts inside, folds an open one; a line glides to its far end.

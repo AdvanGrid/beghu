@@ -1,10 +1,14 @@
-// The PR view's state in its URL. One value for the whole view (the selection, so the panel
-// never changes on a tab switch; the lens, Show, Colour by, Boxes, Outlines and the Lines menu),
-// and the tab; each tab keeps its own working state (Canvas its opens, folds, zoom, scroll and ←
-// Back; Path its columns), which is never in the URL. Each parameter is written only when it
+// The PR view's state in its URL. One value for the whole view (the scope, the focus, so the
+// panel never changes on a tab switch; the lens, Show, Colour by, Boxes, Outlines and the Lines
+// menu), and the tab; each tab keeps its own working state (Canvas its opens, folds, zoom and
+// scroll; Path its columns), which is never in the URL. Each parameter is written only when it
 // isn't its default:
 //
 // - `tab`: `canvas` (the default) or `path`;
+// - `at` (#219), the scope: what the canvas draws and the crumb starts at. `pr`, `purpose:<slug>`
+//   (`purpose:a/b` for a sub-purpose, its `%` percent-encoded), `unclaimed` or `code` (the code
+//   view). Its default, which the URL leaves out, is the focus's place (nav.ts `defaultScope`):
+//   nav.ts reads it and decides when to write it; here it's only parsed and written;
 // - `sel`: one typed ID, each analysis ID written once, without its own kind prefix:
 //   `part:<node>`, `line:<edge>` (a line that bundles several connections, or a split's new
 //   lines, as `line:<a>,<b>`; `part:<a>,<b>` likewise), `purpose:<slug>` (`purpose:<a>,<b>` for a
@@ -29,11 +33,29 @@
 //
 // The canvas's controls (slice 8) and Path (#184) give the view-wide values their choices.
 //
-// History (desktop, 720 px and wider; the phone's is slice 12's): a selection change or a tab
-// switch pushes an entry; the lens, Show, Colour by, Boxes, Outlines and Lines replace the current
-// one. Restoring an entry restores the selection and the tab.
+// History: nav.ts's table (#219 §7), at every width.
 
 export type Tab = "canvas" | "path";
+
+/** Where the purpose view's fold stands: the whole PR, a purpose or sub-purpose, or the unclaimed parts. */
+export type Place = { kind: "pr" } | { kind: "purpose"; id: string } | { kind: "unclaimed" };
+
+/** The scope (#219, `at`): a place, whose fold the canvas draws, or the code view (layout A). */
+export type Scope = Place | { kind: "code" };
+
+/** A scope as `at` writes it: a purpose without its `purpose:` prefix's own, as `sel` does. */
+export function scopeString(s: Scope): string {
+  return s.kind === "purpose" ? `purpose:${encOne(bare(PREFIX.purpose, s.id))}` : s.kind;
+}
+
+/** The scope `at` names, if it names one. */
+export function parseScope(v: string | null | undefined): Scope | undefined {
+  if (v === "pr" || v === "unclaimed" || v === "code") return { kind: v };
+  if (v?.startsWith("purpose:") && v.length > "purpose:".length) return { kind: "purpose", id: PREFIX.purpose + decOne(v.slice("purpose:".length)) };
+  return undefined;
+}
+
+export const sameScope = (a: Scope | undefined, b: Scope | undefined) => (a ? scopeString(a) : "") === (b ? scopeString(b) : "");
 
 /**
  * What's selected: what the panel shows. Each ID is the analysis's own (`purpose:analysis-run`,
@@ -52,6 +74,8 @@ export type Sel =
 /** The view's state as its URL holds it. */
 export interface ViewState {
   tab: Tab;
+  /** The scope as the URL has it: absent at its default (nav.ts `readScope` reads it). */
+  at?: Scope;
   sel?: Sel;
   /** The rest, as the URL has them: absent at their defaults. */
   lens?: string;
@@ -173,6 +197,8 @@ export function sameSel(a: Sel | undefined, b: Sel | undefined): boolean {
 export function parseState(search: string, outside?: string): ViewState {
   const p = new URLSearchParams(search);
   const st: ViewState = { tab: p.get("tab") === "path" ? "path" : "canvas", sel: parseSel(p.get("sel")) };
+  const at = parseScope(p.get("at"));
+  if (at) st.at = at;
   for (const k of REPLACING) {
     const v = normalise(k, p.get(k) ?? undefined, outside);
     if (v !== undefined) st[k] = v;
@@ -186,6 +212,7 @@ export function parseState(search: string, outside?: string): ViewState {
 export function writeState(st: ViewState, outside?: string): string {
   const p = new URLSearchParams();
   if (st.tab !== "canvas") p.set("tab", st.tab);
+  if (st.at) p.set("at", scopeString(st.at));
   if (st.sel) p.set("sel", selString(st.sel));
   // `scenario` and `chapter` belong to the order lens.
   for (const k of REPLACING) {

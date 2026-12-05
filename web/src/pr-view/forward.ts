@@ -14,9 +14,15 @@
 //   a `now` ID that moved again isn't followed);
 // - not there and not carried: the PR, "not found in this analysis". For Show it, which knows the
 //   analysis being left, the level above: the nearest parent the newer analysis still has.
+//
+// The scope (`at`, #219) forwards as `sel` does (`forwardScope`): a renamed or merged purpose to
+// its new ID; a dropped one to its nearest surviving parent; a split one to the purpose it was
+// split from (its parent) if that survives; else the PR. A slug nothing carried stays, and reads
+// as the code view (nav.ts `readScope`). When `at` and `sel` name the same
+// purpose, the reader gets `sel`'s note only (View.tsx).
 import type { Carried } from "../bindings/analysis";
 import type { Model } from "./model";
-import { candidates, type Sel } from "./state";
+import { candidates, type Scope, type Sel } from "./state";
 
 export interface Forwarded {
   /** Where the selection lands; undefined for the PR. */
@@ -154,6 +160,20 @@ export function forward(sel: Sel | undefined, m: Model, before?: Model): Forward
     case "boundary":
       return m.boundaries.has(sel.id) ? { sel } : { note: `The boundary ${sel.id} ${gone}; showing the PR` };
   }
+}
+
+/** `at` against `m` (and, for Show it, the analysis being left): where it lands, and its note. */
+export function forwardScope(at: Scope | undefined, m: Model, before?: Model): { at?: Scope; note?: string } {
+  if (at?.kind !== "purpose" || m.purposes.has(at.id)) return { at };
+  // A slug nothing carried, in a link: left as it is, which reads as the code view (nav.ts).
+  const moved = m.a.carried.some((c) => c.was === at.id) || m.g.migratedIds.some((r) => r.old === at.id);
+  if (!moved && !before) return { at };
+  const got = one(at.id, "purpose", m, before);
+  if (got.ids.length === 1 && got.kind === "purpose") return { at: { kind: "purpose", id: got.ids[0]! }, note: got.note };
+  // Split (or gone): up to the purpose it sat under, if that's still here, else the PR.
+  const up = parentsOf(at.id, "purpose", before).find((p) => m.purposes.has(p));
+  const note = got.note ?? `${before ? label(before, at.id) : at.id} was not found in this analysis`;
+  return up === undefined ? { at: { kind: "pr" }, note: `${note}; showing the PR` } : { at: { kind: "purpose", id: up }, note: `${note}; showing ${label(m, up)}` };
 }
 
 /**

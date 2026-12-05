@@ -6,18 +6,19 @@
 // apply to the canvas (greyed, saying why), and its Lines menu follows the scenario's steps
 // (greyed): when each happens, and their kinds. Path, which the lens doesn't draw in, keeps
 // listing the code view's parts and lines (the settings' Modules), so above it only Boxes is
-// greyed, the Lines menu stays its own and the lens picker says so. The bar under it: ← Back (saying
-// what it undoes) and Start over. The zoom bar, floating over the canvas's bottom right: − / + /
-// Fit and Fold to groups.
+// greyed, the Lines menu stays its own and the lens picker says so. The bar under it: Start over
+// (the canvas's ← Back and its steps went with #219: the browser's Back undoes opens and folds).
+// The zoom bar, floating over the canvas's bottom right: − / + / Fit and Fold to groups.
 //
-// The fold bar (#183), above the steps: under the fold, the trail (All purposes › ● purpose) and
-// "Code view at ‹part› ›" for the selected part; in the code view left from the fold, "← Back to
-// ‹place›", which returns to the fold as it was.
+// The fold bar (#183), above the steps: the scope's trail (All purposes › ● purpose, or All
+// purposes › Code view) and, under a fold, "Code view at ‹part› ›" for the selected part, which
+// moves the scope to the code view (#219, `at=code`). "← Back to ‹place›" went with #219: Back,
+// and the trail's All purposes, cover it.
 import * as stylex from "@stylexjs/stylex";
 import { createMemo, createSignal, For, onSettled, Show, type Accessor, type Element } from "solid-js";
 import type { Edge } from "../../bindings/analysis";
 import { colors, fonts, media } from "../../tokens.stylex";
-import { useNav } from "../nav";
+import { folds, useNav } from "../nav";
 import { purposesOf, type Place } from "../purposes";
 import { PurposeDot } from "../PurposeDot";
 import { WHENS } from "../state";
@@ -268,10 +269,14 @@ function placeName(place: Place, name: (id: string) => string, unclaimed: number
   return place.kind === "pr" ? "All purposes" : place.kind === "purpose" ? name(place.id) : `${unclaimed} changed ${unclaimed === 1 ? "part serves" : "parts serve"} no purpose`;
 }
 
-/** The fold's trail and the way into the code view, or the way back to the fold from it. */
+/**
+ * The scope's trail and the way into the code view. Under a fold: All purposes › ● purpose (or
+ * the unclaimed parts), and "Code view at ‹part› ›" for the selected part. In the code view, when
+ * the analysis can fold: All purposes › Code view, so a reload or a cold link has a way back to
+ * the fold (#219; the crumb replaces this trail).
+ */
 export function FoldBar() {
   const nav = useNav();
-  const c = useCanvas();
   const m = () => nav.model();
   const p = () => purposesOf(m());
   const name = (id: string) => p().byId.get(id)?.name ?? id;
@@ -281,62 +286,53 @@ export function FoldBar() {
     const s = nav.sel();
     return s?.kind === "part" && s.ids.length === 1 && m().nodes.has(s.ids[0]!) && m().nodes.get(s.ids[0]!)!.kind !== "system" ? s.ids[0]! : undefined;
   };
-  const md = () => c.mode();
+  const sc = () => nav.scope();
+  /** The scope, as a place, when it's a fold's. */
+  const place = () => {
+    const x = sc();
+    return x.kind === "code" ? undefined : x;
+  };
   return (
-    <Show when={md().kind === "fold" || (md().kind === "code" && (md() as { from?: Place }).from)}>
+    <Show when={place() || folds(m(), { kind: "pr" })}>
       <div {...stylex.attrs(s.steps, s.fold)} data-perf="fold-bar">
-        <Show
-          when={md().kind === "fold" && (md() as { place: Place }).place}
-          fallback={
-            <>
-              <button type="button" {...stylex.attrs(ui.button)} data-perf="back-to-fold" onClick={() => c.backToFold()}>
-                ← Back to{" "}
-                <Show when={(md() as { from?: Place }).from?.kind === "purpose" && ((md() as { from: { id: string } }).from.id)}>{(id) => <PurposeDot id={id()} />}</Show>
-                {placeName((md() as { from: Place }).from, name, unclaimed())}
-              </button>
-              <span {...stylex.attrs(ui.muted, ui.small)}>The code view, opened down to the part</span>
-            </>
-          }
-        >
-          {(place) => (
-            <>
-              <nav {...stylex.attrs(s.trail)} aria-label="Where the fold stands" data-perf="fold-trail">
-                <Show when={place().kind !== "pr"} fallback={<span {...stylex.attrs(s.here)}>All purposes</span>}>
-                  <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={() => nav.select(undefined)}>
-                    All purposes
-                  </button>
-                </Show>
-                <Show when={place().kind === "purpose" && (place() as { id: string }).id}>
-                  {(id) => (
-                    <For each={[...p().ancestors(id()), id()]}>
-                      {(x, i) => (
-                        <>
-                          <span {...stylex.attrs(ui.muted)}> › </span>
-                          <Show when={i() < p().ancestors(id()).length} fallback={<span {...stylex.attrs(s.here)}><PurposeDot id={x} />{name(x)}</span>}>
-                            <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={() => nav.select({ kind: "purpose", ids: [x] })}>
-                              <PurposeDot id={x} />
-                              {name(x)}
-                            </button>
-                          </Show>
-                        </>
-                      )}
-                    </For>
-                  )}
-                </Show>
-                <Show when={place().kind === "unclaimed"}>
-                  <span {...stylex.attrs(ui.muted)}> › </span>
-                  <span {...stylex.attrs(s.here)}>{placeName(place(), name, unclaimed())}</span>
-                </Show>
-              </nav>
-              <span {...stylex.attrs(s.grow)} />
-              <Show when={picked()}>
-                {(id) => (
-                  <button type="button" {...stylex.attrs(ui.button)} data-perf="code-view-at" onClick={() => c.codeView(id())}>
-                    Code view at {m().nodes.get(id())!.name} ›
-                  </button>
+        <nav {...stylex.attrs(s.trail)} aria-label="Where the canvas stands" data-perf="fold-trail">
+          <Show when={place()?.kind !== "pr"} fallback={<span {...stylex.attrs(s.here)}>All purposes</span>}>
+            <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={() => nav.select(undefined)}>
+              All purposes
+            </button>
+          </Show>
+          <Show when={place()?.kind === "purpose" && (place() as { id: string }).id}>
+            {(id) => (
+              <For each={[...p().ancestors(id()), id()]}>
+                {(x, i) => (
+                  <>
+                    <span {...stylex.attrs(ui.muted)}> › </span>
+                    <Show when={i() < p().ancestors(id()).length} fallback={<span {...stylex.attrs(s.here)}><PurposeDot id={x} />{name(x)}</span>}>
+                      <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={() => nav.select({ kind: "purpose", ids: [x] })}>
+                        <PurposeDot id={x} />
+                        {name(x)}
+                      </button>
+                    </Show>
+                  </>
                 )}
-              </Show>
-            </>
+              </For>
+            )}
+          </Show>
+          <Show when={place()?.kind === "unclaimed"}>
+            <span {...stylex.attrs(ui.muted)}> › </span>
+            <span {...stylex.attrs(s.here)}>{placeName({ kind: "unclaimed" }, name, unclaimed())}</span>
+          </Show>
+          <Show when={!place()}>
+            <span {...stylex.attrs(ui.muted)}> › </span>
+            <span {...stylex.attrs(s.here)} data-perf="fold-trail-code">Code view</span>
+          </Show>
+        </nav>
+        <span {...stylex.attrs(s.grow)} />
+        <Show when={place() && picked()}>
+          {(id) => (
+            <button type="button" {...stylex.attrs(ui.button)} data-perf="code-view-at" onClick={() => nav.codeView(id())}>
+              Code view at {m().nodes.get(id())!.name} ›
+            </button>
           )}
         </Show>
       </div>
@@ -344,17 +340,14 @@ export function FoldBar() {
   );
 }
 
-/** ← Back and Start over, above the canvas. */
+/** Start over, above the canvas: back to the scope's start, a history entry (Back undoes opens and folds, #219). */
 export function StepBar() {
+  const nav = useNav();
   const c = useCanvas();
-  const last = () => c.history().at(-1);
   return (
     <div {...stylex.attrs(s.steps)} data-perf="canvas-steps">
-      <button type="button" {...stylex.attrs(ui.button, s.keep)} disabled={!last()} data-perf="canvas-back" onClick={() => c.back()}>
-        ← Back
-      </button>
-      <span {...stylex.attrs(ui.muted, ui.small, s.undoes)} data-perf="canvas-undoes">
-        {last() ? `undoes: ${last()!.what}` : c.mode().kind === "fold" ? "Click selects; double-click opens, or goes to the code view" : "Opens and folds you make can be undone here"}
+      <span {...stylex.attrs(ui.muted, ui.small, s.undoes)} data-perf="canvas-hint">
+        {nav.scope().kind !== "code" ? "Click selects; double-click opens, or goes to the code view. Back undoes an open or fold" : "Click selects; double-click opens. Back undoes an open or fold"}
       </span>
       <span {...stylex.attrs(s.grow)} />
       <button type="button" {...stylex.attrs(ui.button, s.keep)} disabled={c.atStart()} data-perf="canvas-start-over" onClick={() => c.startOver()}>
