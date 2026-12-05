@@ -19,8 +19,9 @@
 //   conflict; then each question's card, a level under it (h5 under the cause's h4). Cause
 //   groups come first, then lone conflicts, each in reading order (purposes.ts `cards`).
 // - Each question ends in "Copy agent prompt": the conflict written out whole for a coding agent
-//   to investigate (conflictPrompt.ts), claims and evidence included, so it waits on the claims
-//   file; "Copied", or "Couldn't copy" when the claims or the clipboard fail, shows for a moment.
+//   to investigate (conflictPrompt.ts, a lazy chunk), claims and evidence included, so it waits
+//   on the claims file; "Copied", or "Couldn't copy" when the claims or the clipboard fail,
+//   shows for a moment.
 // - Under a panel tab named Conflicts, without a heading of its own (`heading={false}`).
 import * as stylex from "@stylexjs/stylex";
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
@@ -30,7 +31,7 @@ import { copy } from "../clipboard";
 import { colors, fonts } from "../tokens.stylex";
 import { useLight } from "./canvas/store";
 import { ClaimList, SourceBox, useClaimsLoad } from "./claims";
-import { CONFLICT_KIND, conflictPrompt, issueOf } from "./conflictPrompt";
+import { CONFLICT_KIND, issueOf } from "./conflictWords";
 import type { Model } from "./model";
 import { useNav } from "./nav";
 import { issueLabel, purposesOf, type Card } from "./purposes";
@@ -144,7 +145,8 @@ function CopyPrompt(props: { k: Conflict }) {
     const k = props.k;
     try {
       // Handed to the clipboard in the click's own gesture, still on its way (Safari needs it).
-      await copy(load().then((claims) => conflictPrompt(m, k, claims)));
+      // The prompt's builder is a chunk of its own, fetched alongside the claims.
+      await copy(Promise.all([import("./conflictPrompt"), load()]).then(([p, claims]) => p.conflictPrompt(m, k, claims)));
       show("copied");
     } catch {
       show("failed");

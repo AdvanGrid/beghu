@@ -4,15 +4,11 @@
 // each side whole with its claims and their evidence (code lines with their snippets, quotes of
 // the description or an issue), a broken rule with its sites and search. Like the card it gives
 // no verdict: the agent is asked to reach one from the code at head, not from the analysis.
+// Its own chunk, loaded on the first click: the view's chunk doesn't carry it.
 import type { Claim, Conflict, ConflictKind, Evidence, Rule, Side } from "../bindings/analysis";
 import type { Model } from "./model";
+import { CONFLICT_KIND, issueOf } from "./conflictWords";
 import { purposesOf } from "./purposes";
-
-export const CONFLICT_KIND: Record<ConflictKind, string> = {
-  "stated-code": "stated vs code",
-  "purpose-purpose": "purpose vs purpose",
-  "purpose-outside": "purpose vs code outside the diff",
-};
 
 /** What each kind sets against what, for the prompt. */
 const KIND_MEANS: Record<ConflictKind, string> = {
@@ -20,9 +16,6 @@ const KIND_MEANS: Record<ConflictKind, string> = {
   "purpose-purpose": "what one of the PR's purposes needs, against what another needs from the same code",
   "purpose-outside": "a rule one of the PR's purposes sets, against code outside the diff that breaks it",
 };
-
-/** The issue an issue's side quotes, `owner/repo#N`, if the graph says. */
-export const issueOf = (m: Model, side: Side) => side.claims.flatMap((id) => m.stubs.get(id)?.issues ?? [])[0];
 
 /** Who says it, written out for a reader with no view: the purpose's name, the issue's full ref. */
 function speaker(m: Model, side: Side): string {
