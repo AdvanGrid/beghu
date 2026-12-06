@@ -346,6 +346,30 @@ test("A focus set outside Path that its trail doesn't show keeps the trail: the 
   await expect(off).toBeVisible();
 });
 
+test("Start Path here keeps the scope: in the code view with no focus, the bar names the whole system, and Path starts there without leaving the code view", async ({ context }) => {
+  const page = await signIn(context);
+  await open(page, "?at=code&tab=path&sel=part:crates-analysis-db.src");
+  await expect(card(page, 0, "crates-analysis-db.src")).toHaveAttribute("data-selected", "");
+  // The focus back to the code view's own, nothing (its crumb): the trail stays, the bar names the
+  // whole system, not the PR.
+  await page.locator('[data-perf="crumbs"] button', { hasText: "Code view" }).click();
+  await expect.poll(() => param(page, "sel")).toBeNull();
+  expect(param(page, "at")).toBe("code");
+  const off = page.locator('[data-perf="path-off"]');
+  await expect(off).toHaveText("The whole system isn't on this path · Start Path here");
+  // Start Path here: one entry, still in the code view.
+  await page.locator('[data-perf="path-start-here"]').click();
+  await expect.poll(() => param(page, "path")).toBeNull();
+  expect(param(page, "at")).toBe("code");
+  expect(param(page, "sel")).toBeNull();
+  await expect(off).toHaveCount(0);
+  await expect(page.locator('[data-perf="crumbs"]')).toHaveText("All purposes › Code view");
+  await page.goBack();
+  await expect.poll(() => param(page, "path")).toBe("part:crates-analysis-db.src");
+  expect(param(page, "at")).toBe("code");
+  await expect(off).toBeVisible();
+});
+
 test("path= from a link restores the trail, its picks and its ✓; a pick the analysis doesn't have cuts it there", async ({ context }) => {
   const page = await signIn(context);
   await open(page, "?tab=path&sel=part:crates-analysis-db.src&path=pr,purpose:analysis-run,part:crates-analysis-db.src");

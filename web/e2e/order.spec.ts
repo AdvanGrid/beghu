@@ -791,6 +791,56 @@ test("picking another scenario drops a step of the one before from the selection
   expect(param(page, "sel")).toBe(`part:${id}`);
 });
 
+test("under a purpose, a step dropped from the focus (another scenario, Backspace folding its chapter) leaves the purpose the focus, never nothing", async ({ context }) => {
+  const page = await signIn(context);
+  await serve(page, "v1");
+  const at = V1.purposes.find((q: Json) => !q.parent);
+  const sc = V1.scenarios.find((s: Json) => s.id === "scenario:start-run")!;
+  const other = V1.scenarios.find((s: Json) => s.id === "scenario:agent-fetch")!;
+  const crumb = page.locator('[data-perf="crumbs"]');
+  await open(page, `at=${at.id}&scenario=${bare(sc.id)}&chapter=1`);
+  await step(page, 0).click();
+  await expect.poll(() => param(page, "sel")).toBe(`step:${bare(sc.id)}/1`);
+  expect(param(page, "at")).toBe(at.id);
+  // Another scenario: the step goes, the focus back to the purpose (its scope, so no `at`).
+  await page.locator('[data-perf="scenario-picker"]').selectOption(other.id);
+  await expect.poll(() => param(page, "scenario")).toBe(bare(other.id));
+  expect(param(page, "sel")).toBe(at.id);
+  expect(param(page, "at")).toBeNull();
+  await expect(crumb).toHaveText(`All purposes › ${at.name}`);
+  // Backspace folding the chapter round a step: the same.
+  await page.locator('[data-perf="scenario-picker"]').selectOption(sc.id);
+  await expect.poll(() => param(page, "scenario")).toBeNull();
+  await shown(page, "chapter").first().click();
+  await expect.poll(() => param(page, "chapter")).toBe("1");
+  await step(page, 0).click();
+  await expect.poll(() => param(page, "sel")).toBe(`step:${bare(sc.id)}/1`);
+  await step(page, 0).focus();
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => param(page, "chapter")).toBeNull();
+  expect(param(page, "sel")).toBe(at.id);
+  await expect(crumb).toHaveText(`All purposes › ${at.name}`);
+  await expect(panel(page).locator('[data-perf="walk-title"]')).toHaveText(at.name);
+});
+
+test("Order left by Back keeps its scenario: the Order tab again shows the one last seen there", async ({ context }) => {
+  const page = await signIn(context);
+  await serve(page, "v1");
+  const other = V1.scenarios[1];
+  await page.goto(VIEW);
+  await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await page.locator('[data-perf="tab-order"]').click();
+  await expect(drawing(page)).toHaveAttribute("data-drawn", V1.scenarios[0].id, { timeout: 30_000 });
+  await page.locator('[data-perf="scenario-picker"]').selectOption(other.id);
+  await expect.poll(() => param(page, "scenario")).toBe(bare(other.id));
+  await page.goBack();
+  await expect.poll(() => param(page, "tab")).toBeNull();
+  await page.locator('[data-perf="tab-order"]').click();
+  await expect.poll(() => param(page, "tab")).toBe("order");
+  expect(param(page, "scenario")).toBe(bare(other.id));
+  await expect(drawing(page)).toHaveAttribute("data-drawn", other.id);
+});
+
 test("opening and closing animate, and snap under reduced motion", async ({ context }) => {
   const page = await signIn(context);
   await serve(page, "v1");

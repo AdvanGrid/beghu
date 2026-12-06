@@ -24,8 +24,8 @@
 //   keys: canvas/Canvas.tsx), each one's working state in the canvas's store. A step picked from
 //   outside Order (the panel, a conflict, Path) switches to Order in the same entry; a cold link to
 //   a step with no `tab` stays on the canvas, and leaving Order keeps the step as the focus.
-//   `scenario` and `chapter` are written only under Order: leaving it and coming back by its tab
-//   brings back the ones it was left with. An old link's `lens=order` (state.ts) is rewritten
+//   `scenario` and `chapter` are written only under Order: leaving it (by a tab, a crumb or Back)
+//   and coming back by its tab brings back the ones it was last shown with. An old link's `lens=order` (state.ts) is rewritten
 //   in place of its entry. The canvas's entries carry `path=` only while Path has a trail worth restoring (a
 //   pick, or a root other than the focus's: path/trail.ts `trailParam`), and once Path has been
 //   shown a focus set elsewhere writes the trail's root out, so Path keeps it (#219 §6). The tabs
@@ -34,8 +34,10 @@
 //   to the analysis shown (forward.ts: an old link, a restored entry, Show it; one note when both
 //   name the same purpose). The history is one model at every width, nav.ts's table: each entry
 //   keeps, as it's left, the canvas's snapshot and Order's open pills (and on the phone the map's
-//   view and the drawer),
-//   and Back or Forward restores it with the focus, never pushing. The panel's "← ‹place›"
+//   view and the drawer), and Back or Forward restores it with the focus, never pushing. A new
+//   entry drops what the entries after it kept (the browser has dropped them), and a page keeps
+//   the latest 200; one further back draws as after a reload. A move reads the focus and the
+//   scope through any write made earlier in its tick. The panel's "← ‹place›"
 //   (`Nav.came`) went: the browser's Back is that link. `depth` stays for the phone's ← Back.
 // - The crumb (#219 §3, Crumb.tsx): one row under the top bar's tabs, on every tab, the view's
 //   one way up (Scope › Focus); its scope crumbs (`Nav.scopeTo`) and a step's scenario and chapter
@@ -381,6 +383,9 @@ function NoAnalysisYet(props: { where: string; detail: Accessor<IssueDetail>; lo
   );
 }
 
+/** How many entries' snapshots a page keeps for Back. */
+const KEPT = 200;
+
 /** Below this width the panel goes under the canvas. */
 const NARROW = 900;
 /** The narrowest either side of the divider may be. */
@@ -476,9 +481,16 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   const [depth, setDepth] = createSignal(entry.depth ?? 0);
   /** What the entry being left showed, for Back (or Forward) to it. */
   const keep = () => kept.set(entry.step ?? 0, { canvas: untrack(() => canvas.snapshot()), pills: canvas.order.snapshot(), map: keeper?.snap() });
-  /** A new entry: kept what the one being left showed; its state carries the view's ←. */
+  /**
+   * A new entry: kept what the one being left showed; its state carries the view's ←. The entries
+   * after the one being left are gone from the browser's history (steps grow with time), and only
+   * the latest `KEPT` are kept: one further back draws its scope's kept drawing, as after a reload.
+   */
   const newEntry = (): Back => {
     keep();
+    const from = entry.step ?? 0;
+    for (const k of [...kept.keys()]) if (k > from) kept.delete(k);
+    if (kept.size > KEPT) for (const k of [...kept.keys()].sort((a, b) => a - b).slice(0, kept.size - KEPT)) kept.delete(k);
     entry = { back: untrack(() => location.state)?.back, step: ++seq, depth: (entry.depth ?? 0) + 1 };
     setDepth(entry.depth!);
     return entry;
@@ -512,6 +524,9 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
    */
   let written: ViewState | undefined;
   const latest = () => written ?? st();
+  /** The focus and the scope as last written this tick (`latest`), else the URL's, forwarded. */
+  const selNow = () => (written ? written.sel : untrack(sel));
+  const scopeNow = () => (written ? readScope(written.at, written.sel, untrack(model)) : untrack(scope));
   /** Writes `next` to the URL as `how` says (nav.ts `HISTORY`); `stepping` names a run of steps. */
   const go = (next: ViewState, how: History, stepping?: string) => {
     if (!written) queueMicrotask(() => (written = undefined));
@@ -539,7 +554,7 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   const keepTrail = (to: Sel | undefined): string | undefined => {
     const now = latest();
     if (now.path !== undefined || !untrack(pathShown)) return now.path;
-    const was = untrack(sel);
+    const was = selNow();
     return sameSel(was, to) ? undefined : trailParam({ root: rootOf(was), picks: [] }, to);
   };
   /** The tab a pick of `to` shows: Order for a step (#219 §5), in the pick's entry; else the tab on. */
@@ -548,14 +563,18 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   const focus = (to: Sel | undefined, at: Scope, how: History, stepping?: string) => {
     setNote(undefined);
     const now = latest();
-    if (sameSel(to, untrack(sel)) && sameScope(at, untrack(scope)) && tabFor(to, now) === now) return;
+    if (sameSel(to, selNow()) && sameScope(at, scopeNow()) && tabFor(to, now) === now) return;
     go({ ...tabFor(to, now), path: keepTrail(to), sel: to, at }, how, stepping);
   };
   /**
    * What Order was left with (its scenario and open chapters, which the URL writes only under
-   * Order): coming back to its tab brings them back.
+   * Order): coming back to its tab brings them back, however it was left (its tab, a step's
+   * crumb, Back).
    */
   let orderLeft: Pick<ViewState, "scenario" | "chapter"> = {};
+  createEffect(st, (now) => {
+    if (now.tab === "order") orderLeft = { scenario: now.scenario, chapter: now.chapter };
+  });
   /** `now` on tab `tab`: leaving Order keeps its scenario and chapters for later, coming back restores them. */
   const toTab = (now: ViewState, tab: Tab): ViewState => {
     if (now.tab === "order") orderLeft = { scenario: now.scenario, chapter: now.chapter };
@@ -567,15 +586,15 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     sel,
     scope,
     model,
-    select: (to, stepping) => focus(to, pickScope(to, untrack(scope), untrack(model), (s) => canvas.draws(s)), stepping === undefined ? HISTORY.focus : HISTORY.stepping, stepping),
+    select: (to, stepping) => focus(to, pickScope(to, scopeNow(), untrack(model), (s) => canvas.draws(s)), stepping === undefined ? HISTORY.focus : HISTORY.stepping, stepping),
     clear: () => {
-      const at = untrack(scope);
+      const at = scopeNow();
       focus(selOfScope(at), at, HISTORY.focus);
     },
     scopeTo: (at) => focus(selOfScope(at), at, HISTORY.scope),
     order: (scenario, k) => {
       setNote(undefined);
-      const at = untrack(scope);
+      const at = scopeNow();
       const now = toTab(latest(), "order");
       const first = untrack(model).a.scenarios[0]?.id;
       const id = scenario === first ? undefined : scenario.replace(/^scenario:/, "");
@@ -593,17 +612,25 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
       if (tab === now.tab) return;
       // Path's trail, if it has one, rides along; back on Path, a focus it doesn't show leaves it as
       // it is, offering to start there (path/Path.tsx).
-      go({ ...toTab(now, tab), at: untrack(scope) }, HISTORY.tab);
+      go({ ...toTab(now, tab), at: scopeNow() }, HISTORY.tab);
     },
     walk: (path, to, replace = false) => {
       setNote(undefined);
-      const at = pickScope(to, untrack(scope), untrack(model), (s) => canvas.draws(s));
+      const at = pickScope(to, scopeNow(), untrack(model), (s) => canvas.draws(s));
       go({ ...tabFor(to, latest()), path, sel: to, at }, replace ? HISTORY.setting : HISTORY.focus);
     },
-    set: (key: Replacing, value: string | undefined) => go({ ...latest(), at: untrack(scope), [key]: value }, HISTORY.setting),
+    startPath: () => {
+      // The trail rooted at the focus (no `path=`), the scope kept: the focus isn't a pick.
+      setNote(undefined);
+      go({ ...latest(), at: scopeNow(), path: undefined }, HISTORY.startPath);
+    },
+    set: (key: Replacing, value: string | undefined) => go({ ...latest(), at: scopeNow(), [key]: value }, HISTORY.setting),
     setAll: (values, push = false) => {
       if ("sel" in values) setNote(undefined);
-      go({ ...latest(), at: untrack(scope), ...values }, push ? HISTORY.focus : HISTORY.setting);
+      const at = scopeNow();
+      // No focus is the scope's own (a purpose's, the unclaimed parts'), as a background click's.
+      const sel = "sel" in values ? { sel: values.sel ?? selOfScope(at) } : {};
+      go({ ...latest(), at, ...values, ...sel }, push ? HISTORY.depth : HISTORY.setting);
     },
     entry: () => {
       if (pending) return;

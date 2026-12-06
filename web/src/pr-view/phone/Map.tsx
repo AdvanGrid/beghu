@@ -14,8 +14,9 @@
 //   line picked comes into view at the reader's zoom if it's off it. Back puts the view back as
 //   the entry left it. Each drawing the map binds (the first, and again on switching the map back
 //   from the order of actions to Blocks, #219's Map switch: `tab`) starts with the whole of it
-//   fitted, drawn there from its first frame with no glide; under the order of actions there's no
-//   map to place.
+//   fitted, drawn there from its first frame with no glide, unless Back bound it (Back from the
+//   order of actions to Blocks), which puts the view back as its entry left it; under the order of
+//   actions there's no map to place.
 // - Over the map: the key strip along its top (the change colours, or under another Colour by its
 //   values, most-used first, as many as fit on the line; the purposes' dots under a purpose's
 //   fold), then "more ▾", which opens the whole key over the map; Fit; and inside a part, "↑ Up
@@ -133,15 +134,20 @@ export function createMap(o: { ctl: () => PhoneCtl; drawer: Accessor<number> }) 
     wantIt(want ?? { kind: "centre" });
   });
   // A drawing, once the map has its size: all of it, in the room above the drawer, at once (no
-  // glide from the canvas's zoom 1: its first frame is the fit). Each drawing bound is placed
+  // glide from the canvas's zoom 1: its first frame is the fit), or the view Back restored while
+  // no drawing was bound (Back from the order of actions to Blocks). Each drawing bound is placed
   // afresh (`bind`); later fits (Fit, a place's fold, Start over) glide.
   let placed = false;
+  /** The view an entry restored while no drawing was bound, for the next one bound. */
+  let held: View | undefined;
   createEffect(
     () => [mv(), c.scene(), mv()?.size()] as const,
     ([v, sc, sz]) => {
       if (placed || !v || !sz || sz.w < 50 || sz.h < 50 || !sc.items.size) return;
       placed = true;
-      untrack(() => fitAll(0));
+      const h = held;
+      held = undefined;
+      untrack(() => (h ? go(h, 0) : fitAll(0)));
     },
   );
 
@@ -192,7 +198,10 @@ export function createMap(o: { ctl: () => PhoneCtl; drawer: Accessor<number> }) 
       want = undefined;
       clearTimeout(timer);
       holdUntil = performance.now() + GLIDE_MS + 150;
-      if (v) go(v, 0);
+      held = undefined;
+      if (!v) return;
+      if (mv() && placed) go(v, 0);
+      else held = v;
     },
   };
 }

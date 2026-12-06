@@ -173,6 +173,8 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
     const frame = it.parent === undefined ? undefined : sc().items.get(it.parent);
     return frame?.node ? part(frame.node.id) : undefined;
   };
+  /** Focuses `s`; nothing (an item that stands for no part or group) is the focus back to the scope, never the PR. */
+  const focusOn = (s: Sel | undefined) => (s ? nav.select(s) : nav.clear());
   /** Whether the selection is drawn inside item `id` (not the item itself). */
   const selInside = (id: string) => {
     const s = nav.sel();
@@ -205,8 +207,7 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
       step();
       setInside(undefined);
       c.open(id, id);
-      const s = selOfItem(id);
-      nav.select(s);
+      focusOn(selOfItem(id));
       map.want({ kind: "fit", id });
     },
     foldBlock(id) {
@@ -216,7 +217,7 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
       if (it?.node && untrack(inside) === it.node.id) setInside(undefined);
       else if (untrack(inside) !== undefined && it?.node && m().within(untrack(inside)!, it.node.id)) setInside(undefined);
       c.fold(id);
-      if (dropping) nav.select(selOfItem(id));
+      if (dropping) focusOn(selOfItem(id));
       map.want({ kind: "centre" });
     },
     showBlock(id) {
@@ -232,7 +233,7 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
       if (sameSel(s, untrack(nav.sel))) return atLeastHalf();
       step();
       setInside(undefined);
-      nav.select(s);
+      focusOn(s);
     },
     openInside(id, double = false) {
       // The double tap's first tap picked the part, a step of its own just now: this is that

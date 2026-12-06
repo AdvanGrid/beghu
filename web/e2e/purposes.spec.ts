@@ -405,15 +405,73 @@ test("Back and the canvas stay in step (#219): a part, then another scope, then 
   await settled(page);
   await expect(item(page, opened)).toHaveAttribute("data-perf", "frame");
   expect(await blockIds(page)).toEqual(before);
-  // After a reload, Back to an entry with no snapshot: its scope's fold, opened down to its focus.
+  // After a reload, Back to an entry with no snapshot (the double-click's, which picked the block
+  // it opened): the scope's drawing as it is, opened down to the focus, nothing reset or opened
+  // past it.
   await page.reload();
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
-  // (The double-click's first click picked the block it opened.)
+  await settled(page);
+  const reloaded = await blockIds(page);
+  const frames = await viewport(page).locator('[data-perf="frame"]:not([hidden] *)').count();
   await page.goBack();
   await expect.poll(() => selOf(page)).toBe(`part:${opened}`);
   await settled(page);
   await expect(crumb(page)).toContainText(`All purposes › ${at.name} ›`);
   await expect(item(page, opened)).toHaveAttribute("data-selected", "");
+  expect(await blockIds(page)).toEqual(reloaded);
+  await expect(viewport(page).locator('[data-perf="frame"]:not([hidden] *)')).toHaveCount(frames);
+  expect(atOf(page)).toBe(at.id);
+});
+
+test("A lens that can't draw the focus leaves the scope as it is: the part stays the panel's, and the lens back draws it on the fold again", async ({ context }) => {
+  const page = await signIn(context);
+  const at = tops[1];
+  // A store the purpose's fold draws under Data flow (pulled out of its rest block); Modules and
+  // services draws code only.
+  await open(page, `?at=${at.id}&sel=part:store-mirrors&lens=data`);
+  await settled(page);
+  await expect(item(page, "store-mirrors")).toHaveAttribute("data-selected", "");
+  const lens = page.locator('[data-perf="picker-lens"]');
+  await lens.selectOption("modules");
+  await expect.poll(() => new URL(page.url()).searchParams.get("lens")).toBeNull();
+  await settled(page);
+  await page.waitForTimeout(300);
+  // Still the purpose's fold, not the code view: only a pick moves the scope.
+  expect(atOf(page)).toBe(at.id);
+  expect(selOf(page)).toBe("part:store-mirrors");
+  await expect(crumb(page)).toContainText(`All purposes › ${at.name} ›`);
+  await expect(viewport(page).locator("[data-serve]").first()).toBeAttached();
+  await expect(item(page, "store-mirrors")).toHaveCount(0);
+  await lens.selectOption("data");
+  await expect.poll(() => new URL(page.url()).searchParams.get("lens")).toBe("data");
+  await settled(page);
+  expect(atOf(page)).toBe(at.id);
+  await expect(item(page, "store-mirrors")).toHaveAttribute("data-selected", "");
+});
+
+test("A scope left by Back keeps its drawing (§4): the code view as Back left it is where the next Code view at starts", async ({ context }) => {
+  const page = await signIn(context);
+  const inner = "crates-analysis-db.src", outer = "crates-analysis-db";
+  await open(page, `?sel=part:${inner}`);
+  await settled(page);
+  // The code view at the inner part: layout A opened down to it, its parent a frame.
+  await page.locator('[data-perf="code-view-at"]').click();
+  await expect.poll(() => atOf(page)).toBe("code");
+  await settled(page);
+  await expect(item(page, outer)).toHaveAttribute("data-perf", "frame");
+  const code = await blockIds(page);
+  // Back to the PR's fold, then the code view again at the parent (up the crumb first): the
+  // drawing Back left, not layout A's start, where the parent would be closed.
+  await page.goBack();
+  await expect.poll(() => atOf(page)).toBeNull();
+  await settled(page);
+  await crumbTo(page, nodeOf(V2, outer).name).click();
+  await expect.poll(() => selOf(page)).toBe(`part:${outer}`);
+  await page.locator('[data-perf="code-view-at"]').click();
+  await expect.poll(() => atOf(page)).toBe("code");
+  await settled(page);
+  await expect(item(page, outer)).toHaveAttribute("data-perf", "frame");
+  expect(await blockIds(page)).toEqual(code);
 });
 
 test("A part's walkthrough: its purposes by top-level purpose, What it now does, Inside it, the rest in tabs", async ({ context }) => {
@@ -644,6 +702,29 @@ test("Show it forwards the scope as it forwards the focus: a renamed purpose's `
   const note = panel(page).locator('[data-perf="forward-note"]');
   await expect(note).toBeVisible();
   expect(((await note.textContent()) ?? "").split("was renamed").length - 1).toBe(1);
+});
+
+test("A dropped purpose's `at` goes to its nearest surviving parent, and a split one's to the purpose it was split from, each with its note", async ({ context }) => {
+  const page = await signIn(context);
+  const parent = V2.purposes.find((q: Json) => q.id === "purpose:analysis-run");
+  const member = "crates-analysis-db.src";
+  const note = panel(page).locator('[data-perf="forward-note"]');
+  // Dropped (v2's own `carried`): the parent's fold, the part still the focus.
+  const dropped = V2.carried.find((c: Json) => c.kind === "dropped" && c.was.startsWith(`${parent.id}/`));
+  await open(page, `?at=${dropped.was}&sel=part:${member}`);
+  await expect.poll(() => atOf(page)).toBe(parent.id);
+  expect(selOf(page)).toBe(`part:${member}`);
+  await expect(crumb(page)).toContainText(`All purposes › ${parent.name} ›`);
+  await expect(note).toContainText(`was dropped: ${dropped.reason}; showing ${parent.name}`);
+  // Split into two purposes: to the purpose it sat under.
+  const split = `${parent.id}/e2e-split`;
+  await serve(page, "v2", (x) => {
+    x.carried.push({ kind: "split", was: split, now: [tops[0].id, tops[2].id], cause: "correction", reason: "test split", claims: [] });
+  });
+  await open(page, `?at=${split}&sel=part:${member}`);
+  await expect.poll(() => atOf(page)).toBe(parent.id);
+  expect(selOf(page)).toBe(`part:${member}`);
+  await expect(note).toContainText(`was split into ${tops[0].name} and ${tops[2].name}: test split; showing ${parent.name}`);
 });
 
 test("A walk's claims with no evidence: N couldn't be determined ›, each with where it looked; an undetermined claim in a source box says where it looked too", async ({ context }) => {

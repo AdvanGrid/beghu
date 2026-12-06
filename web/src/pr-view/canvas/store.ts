@@ -20,7 +20,9 @@
 // in that frame. A pick of a line the fold doesn't draw does the same for its two ends. A part
 // the fold can't draw at all (one the lens leaves out, or inside a part outside the diff) moves
 // the scope to the code view (`draws`, nav.ts `pickScope`; a cold link's focus, in place of its
-// entry). The order of actions (slice 11), a tab of its own since #219 §5, keeps its working
+// entry); a redraw never does (a lens, Show it, a scope's drawing opened down to the focus): the
+// focus stays the panel's, undrawn. Back keeps the drawing it leaves for its scope, as a pick
+// away does. The order of actions (slice 11), a tab of its own since #219 §5, keeps its working
 // state here too (`order`), so it outlives Order's chunk; the drawing waits as it was while
 // Order is on.
 //
@@ -29,7 +31,9 @@
 // phone turned, a window resized) starts the canvas afresh for the scope only while it's still at
 // its start for the width it was at; otherwise the reader's opens and folds are kept, a fold on
 // the plan it was drawn with (the mode's `budget`), and the phone's drawing at the PR stays
-// layout A. Both are in each entry's snapshot, not the URL.
+// layout A. Both are in each entry's snapshot, not the URL. A drawing is kept under its scope's
+// key at the width it's now at (the PR's is the lens's on desktop, one below 720 px), whether
+// it crossed or was restored from an entry made at the other width.
 //
 // Show it (a newer analysis) rebases the drawing onto it: under the fold, the new analysis's plan
 // for the scope, with the reader's own opens and closes of the old plan, and the parts a pick
@@ -89,10 +93,11 @@ export interface CanvasStore {
   atStart: Accessor<boolean>;
   /**
    * Opens down to what `sel` names, if it's inside a folded block (under the fold, a rest block
-   * too), in the current entry. Whether it did (or moved the scope to the code view, for a part
-   * the fold can't draw).
+   * too), in the current entry. Whether it did, or (`rescope`: a pick or a cold link's focus, never
+   * a redraw for a lens, a scope or Show it) moved the scope to the code view, for a part the fold
+   * can't draw.
    */
-  openTo: (sel: Sel | undefined) => boolean;
+  openTo: (sel: Sel | undefined, rescope?: boolean) => boolean;
   /** Whether the drawing's fold draws `sel` (or can, opened down to it): what a pick needs to stay in the scope (nav.ts `pickScope`). */
   draws: (sel: Sel) => boolean;
   /** Runs `fn`'s opens and folds as part of the current history entry, not entries of their own (the phone's double tap). */
@@ -205,6 +210,12 @@ function keyOf(sc: Scope, lens: string, phone: boolean): string {
   if (sc.kind === "code") return "code";
   if (sc.kind === "pr" && phone) return "pr\u0000groups";
   return `${sc.kind === "purpose" ? `purpose\u0000${sc.id}` : sc.kind}\u0000${lens}`;
+}
+
+/** Key `key` at the width `phone` says: the PR's is the lens's on desktop, the phone's one drawing below 720 px (a snapshot taken at the other width). */
+function keyAt(key: string, lens: string, phone: boolean): string {
+  if (!key.startsWith("pr\u0000")) return key;
+  return phone ? "pr\u0000groups" : key.endsWith("\u0000groups") ? `pr\u0000${lens}` : key;
 }
 
 /** The lens a key was kept under, if a fold's. */
@@ -356,26 +367,31 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
       });
     },
   );
-  // A scope's drawing, laid out: opened down to the focus, in the same entry.
+  // A scope's drawing, laid out: opened down to the focus, in the same entry. Never to the code
+  // view: a lens or Show it redrawing the scope leaves a focus its fold can't draw in the panel
+  // (only a pick, or a cold link's focus, moves the scope).
   createEffect(scene, () => {
     const was = settling;
     settling = undefined;
-    if (was === "open") untrack(() => store.openTo(nav.sel()));
+    if (was === "open") untrack(() => store.openTo(nav.sel(), false));
   });
 
   // Across 720 px: a canvas still at its start for the width it was at starts afresh for the
   // scope, as a link would open it at this one. Otherwise the reader's place is kept: its opens
-  // and folds, and a fold the plan it was drawn with.
+  // and folds, and a fold the plan it was drawn with, kept under the key of the width it's now at
+  // (the PR's is the lens's on desktop, the phone's one drawing below 720 px).
   createEffect(phone, (on, was) => {
     if (was === undefined || on === was) return;
     untrack(() => {
       const d = now();
+      const sc = nav.scope(), key = keyOf(sc, settings().lens, on);
       if (isStart(d, was)) {
-        const sc = nav.scope(), md = modeOf(sc, on);
-        draw({ mode: md, state: startState(md, on), key: keyOf(sc, settings().lens, on) }, undefined, "open");
+        const md = modeOf(sc, on);
+        draw({ mode: md, state: startState(md, on), key }, undefined, "open");
         return;
       }
-      if (d.mode.kind === "fold" && d.mode.budget === undefined) draw({ ...d, mode: { ...d.mode, budget: budgetAt(was) } });
+      if (d.mode.kind === "fold" && d.mode.budget === undefined) draw({ ...d, mode: { ...d.mode, budget: budgetAt(was) }, key });
+      else cur = { ...d, key };
     });
   });
 
@@ -418,8 +434,8 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
           if (r) kept.set(k, r);
           else kept.delete(k);
         }
-        if (!cur) return; // still the start's: it follows the new analysis by itself
-        const d = cur;
+        // The scope/lens effect above pinned the drawing (`cur`) when it first ran.
+        const d = now();
         const sc = nav.scope(), key = keyOf(sc, lens, phone());
         // The scope as forwarded: the same one rebased, else (it went) its kept drawing or start.
         const r = key === d.key ? rebase(d, was) : undefined;
@@ -496,12 +512,15 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
     },
     startOver() {
       const d = now();
-      const md = modeOf(untrack(nav.scope));
+      const sc = untrack(nav.scope);
+      const md = modeOf(sc);
       const to = startState(md);
+      const key = keyOf(sc, untrack(settings).lens, phone());
       kept.delete(d.key);
+      kept.delete(key);
       if (sameMode(d.mode, md) && same(d.state, to)) return;
       if (!quiet) nav.entry();
-      draw({ mode: md, state: to, key: d.key });
+      draw({ mode: md, state: to, key });
     },
     inEntry(fn) {
       const was = quiet;
@@ -518,15 +537,18 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
       return { mode: d.mode, state: d.state, key: d.key, graph: d.graph };
     },
     restore(snap) {
-      // A snapshot taken before Show it, rebased as the kept drawings were; the drawing it holds
+      // The drawing being left is kept for its scope, as a pick away from it keeps it (§4). A
+      // snapshot taken before Show it, rebased as the kept drawings were; the drawing it holds
       // becomes its scope's kept one too.
+      const was = now();
+      if (was.graph === model().g.id) remember(was);
       const d = snap.graph === model().g.id ? snap : rebase(snap, snap.graph);
       if (!d) return;
-      draw({ mode: d.mode, state: d.state, key: d.key }, undefined, "keep");
+      draw({ mode: d.mode, state: d.state, key: keyAt(d.key, untrack(settings).lens, phone()) }, undefined, "keep");
       keptFor = selKey(untrack(nav.sel));
-      remember(d);
+      remember(now());
     },
-    openTo(sel) {
+    openTo(sel, rescope = true) {
       // A drawing set wholesale this tick isn't laid out yet: a scope's opens down once it is.
       if (settling) return false;
       if (keptFor !== undefined) {
@@ -538,6 +560,7 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
         const need = pulls(model(), untrack(scene), sel);
         if (!need) return false;
         if ("code" in need) {
+          if (!rescope) return false;
           nav.rescope({ kind: "code" });
           return true;
         }

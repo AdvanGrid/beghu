@@ -169,7 +169,7 @@ export function Order(props: { kit: Kit }) {
     const first = m().a.scenarios[0]?.id;
     nav.setAll({ scenario: scenario === undefined || scenario === first ? undefined : scenarioParam(scenario), chapter: chaptersParam(chs), ...also }, push);
   };
-  /** The picker: another scenario, folded, dropping a step of another from the selection. */
+  /** The picker: another scenario, folded, a step of another dropped from the focus (back to the scope's). */
   const pick = (id: string) => {
     const now = untrack(nav.sel);
     show(id, new Set(), now?.kind === "step" && now.scenario !== id ? { sel: undefined } : {});
@@ -361,8 +361,8 @@ export function Order(props: { kit: Kit }) {
     "outLevel",
     () => {
       // Folds the pill, else the chapter, round the selected step: neither is a selection, so the
-      // selection clears to the scenario (and a reload keeps the chapter folded); the focus goes
-      // to what folded.
+      // focus goes back to the scope's (and a reload keeps the chapter folded); keyboard focus
+      // goes to what folded.
       const s = untrack(seq);
       const i = untrack(selStep);
       if (!s || i === undefined) return;

@@ -21,7 +21,8 @@
 //   parts in the current column, fading the rest.
 // - Path keeps its trail unless asked (#219): a focus set elsewhere (the panel, the canvas, Back)
 //   that the trail doesn't show leaves it as it is, and a bar over the columns says "‹focus›
-//   isn't on this path · Start Path here", which starts the trail at the focus as one entry. Once
+//   isn't on this path · Start Path here", which starts the trail at the focus as one entry, the
+//   scope kept (with no focus, at the PR's fold or in the code view, its whole system). Once
 //   Path has been shown, a pick outside it writes the trail's root as `path=` (View.tsx), so a
 //   trail with no picks doesn't re-root at the new focus. Switching to Path with no trail starts
 //   it at the focus. A pick inside Path sets the focus, and a purpose's the scope too (nav.ts).
@@ -155,7 +156,7 @@ export function Path(props: { shown: () => boolean }) {
   // A focus set elsewhere (the panel, the canvas, Back) that the trail doesn't show leaves the
   // trail as it is (#219): the bar over the columns offers to start Path there, as one entry.
   const off = createMemo(() => shown() && !shows(out(), nav.sel()));
-  const startHere = () => nav.walk(undefined, untrack(nav.sel));
+  const startHere = () => nav.startPath();
 
   // ✓: every card picked while Path is mounted, and the trail's own picks.
   const [seen, setSeen] = createSignal<ReadonlySet<string>>(new Set());
@@ -370,7 +371,7 @@ export function Path(props: { shown: () => boolean }) {
       <Trail root={out().trail.root} picks={picks()} cut={cut} label={label} />
       <Show when={off()}>
         <div {...stylex.attrs(s.off)} role="status" data-perf="path-off">
-          <span>{focusName(m(), nav.sel())} isn't on this path</span>{" "}
+          <span>{focusName(m(), nav.sel(), nav.scope().kind === "code")} isn't on this path</span>{" "}
           <span {...stylex.attrs(s.muted)} aria-hidden="true">
             ·
           </span>{" "}
@@ -795,9 +796,9 @@ function PathLinePath(props: { l: PlacedLine; lit: boolean; dim: boolean; hover:
   );
 }
 
-/** The focus, as the "isn't on this path" bar names it. */
-function focusName(m: Model, sel: Sel | undefined): string {
-  if (!sel) return "The whole PR";
+/** The focus, as the "isn't on this path" bar names it: with none, the scope's (`code`: the code view's whole system). */
+function focusName(m: Model, sel: Sel | undefined, code: boolean): string {
+  if (!sel) return code ? "The whole system" : "The whole PR";
   switch (sel.kind) {
     case "part":
       return sel.ids.length === 1 ? m.name(sel.ids[0]!) : `${sel.ids.length} parts`;

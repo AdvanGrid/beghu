@@ -18,18 +18,23 @@
 // The history rules, the one place they're written (§7). View.tsx's `go` applies them, for the
 // desktop and the phone alike:
 //
-// | Move                                                              | History                 |
-// | ----------------------------------------------------------------- | ----------------------- |
-// | the scope, the focus, the tab; an open or fold (the canvas's, or  | a new entry (`entry`)   |
-// | Order's chapters and pills), Open inside, Fold to groups, Open    |                         |
-// | all, Fold all, Start over; Backspace (up one crumb); Start Path   |                         |
-// | here                                                              |                         |
-// | the lens, Show, Colour by, Boxes, Outlines, Lines; Order's zoom,  | replaces it (`replace`) |
-// | direction and split lanes; `scenario` and `chapter` as a setting  |                         |
-// | stepping through users, j/k and Previous/Next through steps       | the first step a new    |
-// |                                                                   | entry, then replaces    |
-// |                                                                   | (`stepping`)            |
-// | the panel's tab; hovering, lighting, pinning a legend row         | none                    |
+// | Move                                                      | `HISTORY`   | History          |
+// | --------------------------------------------------------- | ----------- | ---------------- |
+// | the scope (a scope crumb, "Code view at ‹part›")          | `scope`     | a new entry      |
+// | the focus (a pick, a purpose's moving the scope too);     | `focus`     | a new entry      |
+// | Backspace (up one crumb)                                  |             |                  |
+// | the tab                                                   | `tab`       | a new entry      |
+// | an open or fold (the canvas's, or Order's chapters and    | `depth`     | a new entry      |
+// | pills), Open inside, Fold to groups, Open all, Fold all,  |             | (the canvas's    |
+// | Start over                                                |             | through `entry`) |
+// | Start Path here                                           | `startPath` | a new entry      |
+// | the lens, Show, Colour by, Boxes, Outlines, Lines;        | `setting`   | replaces it      |
+// | Order's zoom, direction and split lanes; `scenario` and   |             |                  |
+// | `chapter` as a setting                                    |             |                  |
+// | stepping through users, j/k and Previous/Next through     | `stepping`  | the first step   |
+// | steps                                                     |             | a new entry,     |
+// |                                                           |             | then replaces    |
+// | the panel's tab; hovering, lighting, pinning a legend row | (none)      | none             |
 //
 // The order of actions is a tab (#219 §5, `tab=order`): a step picked from outside it switches to
 // it in the pick's entry (View.tsx). Order's zoom, direction and split lanes aren't in the URL:
@@ -89,14 +94,18 @@ export interface Nav {
   tab: (tab: Tab) => void;
   /**
    * Sets Path's trail (`path=`; undefined: Path starts at the focus) and the focus its pick makes,
-   * as one new history entry; `replace`, in place of the current one.
+   * the scope as `pickScope` says, as one new history entry; `replace`, in place of the current one.
    */
   walk: (path: string | undefined, sel: Sel | undefined, replace?: boolean) => void;
+  /** Start Path here: Path's trail started at the focus, the focus and the scope kept, as a new entry. */
+  startPath: () => void;
   /** Sets a view-wide setting (undefined: its default), in place of the current entry. */
   set: (key: Replacing, value: string | undefined) => void;
   /**
    * Sets several view-wide settings at once, in place of the current entry; with `sel`, the focus
-   * with them (a scenario picked drops another's step), the scope kept. `push`: as a new entry.
+   * with them (a scenario picked drops another's step), the scope kept, and `sel: undefined` the
+   * focus back to the scope's own (`selOfScope`), never nothing under a purpose. `push`: as a new
+   * entry (Order's opens and folds: depth).
    */
   setAll: (values: Partial<Record<Replacing, string | undefined>> & { sel?: Sel | undefined }, push?: boolean) => void;
   /**
@@ -124,7 +133,7 @@ export function folds(m: Model, pl: Place): boolean {
   return m.a.purposes.length > 0 && (pl.kind === "pr" || m.purposes.has(pl.id));
 }
 
-/** The place a focus stands on, if it's one: nothing (the PR), one purpose, the unclaimed parts (purposes.ts `placeOf`). */
+/** The place a focus stands on, if it's one: nothing (the PR), one purpose, the unclaimed parts. */
 function placeOf(sel: Sel | undefined, m: Model): Place | undefined {
   if (!sel) return { kind: "pr" };
   if (sel.kind === "purpose" && sel.ids.length === 1 && m.purposes.has(sel.ids[0]!)) return { kind: "purpose", id: sel.ids[0]! };

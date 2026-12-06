@@ -98,11 +98,28 @@ async function tapMap(page: Page, p: { x: number; y: number }) {
   await page.touchscreen.tap(p.x, p.y);
   await expect(viewport(page)).toHaveAttribute("data-tapped", "touch");
 }
-/** Two quick taps on the same point, both taken as touch. */
+/**
+ * Two quick taps on the same point. In Chromium the four touch events go in one burst, stamped
+ * 120 ms apart: two `touchscreen.tap`s wait on each other, and on a loaded host the second can
+ * lift more than a double tap's 350 ms after the first.
+ */
+async function twoTaps(page: Page, p: { x: number; y: number }) {
+  if (page.context().browser()?.browserType().name() !== "chromium") {
+    await page.touchscreen.tap(p.x, p.y);
+    await page.touchscreen.tap(p.x, p.y);
+    return;
+  }
+  const cdp = await page.context().newCDPSession(page);
+  const at = [{ x: p.x, y: p.y }];
+  const t0 = Date.now() / 1000;
+  const send = (type: "touchStart" | "touchEnd", dt: number) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchStart" ? at : [], timestamp: t0 + dt });
+  await Promise.all([send("touchStart", 0), send("touchEnd", 0.04), send("touchStart", 0.12), send("touchEnd", 0.16)]);
+  await cdp.detach();
+}
+/** A double tap on the map, taken as touch. */
 async function doubleTap(page: Page, p: { x: number; y: number }) {
   await unmark(page);
-  await page.touchscreen.tap(p.x, p.y);
-  await page.touchscreen.tap(p.x, p.y);
+  await twoTaps(page, p);
   await expect(viewport(page)).toHaveAttribute("data-tapped", "touch");
 }
 /** Taps an item where its face is on the map, after it's in view and the map's at rest. */
@@ -730,7 +747,7 @@ test("View's Map switch: the order of actions (a history entry, `tab=order`), ti
   // Elements offers no blocks to open on a map that draws the scenarios.
   await expect(elements(page).locator('[data-perf="phone-block-heading"]')).toHaveCount(0);
   await expect(elements(page).locator('[data-perf="phone-view"]')).toHaveCount(1);
-  // Back undoes the switch; Blocks again is a new entry. The map is fitted afresh.
+  // Back undoes the switch, the map as it was; Blocks again is a new entry, the map fitted afresh.
   await page.goBack();
   await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBeNull();
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
@@ -744,6 +761,25 @@ test("View's Map switch: the order of actions (a history entry, `tab=order`), ti
   await steadyView(page);
   await expectFitted(page);
   await expect(elements(page).locator(`[data-perf="phone-block-heading"][data-id="${CHANGED}"]`)).toBeVisible();
+});
+
+test("Back from the order of actions to Blocks puts the map's view back as the entry left it, not fitted afresh", async ({ page }) => {
+  await open(page);
+  // An open moves the map off its fit: the column's width fills it.
+  const fitted = await steadyView(page);
+  await tapItem(page, CHANGED);
+  await settled(page);
+  await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "true");
+  const left = await steadyView(page);
+  expect(left).not.toEqual(fitted);
+  await elements(page).locator('[data-perf="phone-map-order"]').tap();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("order");
+  await expect(page.locator('[data-perf="order-drawing"]')).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
+  await page.goBack();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBeNull();
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await settled(page);
+  expect(await steadyView(page)).toEqual(left);
 });
 
 test("the order of actions' key starts folded behind Key, unremembered, and says double-tap; a double tap on a head splits it", async ({ page }) => {
@@ -791,8 +827,7 @@ test("the order of actions' key starts folded behind Key, unremembered, and says
     }
   }
   expect(at).toBeDefined();
-  await page.touchscreen.tap(at!.x, at!.y);
-  await page.touchscreen.tap(at!.x, at!.y);
+  await twoTaps(page, at!);
   await expect(page.locator(`[data-perf="split-chip"][data-id="${attr(at!.id)}"]`)).toBeVisible();
 });
 
@@ -862,6 +897,16 @@ test("a block opened on the phone stays open across 720 px and back, as a phone 
   await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "true");
   await expect(item(page, box)).toHaveAttribute("aria-expanded", "true");
   await expect.poll(() => selOf(page)).toBe(`group:${box}`);
+  // Kept under the desktop's key for the PR (the lens's): another lens and back brings it back.
+  const lens = page.locator('[data-perf="picker-lens"]');
+  await lens.selectOption("data");
+  await expect.poll(() => new URL(page.url()).searchParams.get("lens")).toBe("data");
+  await settled(page);
+  await lens.selectOption("modules");
+  await expect.poll(() => new URL(page.url()).searchParams.get("lens")).toBeNull();
+  await settled(page);
+  await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "true");
+  await expect(item(page, box)).toHaveAttribute("aria-expanded", "true");
   // And back: still open, and Back still has its steps.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(drawer(page)).toBeVisible();
