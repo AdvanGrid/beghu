@@ -25,7 +25,8 @@
 // its purpose's colour and the rest faint. A click on the background (or Escape) sets the focus to
 // the scope (#219: the purpose or the unclaimed parts; nothing at the PR's fold and in the code
 // view), never changing it; a double-click on a part with nothing inside to open goes to the code
-// view at it (`at=code`). Every open and fold is a history entry (canvas/store.ts). Backspace is
+// view at it (`at=code`). Every open and fold is a history entry (canvas/store.ts); a
+// double-click that opens the block its first click picked is one, with the pick. Backspace is
 // up one crumb (#219 §3, Crumb.tsx): from a part to its parent part, the frame round it folded
 // (the fold and the pick one entry); from a top-level part, a group or a line to the scope; from a
 // purpose to its parent purpose, then All purposes.
@@ -72,7 +73,7 @@ import type { P, Rect } from "../layout/types";
 import type { Model } from "../model";
 import { upCrumb } from "../Crumb";
 import { part, useNav } from "../nav";
-import type { Sel } from "../state";
+import { sameSel, type Sel } from "../state";
 import { Cards, DrawnAs, Placed, type Hover } from "./Cards";
 import type { Kit } from "../order/Order";
 import { scenarioOf, scenarioWhen, stepWhen } from "../order/state";
@@ -870,17 +871,23 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
 
   const itemAt = (t: EventTarget | null) => (t instanceof window.Element ? t.closest<HTMLElement>("[data-item]") : null);
   const lineAt = (t: EventTarget | null) => (t instanceof window.Element ? t.closest<SVGElement>("[data-line],[data-trunk]") : null);
-  const selectItem = (id: string) => {
+  /** What a click on item `id` selects: its part, its group, a rest block's part. */
+  const selOfItem = (id: string): Sel | undefined => {
     const it = scene().items.get(id);
-    if (!it) return;
-    if (it.node) nav.select(part(it.node.id));
-    else if (it.group) nav.select({ kind: "group", id: it.group.id });
-    else if (it.rest) nav.select(part(it.rest.of));
-    else if (it.fold?.kind === "rest") {
+    if (!it) return undefined;
+    if (it.node) return part(it.node.id);
+    if (it.group) return { kind: "group", id: it.group.id };
+    if (it.rest) return part(it.rest.of);
+    if (it.fold?.kind === "rest") {
       // A rest block under the fold: the part whose frame it's in.
       const frame = it.parent === undefined ? undefined : scene().items.get(it.parent);
-      if (frame?.node) nav.select(part(frame.node.id));
+      if (frame?.node) return part(frame.node.id);
     }
+    return undefined;
+  };
+  const selectItem = (id: string) => {
+    const s = selOfItem(id);
+    if (s) nav.select(s);
   };
   /** The focus back to the scope (a purpose, the unclaimed parts; nothing at the PR and in the code view), the scope kept (#219). */
   const clearSel = () => nav.clear();
@@ -1005,7 +1012,7 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
       clearTimeout(holdTimer);
       if (was) liftedAt = performance.now();
       // A still, lone finger: a tap (two quick ones, a double tap).
-      if (!cancelled && was && press?.id === e.pointerId && !press.moved && !spent && fingers.size === 0) tap(e.target, local(e));
+      if (!cancelled && was && press?.id === e.pointerId && !press.moved && !spent && fingers.size === 0) tap(e.target, local(e), e.timeStamp);
     }
     if (!press || press.id !== e.pointerId) return;
     dragged = press.moved;
@@ -1015,16 +1022,20 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
   };
   const onPointerUp = (e: PointerEvent) => lift(e, false);
   const onPointerCancel = (e: PointerEvent) => lift(e, true);
-  /** A finger's tap: the phone's, or a click; two quick ones, a double-click. */
-  const tap = (t: EventTarget | null, p: { x: number; y: number }) => {
+  /**
+   * A finger's tap: the phone's, or a click; two quick ones, a double-click. Timed by when the
+   * finger lifted (`at`, the event's own time), not when this runs: the first tap's pick can keep
+   * the page busy past the second's lift.
+   */
+  const tap = (t: EventTarget | null, p: { x: number; y: number }, at: number) => {
     if (inChrome(t)) return;
-    const now = performance.now();
+    const now = at;
     const double = !!lastTap && now - lastTap.t < DOUBLE_MS && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < DOUBLE_PX;
     lastTap = double ? undefined : { t: now, ...p };
     if (map) return phoneTap(t, double, p, "touch");
     // The second tap on lines asked about leaves the question open.
-    if (double) return untrack(choice) ? undefined : dblAt(t, p, true);
-    clickAt(t, p, 1, true);
+    if (double) return untrack(choice) ? undefined : dblAt(t, p, at, true);
+    clickAt(t, p, 1, at, true);
   };
   /** The phone's tap: what's under the finger. Lines are never tapped there: a tap on one is what's under it. */
   const phoneTap = (t: EventTarget | null, double: boolean, p: { x: number; y: number } | undefined, how: "touch" | "click") => {
@@ -1055,10 +1066,12 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
       return;
     }
     if (map) return e.detail > 1 ? undefined : phoneTap(e.target, false, local(e), "click");
-    clickAt(e.target, local(e), e.detail);
+    clickAt(e.target, local(e), e.detail, e.timeStamp);
   };
+  /** The block the last click picked (it wasn't selected), and when (the event's time): a double-click on it opens it in the pick's entry. */
+  let picked: { id: string; at: number } | undefined;
   /** A click (or a finger's tap, `touch`) at `p` on `t`. */
-  const clickAt = (t: EventTarget | null, p: { x: number; y: number }, detail: number, touch = false) => {
+  const clickAt = (t: EventTarget | null, p: { x: number; y: number }, detail: number, at: number, touch = false) => {
     // A double-click's second click is the double-click's. Mid-glide the items take no pointer
     // (they aren't drawn where they are): a click there lands on nothing, not the background.
     const chrome = inChrome(t);
@@ -1107,16 +1120,19 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
       openOrFold(it);
       return;
     }
+    // A pick a double-click's open may join (#219 §7, as the phone's double tap does).
+    const s = selOfItem(it.id);
+    picked = !s || sameSel(s, untrack(nav.sel)) ? undefined : { id: it.id, at };
     selectItem(it.id);
   };
   const onDblClick = (e: MouseEvent) => {
     // A finger's double tap was handled as it lifted.
     if (fromTouch()) return;
     if (map) return phoneTap(e.target, true, local(e), "click");
-    dblAt(e.target, local(e));
+    dblAt(e.target, local(e), e.timeStamp);
   };
   /** A double-click (or a finger's double tap, `touch`) at `p` on `t`. */
-  const dblAt = (t: EventTarget | null, p: { x: number; y: number }, touch = false) => {
+  const dblAt = (t: EventTarget | null, p: { x: number; y: number }, at: number, touch = false) => {
     if (touch && !onBlock(t)) {
       const near = linesNear(p);
       if (near.length === 1) return fly(near[0]!, toDrawing(p));
@@ -1131,7 +1147,14 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     if (!el) return;
     if (onTitle(t)) return;
     const it = scene().items.get(el.dataset.item!);
-    if (it && opensIn(m(), it)) c.open(it.id);
+    if (it && opensIn(m(), it)) {
+      // The first click picked it, an entry of its own just now: the open is that entry's too, and
+      // Back goes to before both.
+      const joins = picked?.id === it.id && at - picked.at < 2 * DOUBLE_MS;
+      picked = undefined;
+      if (joins) c.inEntry(() => c.open(it.id));
+      else c.open(it.id);
+    }
     // Under the fold, a part with nothing inside to open: the code view at it.
     else if (it?.node && scene().fold && !isOpen(it) && !it.grid) nav.codeView(it.node.id);
   };

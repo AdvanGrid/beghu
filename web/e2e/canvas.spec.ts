@@ -395,16 +395,32 @@ test("Opening in place, folding by the title, Back and Forward, Start over and F
   await page.locator('[data-perf="fold-to-groups"]').click();
   await expect(page.locator('[data-perf="group-block"]:not([hidden] *)')).toHaveCount(2);
   await expect(blocks(page)).toHaveCount(0);
+  const entries = await page.evaluate(() => history.length);
   await page.locator('[data-perf="group-block"][data-id="column:changed"]').dblclick();
   await expect(item(page, "column:changed").locator('[data-perf="frame-title"]')).toHaveText("▾ Changed");
   await expect(page.locator('[data-perf="group-block"][data-id="box:changed:folder:crates"]')).toBeVisible();
-  // The double-click's first click picked the column (an entry of its own), then it opened.
-  await page.goBack();
-  await expect(page.locator('[data-perf="group-block"][data-id="column:changed"]')).toBeVisible();
   await expect.poll(() => selOf(page)).toBe("group:column:changed");
+  // The double-click's first click picked the column, and the open joins the pick's entry (#219
+  // §7, as the phone's double tap does): one entry, which one Back undoes.
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
   await page.goBack();
   await expect.poll(() => selOf(page)).toBe("part:crates-server");
   await expect(page.locator('[data-perf="group-block"][data-id="column:changed"]')).toBeVisible();
+  await page.goForward();
+  await expect.poll(() => selOf(page)).toBe("group:column:changed");
+  await expect(item(page, "column:changed").locator('[data-perf="frame-title"]')).toHaveText("▾ Changed");
+  // A double-click on the selected block: its pick made no entry, so the open is one of its own.
+  await item(page, "column:changed").locator('[data-perf="frame-title"]').click();
+  await expect(page.locator('[data-perf="group-block"][data-id="column:changed"]')).toBeVisible();
+  await page.locator('[data-perf="group-block"][data-id="column:changed"]').dblclick();
+  await expect(item(page, "column:changed").locator('[data-perf="frame-title"]')).toHaveText("▾ Changed");
+  await page.goBack();
+  await expect(page.locator('[data-perf="group-block"][data-id="column:changed"]')).toBeVisible();
+  expect(selOf(page)).toBe("group:column:changed");
+  await page.goBack();
+  await expect(item(page, "column:changed").locator('[data-perf="frame-title"]')).toHaveText("▾ Changed");
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe("part:crates-server");
   await page.goBack();
   await expect(block(page, "crates-server")).toBeVisible();
   await expect(startOver(page)).toBeDisabled();
