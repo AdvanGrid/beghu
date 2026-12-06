@@ -22,15 +22,21 @@
 // Under the fold (#183, fold.ts) the drawing is the place's fold plan: each block says how much of
 // it serves the place and carries a dot per top-level purpose it serves (the stood-on one's
 // larger), groups and rest blocks stand for what's left out, the place's own lines are strong in
-// its purpose's colour and the rest faint. A click on the background goes back to the place, not
-// to nothing; a double-click on a part with nothing inside to open goes to the code view at it.
+// its purpose's colour and the rest faint. A click on the background (or Escape) sets the focus to
+// the scope (#219: the purpose or the unclaimed parts; nothing at the PR's fold and in the code
+// view), never changing it; a double-click on a part with nothing inside to open goes to the code
+// view at it (`at=code`). Every open and fold is a history entry (canvas/store.ts); a
+// double-click that opens the block its first click picked is one, with the pick. Backspace is
+// up one crumb (#219 §3, Crumb.tsx): from a part to its parent part, the frame round it folded
+// (the fold and the pick one entry); from a top-level part, a group or a line to the scope; from a
+// purpose to its parent purpose, then All purposes.
 //
 // Gestures: a click selects (a block, a frame's body, a line), and on the selected block, if it
 // has parts inside, opens it; a click on a frame's title folds it; a double-click opens a block
 // with parts inside, or glides to a line's far end and selects it; a click on the background
-// clears the selection; a drag on the background, or Space + drag anywhere, pans; Ctrl/Cmd +
+// sets the focus to the scope; a drag on the background, or Space + drag anywhere, pans; Ctrl/Cmd +
 // scroll zooms round the pointer, and scroll pans. Mid-glide nothing in the drawing takes the
-// pointer. Keys are touchpoints (keys.ts, the `canvas` area): + − 0 Fit, Backspace out one level,
+// pointer. Keys are touchpoints (keys.ts, the `canvas` area): + − 0 Fit, Backspace up one crumb,
 // Escape, the arrows to the nearest part, ] and [ through the selected part's lines. Each block is
 // a button named by its face (kind, change, name) and, if it opens, the key that opens it
 // (`aria-expanded` false; true on an open frame, box or column), `aria-current` while selected; a
@@ -50,9 +56,11 @@
 // so the canvas's keys work. The map marks how it took its last tap (`data-tapped`: `touch`,
 // or `click` from a browser's click), for the tests.
 //
-// Under the order of actions lens (#185) the Canvas tab draws the scenarios' sequence view
-// (order/Order.tsx, its own chunk, loaded when the lens is picked) under the same toolbar, in the
-// drawing's place; the canvas's state waits in its store, as it was.
+// The order of actions (#185, order/Order.tsx, its own chunk) is a tab of its own since #219 §5,
+// Order, with its own bar and no canvas toolbar: `OrderTab` loads it, for the view's tab panel
+// (View.tsx) and, on a phone, for the map's place while the drawer's Map switch says "Order of
+// actions". While it's shown the drawing isn't mounted (the two share the `canvas` keys' area);
+// the canvas's state waits in its store, as it was.
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createProjection, createSignal, Errored, For, lazy, Loading, onCleanup, onSettled, Show, untrack, type Accessor, type Element } from "solid-js";
 import { ChunkFailed } from "../../router";
@@ -63,18 +71,19 @@ import { colors, fonts, graph } from "../../tokens.stylex";
 import { cx, cxMap, cxTable } from "../../cx";
 import type { P, Rect } from "../layout/types";
 import type { Model } from "../model";
+import { upCrumb } from "../Crumb";
 import { part, useNav } from "../nav";
-import type { Sel } from "../state";
+import { sameSel, type Sel } from "../state";
 import { Cards, DrawnAs, Placed, type Hover } from "./Cards";
 import type { Kit } from "../order/Order";
-import { scenarioOf, stepWhen } from "../order/state";
+import { scenarioOf, scenarioWhen, stepWhen } from "../order/state";
 import { Legend, useKeyRows } from "./Legend";
 import { changeKey, faceOf, fillOf, kindWord, ringsOf, sizeLine, titleOf, CHANGE_WORD, type ChangeKey, type Face } from "./look";
 import { arrow, countAt, rounded, tipOf } from "./paths";
 import type { DLine, Item, Scene } from "./scene";
 import { useCanvas } from "./store";
-import { FoldBar, StepBar, Toolbar, ZoomBar } from "./Bars";
-import { purposesOf, selOfPlace } from "../purposes";
+import { StepBar, Toolbar, ZoomBar } from "./Bars";
+import { purposesOf } from "../purposes";
 import { PURPOSE_DOT } from "../PurposeDot";
 import { drawnFolders } from "../Panel";
 import { columnGroup } from "../layout/graph";
@@ -174,7 +183,7 @@ interface Looks {
 }
 
 /**
- * The order of actions lens: its own chunk, loaded when the lens is picked. It takes what it uses
+ * The order of actions: its own chunk, loaded the first time its tab is on. It takes what it uses
  * of the view's chunk as one `kit` (order/Order.tsx `Kit`), never importing it back.
  */
 const Order = lazy(
@@ -186,34 +195,40 @@ const Order = lazy(
 );
 
 /**
- * The Canvas tab: the canvas's drawing, or under the order of actions lens, the sequence view.
- * `shown`: whether its tab is on (Path's hides it, keeping its pan, zoom and drawing).
+ * The Canvas tab's drawing. `shown`: whether its tab is on (Path's hides it, keeping its pan, zoom
+ * and drawing). Under the Order tab it isn't mounted; on a phone (`map`) Order draws in its place.
  */
 export function Canvas(props: { shown?: () => boolean; map?: MapHooks }) {
   const nav = useNav();
-  const kit: Kit = { nav, canvas: useCanvas(), Legend, Placed, DrawnAs, changeKey, kindWord, sizeLine, scenarioOf, stepWhen, Ticks, unticked };
   return (
-    <Show when={nav.state().lens === "order"} fallback={<Drawing shown={props.shown} map={props.map} />}>
-      <div {...stylex.attrs(s.canvas)} data-perf="canvas">
-        <Show when={!props.map}>
-          <Toolbar />
-        </Show>
-        <Errored
-          fallback={(_err, reset) => (
-            <p {...stylex.attrs(ui.p, ui.muted, s.orderFailed)} role="alert" data-perf="order-failed">
-              Couldn't load the order of actions ·{" "}
-              <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={reset}>
-                Retry
-              </button>
-            </p>
-          )}
-        >
-          <Loading fallback={<div {...stylex.attrs(s.orderLoading)} aria-busy="true" data-perf="order-loading" />}>
-            <Order kit={kit} />
-          </Loading>
-        </Errored>
-      </div>
+    <Show when={nav.state().tab === "order"} fallback={<Drawing shown={props.shown} map={props.map} />}>
+      <Show when={props.map}>
+        <OrderTab />
+      </Show>
     </Show>
+  );
+}
+
+/** The order of actions (order/Order.tsx), loading its chunk: the Order tab's panel, and the phone's map's place. */
+export function OrderTab() {
+  const kit: Kit = { nav: useNav(), canvas: useCanvas(), Legend, Placed, DrawnAs, changeKey, kindWord, sizeLine, scenarioOf, scenarioWhen, stepWhen, Ticks, unticked };
+  return (
+    <div {...stylex.attrs(s.canvas)} data-perf="order-tab">
+      <Errored
+        fallback={(_err, reset) => (
+          <p {...stylex.attrs(ui.p, ui.muted, s.orderFailed)} role="alert" data-perf="order-failed">
+            Couldn't load the order of actions ·{" "}
+            <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={reset}>
+              Retry
+            </button>
+          </p>
+        )}
+      >
+        <Loading fallback={<div {...stylex.attrs(s.orderLoading)} aria-busy="true" data-perf="order-loading" />}>
+          <Order kit={kit} />
+        </Loading>
+      </Errored>
+    </div>
   );
 }
 
@@ -798,9 +813,9 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
   };
 
   // A selection made elsewhere (the panel, back and forward, a link) opens down to it if it's
-  // inside a folded block, and comes into view if it's off screen. While Path's tab is on, the
-  // canvas waits: back on it, it opens down to the selection then (one Back step) and brings it
-  // into view, once its viewport has its size again.
+  // inside a folded block, as part of the entry that made it, and comes into view if it's off
+  // screen. While Path's tab is on, the canvas waits: back on it, it opens down to the selection
+  // then (in the tab's entry) and brings it into view, once its viewport has its size again.
   let waiting = false;
   /** Back from Path: the selection comes wholly into view once its open-down lands, not only when off screen. */
   let wholly = false;
@@ -856,23 +871,26 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
 
   const itemAt = (t: EventTarget | null) => (t instanceof window.Element ? t.closest<HTMLElement>("[data-item]") : null);
   const lineAt = (t: EventTarget | null) => (t instanceof window.Element ? t.closest<SVGElement>("[data-line],[data-trunk]") : null);
-  const selectItem = (id: string) => {
+  /** What a click on item `id` selects: its part, its group, a rest block's part. */
+  const selOfItem = (id: string): Sel | undefined => {
     const it = scene().items.get(id);
-    if (!it) return;
-    if (it.node) nav.select(part(it.node.id));
-    else if (it.group) nav.select({ kind: "group", id: it.group.id });
-    else if (it.rest) nav.select(part(it.rest.of));
-    else if (it.fold?.kind === "rest") {
+    if (!it) return undefined;
+    if (it.node) return part(it.node.id);
+    if (it.group) return { kind: "group", id: it.group.id };
+    if (it.rest) return part(it.rest.of);
+    if (it.fold?.kind === "rest") {
       // A rest block under the fold: the part whose frame it's in.
       const frame = it.parent === undefined ? undefined : scene().items.get(it.parent);
-      if (frame?.node) nav.select(part(frame.node.id));
+      if (frame?.node) return part(frame.node.id);
     }
+    return undefined;
   };
-  /** Back to the place the fold stands on (the PR, a purpose, the unclaimed parts); in layout A, to nothing. */
-  const clearSel = () => {
-    const f = untrack(scene).fold;
-    nav.select(f ? selOfPlace(f.place) : undefined);
+  const selectItem = (id: string) => {
+    const s = selOfItem(id);
+    if (s) nav.select(s);
   };
+  /** The focus back to the scope (a purpose, the unclaimed parts; nothing at the PR and in the code view), the scope kept (#219). */
+  const clearSel = () => nav.clear();
   const local = (e: { clientX: number; clientY: number }) => {
     const r = viewport.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -994,7 +1012,7 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
       clearTimeout(holdTimer);
       if (was) liftedAt = performance.now();
       // A still, lone finger: a tap (two quick ones, a double tap).
-      if (!cancelled && was && press?.id === e.pointerId && !press.moved && !spent && fingers.size === 0) tap(e.target, local(e));
+      if (!cancelled && was && press?.id === e.pointerId && !press.moved && !spent && fingers.size === 0) tap(e.target, local(e), e.timeStamp);
     }
     if (!press || press.id !== e.pointerId) return;
     dragged = press.moved;
@@ -1004,16 +1022,20 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
   };
   const onPointerUp = (e: PointerEvent) => lift(e, false);
   const onPointerCancel = (e: PointerEvent) => lift(e, true);
-  /** A finger's tap: the phone's, or a click; two quick ones, a double-click. */
-  const tap = (t: EventTarget | null, p: { x: number; y: number }) => {
+  /**
+   * A finger's tap: the phone's, or a click; two quick ones, a double-click. Timed by when the
+   * finger lifted (`at`, the event's own time), not when this runs: the first tap's pick can keep
+   * the page busy past the second's lift.
+   */
+  const tap = (t: EventTarget | null, p: { x: number; y: number }, at: number) => {
     if (inChrome(t)) return;
-    const now = performance.now();
+    const now = at;
     const double = !!lastTap && now - lastTap.t < DOUBLE_MS && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < DOUBLE_PX;
     lastTap = double ? undefined : { t: now, ...p };
     if (map) return phoneTap(t, double, p, "touch");
     // The second tap on lines asked about leaves the question open.
-    if (double) return untrack(choice) ? undefined : dblAt(t, p, true);
-    clickAt(t, p, 1, true);
+    if (double) return untrack(choice) ? undefined : dblAt(t, p, at, true);
+    clickAt(t, p, 1, at, true);
   };
   /** The phone's tap: what's under the finger. Lines are never tapped there: a tap on one is what's under it. */
   const phoneTap = (t: EventTarget | null, double: boolean, p: { x: number; y: number } | undefined, how: "touch" | "click") => {
@@ -1044,10 +1066,12 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
       return;
     }
     if (map) return e.detail > 1 ? undefined : phoneTap(e.target, false, local(e), "click");
-    clickAt(e.target, local(e), e.detail);
+    clickAt(e.target, local(e), e.detail, e.timeStamp);
   };
+  /** The block the last click picked (it wasn't selected), and when (the event's time): a double-click on it opens it in the pick's entry. */
+  let picked: { id: string; at: number } | undefined;
   /** A click (or a finger's tap, `touch`) at `p` on `t`. */
-  const clickAt = (t: EventTarget | null, p: { x: number; y: number }, detail: number, touch = false) => {
+  const clickAt = (t: EventTarget | null, p: { x: number; y: number }, detail: number, at: number, touch = false) => {
     // A double-click's second click is the double-click's. Mid-glide the items take no pointer
     // (they aren't drawn where they are): a click there lands on nothing, not the background.
     const chrome = inChrome(t);
@@ -1096,16 +1120,19 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
       openOrFold(it);
       return;
     }
+    // A pick a double-click's open may join (#219 §7, as the phone's double tap does).
+    const s = selOfItem(it.id);
+    picked = !s || sameSel(s, untrack(nav.sel)) ? undefined : { id: it.id, at };
     selectItem(it.id);
   };
   const onDblClick = (e: MouseEvent) => {
     // A finger's double tap was handled as it lifted.
     if (fromTouch()) return;
     if (map) return phoneTap(e.target, true, local(e), "click");
-    dblAt(e.target, local(e));
+    dblAt(e.target, local(e), e.timeStamp);
   };
   /** A double-click (or a finger's double tap, `touch`) at `p` on `t`. */
-  const dblAt = (t: EventTarget | null, p: { x: number; y: number }, touch = false) => {
+  const dblAt = (t: EventTarget | null, p: { x: number; y: number }, at: number, touch = false) => {
     if (touch && !onBlock(t)) {
       const near = linesNear(p);
       if (near.length === 1) return fly(near[0]!, toDrawing(p));
@@ -1120,9 +1147,16 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     if (!el) return;
     if (onTitle(t)) return;
     const it = scene().items.get(el.dataset.item!);
-    if (it && opensIn(m(), it)) c.open(it.id);
+    if (it && opensIn(m(), it)) {
+      // The first click picked it, an entry of its own just now: the open is that entry's too, and
+      // Back goes to before both.
+      const joins = picked?.id === it.id && at - picked.at < 2 * DOUBLE_MS;
+      picked = undefined;
+      if (joins) c.inEntry(() => c.open(it.id));
+      else c.open(it.id);
+    }
     // Under the fold, a part with nothing inside to open: the code view at it.
-    else if (it?.node && scene().fold && !isOpen(it) && !it.grid) c.codeView(it.node.id);
+    else if (it?.node && scene().fold && !isOpen(it) && !it.grid) nav.codeView(it.node.id);
   };
   const onWheel = (e: WheelEvent) => {
     // Over the legend or a card, the wheel scrolls it (Ctrl/Cmd + scroll still zooms the drawing,
@@ -1224,19 +1258,14 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
   });
   touch("zoomFit", fit);
   touch("outLevel", () => {
-    // Folds the innermost open frame round the selection, and selects it.
-    const sc = untrack(scene);
-    const [id] = untrack(selItems);
-    if (id === undefined) return;
-    const open = (x: string | undefined) => {
-      const it = x === undefined ? undefined : sc.items.get(x);
-      return it && (it.kind === "frame" || ((it.kind === "box" || it.kind === "column") && !it.folded));
-    };
-    let f: string | undefined = open(id) ? id : sc.items.get(id)?.parent;
-    while (f !== undefined && !open(f)) f = sc.items.get(f)?.parent;
-    if (f === undefined) return;
-    c.fold(f);
-    selectItem(f);
+    // Up one crumb (#219 §3, Crumb.tsx). A part with a parent part: the parent, its frame round
+    // the part folded, the fold and the pick one history entry.
+    const s = untrack(nav.sel);
+    const up = s?.kind === "part" && s.ids.length === 1 ? m().ancestors(s.ids[0]!).find((x) => m().nodes.get(x)?.kind !== "system" && m().nodes.has(x)) : undefined;
+    if (up === undefined) return void upCrumb(nav, c);
+    nav.entry();
+    for (const it of untrack(scene).items.values()) if (it.kind === "frame" && it.node?.id === up) c.fold(it.id);
+    nav.select(part(up));
   });
   /** What the keyboard acts on: the selection, else the block or line with the focus. */
   const target = (): { kind: "item" | "line"; id: string } | undefined => {
@@ -1253,7 +1282,7 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     if (it.grid) return;
     if (isOpen(it)) c.fold(it.id);
     else if (opensIn(m(), it)) c.open(it.id);
-    else if (it.node && untrack(scene).fold) c.codeView(it.node.id);
+    else if (it.node && untrack(scene).fold) nav.codeView(it.node.id);
   };
   touch("openFold", () => {
     // Opens a block with parts inside, folds an open one; a line glides to its far end.
@@ -1379,7 +1408,7 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
       ro.disconnect();
       viewport.removeEventListener("wheel", onWheel);
       viewport.removeEventListener("gesturestart", noGesture);
-      // The map's picks under the order lens don't act on a drawing that's gone.
+      // The map's picks under the Order tab don't act on a drawing that's gone.
       map?.bind(undefined);
     };
   });
@@ -1409,7 +1438,6 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     <div {...stylex.attrs(s.canvas)} data-perf="canvas" style={{ "--fade": focus() ? 0.2 : 1 }}>
       <Show when={!map}>
         <Toolbar />
-        <FoldBar />
         <StepBar />
       </Show>
       <div

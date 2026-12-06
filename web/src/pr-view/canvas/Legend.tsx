@@ -5,6 +5,7 @@
 // real style, its words and a count. Hovering a row fades everything not drawn in that style;
 // clicking pins it (until clicked again, another row is clicked, or Escape), and the pinned row
 // stays highlighted. Path shows the same key over its columns, with its own rows (path/key.ts).
+// The order of actions' samples are its own (order/Order.tsx, a `Sample` of kind `own`, #219).
 // On a phone the order of actions' key (#186) starts folded, whatever was remembered, and its
 // opens and folds aren't remembered: open, it would cover a third of the lifelines. There it sits
 // at the bottom right, clear of the lifelines' heads down the left.
@@ -189,41 +190,13 @@ export function SampleView(props: { sample: Sample }) {
       return <span {...stylex.attrs(sm.area, sm[x.area])} aria-hidden="true" />;
     case "ring":
       return <span {...stylex.attrs(sm.ring, x.colour !== undefined && FACET_EDGE[x.colour], x.more && sm.ringMore)} aria-hidden="true">{x.more ? "+N" : ""}</span>;
-    // The order of actions' (#185): a lifeline's head and its line, a step's arrow in its
-    // change's colour, a pill and a chapter's band.
-    case "lifeline":
-      return (
-        <svg width="36" height="16" viewBox="0 0 36 16" {...stylex.attrs(sm.svg)} aria-hidden="true">
-          <rect x="6" y="1" width="24" height="7" rx="2" {...stylex.attrs(sm.lifeHead)} />
-          <path d="M18,8 L18,16" {...stylex.attrs(sm.lifeLine)} />
-        </svg>
-      );
-    case "arrow":
-      return (
-        <svg width="36" height="16" viewBox="0 0 36 16" {...stylex.attrs(sm.svg)} aria-hidden="true">
-          <Show
-            when={x.loop}
-            fallback={
-              <>
-                <path d="M2,8 L27,8" {...stylex.attrs(sm.arrow, arrowStroke[x.change ?? "unchanged"])} />
-                <path d="M34,8 L25,3.5 L25,12.5 Z" {...stylex.attrs(arrowFill[x.change ?? "unchanged"])} />
-              </>
-            }
-          >
-            <path d="M12,3 h14 v10 h-8" {...stylex.attrs(sm.arrow, arrowStroke[x.change ?? "unchanged"])} />
-            <path d="M12,13 L19,9 L19,17 Z" {...stylex.attrs(arrowFill[x.change ?? "unchanged"])} />
-          </Show>
-        </svg>
-      );
-    case "pill":
-      return <span {...stylex.attrs(sm.pill)} aria-hidden="true" />;
-    case "chapter":
-      return <span {...stylex.attrs(sm.chapter)} aria-hidden="true" />;
+    case "own":
+      return x.view();
   }
 }
 
 const s = stylex.create({
-  // Above a phone's drawer (#186, `--drawer-h`, the order lens's legend), else 12 px up.
+  // Above a phone's drawer (#186, `--drawer-h`, the order of actions' legend), else 12 px up.
   // On a phone (the order of actions' key) at the bottom right: the lifelines' heads run down the left.
   slot: {
     alignItems: { default: "normal", [media.phone]: "flex-end" },
@@ -319,20 +292,6 @@ const tone = stylex.create({
 const TONE_LINE = [tone.l0, tone.l1, tone.l2, tone.l3, tone.l4, tone.l5, tone.l6, tone.l7, tone.l8, tone.l9];
 const TONE_HEAD = [tone.h0, tone.h1, tone.h2, tone.h3, tone.h4, tone.h5, tone.h6, tone.h7, tone.h8, tone.h9];
 
-/** A step's colour by its change (the change tokens), as the order of actions draws it. */
-const arrowStroke = stylex.create({
-  added: { stroke: colors.open },
-  modified: { stroke: colors.warn },
-  removed: { stroke: colors.danger },
-  unchanged: { stroke: colors.muted },
-});
-const arrowFill = stylex.create({
-  added: { fill: colors.open },
-  modified: { fill: colors.warn },
-  removed: { fill: colors.danger },
-  unchanged: { fill: colors.muted },
-});
-
 export const sm = stylex.create({
   part: { borderColor: graph.partEdge, borderRadius: 3, borderStyle: "solid", borderWidth: 1.5, overflow: "hidden", backgroundColor: graph.part, boxSizing: "border-box", display: "inline-flex", flexShrink: 0, height: 16, width: 36, },
   added: { borderColor: colors.open, backgroundColor: graph.addedFill, },
@@ -370,9 +329,4 @@ export const sm = stylex.create({
   grid: { borderColor: graph.groupEdge, borderStyle: "dotted", borderWidth: 1.5 },
   ring: { borderRadius: 4, borderStyle: "solid", borderWidth: 2, boxSizing: "border-box", color: colors.muted, display: "inline-block", flexShrink: 0, fontSize: 9, fontWeight: 700, lineHeight: "12px", textAlign: "center", height: 16, width: 36, },
   ringMore: { borderColor: graph.partEdge },
-  lifeHead: { fill: graph.part, stroke: graph.partEdge, strokeWidth: 1.2 },
-  lifeLine: { stroke: graph.partEdge, strokeDasharray: "2 2", strokeWidth: 1.2 },
-  arrow: { fill: "none", strokeWidth: 1.8 },
-  pill: { borderColor: graph.partEdge, borderRadius: 999, borderStyle: "dashed", borderWidth: 1.4, backgroundColor: graph.part, boxSizing: "border-box", display: "inline-block", flexShrink: 0, height: 14, width: 36 },
-  chapter: { borderColor: colors.line, borderRadius: 4, borderStyle: "solid", borderWidth: 1, backgroundColor: graph.outsideFill, boxSizing: "border-box", display: "inline-block", flexShrink: 0, height: 14, width: 36 },
 });

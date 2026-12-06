@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
-import { serve } from "./analyses";
+import { bare, serve } from "./analyses";
 
 type Json = Record<string, any>;
 const V2 = JSON.parse(readFileSync(fileURLToPath(new URL("../../fixtures/pr-view/beghu-191/analysis-v2.json", import.meta.url)), "utf8")) as Json;
@@ -34,7 +34,7 @@ const block = (page: Page, id: string) => page.locator(`[data-perf="block"][data
 const blocks = (page: Page) => page.locator('[data-perf="block"]:not([hidden] *):not([data-grid])');
 const selOf = (page: Page) => new URL(page.url()).searchParams.get("sel");
 const param = (page: Page, k: string) => new URL(page.url()).searchParams.get(k);
-const undoes = (page: Page) => page.locator('[data-perf="canvas-undoes"]');
+const startOver = (page: Page) => page.locator('[data-perf="canvas-start-over"]');
 
 /** v2 as an analysis with no backed purpose: the canvas starts in layout A. */
 function layoutA(g: Json): void {
@@ -219,8 +219,8 @@ test("Each lens draws its own lines and parts", async ({ context }) => {
   await expect(page.locator("[data-item][data-faded]").first()).toBeVisible();
   await expect(page.locator('[data-perf="legend-row"][data-row="faded"]')).toContainText("Faded: not on a line that crosses a boundary");
 
-  // Order of actions is listed and can be picked (order.spec.ts reads it).
-  await expect(page.locator('[data-perf="picker-lens"] option[value="order"]')).toHaveJSProperty("disabled", false);
+  // The order of actions isn't a lens: it's the Order tab (#219, order.spec.ts reads it).
+  await expect(page.locator('[data-perf="picker-lens"] option[value="order"]')).toHaveCount(0);
 });
 
 test("Show: the change and what it connects to, and changed parts only", async ({ context }) => {
@@ -314,7 +314,6 @@ test("Boxes: a Shared box for a part with several values, its Group panel with e
   await shared.locator('[data-perf="frame-title"]').click();
   await expect(page.locator('[data-perf="group-block"][data-id="box:changed:inside-product:*shared"]')).toBeVisible();
   await expect(block(page, "crates-server")).toHaveCount(0);
-  await expect(undoes(page)).toHaveText("undoes: folded Shared: 2 Product area");
 });
 
 test("Outlines: rings in the values' colours, a legend row per value", async ({ context }) => {
@@ -352,15 +351,15 @@ test("The Lines menu: counts at this level, test lines on, and the no-lines grid
   await expect(lonely).toHaveText(`Hide ${n} parts with no lines`);
 });
 
-test("Opening in place, folding by the title, Back, Start over and Fold to groups", async ({ context }) => {
+test("Opening in place, folding by the title, Back and Forward, Start over and Fold to groups", async ({ context }) => {
   const page = await signIn(context);
   await open(page);
   const server = nodeOf("crates-server");
   const kids = V2.nodes.filter((n: Json) => n.parent === "crates-server");
+  await expect(startOver(page)).toBeDisabled();
   await block(page, "crates-server").dblclick();
   const frame = page.locator('[data-perf="frame"][data-id="crates-server"]');
   await expect(frame.locator('[data-perf="frame-title"]')).toHaveText(`▾ ${server.name}`);
-  await expect(undoes(page)).toHaveText(`undoes: opened ${server.name}`);
   // Mid-glide the contents are still growing out of the block's corner: their places are read once it lands.
   await settled(page);
   for (const k of kids) {
@@ -373,29 +372,60 @@ test("Opening in place, folding by the title, Back, Start over and Fold to group
   await frame.locator('[data-perf="frame-title"]').click();
   await expect(block(page, "crates-server")).toBeVisible();
   await expect(item(page, kids[0].id)).toHaveCount(0);
-  await expect(undoes(page)).toHaveText(`undoes: folded ${server.name}`);
-  // Back undoes the fold, then the open.
-  await page.locator('[data-perf="canvas-back"]').click();
+  // Each open and fold is a history entry (#219): Back undoes the fold, Forward redoes it, and the
+  // entry under them is the open.
+  await page.goBack();
   await expect(frame).toBeVisible();
-  await expect(undoes(page)).toHaveText(`undoes: opened ${server.name}`);
-  // Start over: the starting state, nothing to undo.
-  await page.locator('[data-perf="canvas-start-over"]').click();
+  await page.goForward();
   await expect(block(page, "crates-server")).toBeVisible();
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeDisabled();
+  await expect(frame).toHaveCount(0);
+  await page.goBack();
+  await expect(frame).toBeVisible();
+  // Start over: the starting state, one entry; Back undoes it.
+  await startOver(page).click();
+  await expect(block(page, "crates-server")).toBeVisible();
+  await expect(startOver(page)).toBeDisabled();
+  await page.goBack();
+  await expect(frame).toBeVisible();
+  await expect(startOver(page)).toBeEnabled();
+  await page.goForward();
+  await expect(block(page, "crates-server")).toBeVisible();
 
-  // Fold to groups: the columns as blocks; one opened brings its boxes out folded; Back undoes it.
+  // Fold to groups: the columns as blocks; one opened brings its boxes out folded; Back undoes both.
   await page.locator('[data-perf="fold-to-groups"]').click();
   await expect(page.locator('[data-perf="group-block"]:not([hidden] *)')).toHaveCount(2);
   await expect(blocks(page)).toHaveCount(0);
-  await expect(undoes(page)).toHaveText("undoes: folded to groups");
+  const entries = await page.evaluate(() => history.length);
   await page.locator('[data-perf="group-block"][data-id="column:changed"]').dblclick();
   await expect(item(page, "column:changed").locator('[data-perf="frame-title"]')).toHaveText("▾ Changed");
   await expect(page.locator('[data-perf="group-block"][data-id="box:changed:folder:crates"]')).toBeVisible();
-  await expect(undoes(page)).toHaveText("undoes: opened Changed");
-  await page.locator('[data-perf="canvas-back"]').click();
-  await page.locator('[data-perf="canvas-back"]').click();
+  await expect.poll(() => selOf(page)).toBe("group:column:changed");
+  // The double-click's first click picked the column, and the open joins the pick's entry (#219
+  // §7, as the phone's double tap does): one entry, which one Back undoes.
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe("part:crates-server");
+  await expect(page.locator('[data-perf="group-block"][data-id="column:changed"]')).toBeVisible();
+  await page.goForward();
+  await expect.poll(() => selOf(page)).toBe("group:column:changed");
+  await expect(item(page, "column:changed").locator('[data-perf="frame-title"]')).toHaveText("▾ Changed");
+  // A double-click on the selected block: its pick made no entry, so the open is one of its own.
+  await item(page, "column:changed").locator('[data-perf="frame-title"]').click();
+  await expect(page.locator('[data-perf="group-block"][data-id="column:changed"]')).toBeVisible();
+  await page.locator('[data-perf="group-block"][data-id="column:changed"]').dblclick();
+  await expect(item(page, "column:changed").locator('[data-perf="frame-title"]')).toHaveText("▾ Changed");
+  await page.goBack();
+  await expect(page.locator('[data-perf="group-block"][data-id="column:changed"]')).toBeVisible();
+  expect(selOf(page)).toBe("group:column:changed");
+  await page.goBack();
+  await expect(item(page, "column:changed").locator('[data-perf="frame-title"]')).toHaveText("▾ Changed");
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe("part:crates-server");
+  await page.goBack();
   await expect(block(page, "crates-server")).toBeVisible();
-  await expect(page.locator('[data-perf="canvas-back"]')).toBeDisabled();
+  await expect(startOver(page)).toBeDisabled();
+  // The canvas has no Back of its own any more: the browser's is the one way back.
+  await expect(page.locator('[data-perf="canvas-back"]')).toHaveCount(0);
 });
 
 /**
@@ -558,7 +588,7 @@ test("Parts come back whole after fold → Back and fold → open, and the click
   await title.click();
   await settled(page);
   const folded = (await item(page, "crates-server").boundingBox())!;
-  await page.locator('[data-perf="canvas-back"]').click();
+  await page.goBack();
   // Back glides about the block it undoes: it stays where it was.
   await expect(page.locator('[data-perf="canvas-lines"]')).toHaveAttribute("data-gliding", "");
   const going = (await item(page, "crates-server").boundingBox())!;
@@ -575,25 +605,39 @@ test("Parts come back whole after fold → Back and fold → open, and the click
   // And under reduced motion, which snaps.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await title.click();
-  await page.locator('[data-perf="canvas-back"]').click();
+  await expect(block(page, "crates-server")).toBeVisible();
+  await page.goBack();
   await allWhole();
   await settled(page);
   await noSkins(page);
 });
 
-test("A selection inside a folded block opens down to it, as one Back step", async ({ context }) => {
+test("A selection inside a folded block opens down to it, in the pick's own entry", async ({ context }) => {
   const page = await signIn(context);
   const deep = V2.nodes.find((n: Json) => n.parent && V2.nodes.find((p: Json) => p.id === n.parent)?.parent === "crates-server");
+  // A cold link: the open-down is the entry's own.
   await open(page, `?sel=part:${deep.id}`);
   await expect(block(page, deep.id)).toBeVisible();
   await expect(block(page, deep.id)).toHaveAttribute("data-selected", "");
   await expect(page.locator('[data-perf="frame"][data-id="crates-server"]')).toBeVisible();
   await expect(page.locator(`[data-perf="frame"][data-id="${deep.parent}"]`)).toBeVisible();
-  await expect(undoes(page)).toContainText("undoes: opened down to");
-  await page.locator('[data-perf="canvas-back"]').click();
+  // Start over, then the same part picked from the panel's next level: Back from it goes to before
+  // the pick, folded again, in one step (#219: an open-down belongs to its pick's entry).
+  await startOver(page).click();
   await expect(block(page, "crates-server")).toBeVisible();
-  // The selection stays: Back walks opens, not picks.
-  expect(selOf(page)).toBe(`part:${deep.id}`);
+  await block(page, "crates-server").click();
+  await expect.poll(() => selOf(page)).toBe("part:crates-server");
+  await panel(page).locator(`[data-perf="next-row"]`).filter({ hasText: nodeOf(deep.parent).name }).first().click();
+  await expect.poll(() => selOf(page)).toBe(`part:${deep.parent}`);
+  await expect(page.locator('[data-perf="frame"][data-id="crates-server"]')).toBeVisible();
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe("part:crates-server");
+  await expect(block(page, "crates-server")).toBeVisible();
+  await expect(page.locator('[data-perf="frame"][data-id="crates-server"]')).toHaveCount(0);
+  // Forward: the pick with its open-down, as it was.
+  await page.goForward();
+  await expect.poll(() => selOf(page)).toBe(`part:${deep.parent}`);
+  await expect(page.locator('[data-perf="frame"][data-id="crates-server"]')).toBeVisible();
 });
 
 test("A double-click on a line glides to its far end and selects it", async ({ context }) => {
@@ -763,11 +807,9 @@ test("The keyboard: Tab lands on the changed column, arrows select the nearest p
   await expect.poll(active).toBe("crates-server");
   await page.keyboard.press("Enter");
   await expect(page.locator('[data-perf="frame"][data-id="crates-server"]')).toBeVisible();
-  await expect(undoes(page)).toHaveText(`undoes: opened ${nodeOf("crates-server").name}`);
   await settled(page);
   await page.keyboard.press("Enter");
   await expect(block(page, "crates-server")).toBeVisible();
-  await expect(undoes(page)).toHaveText(`undoes: folded ${nodeOf("crates-server").name}`);
   // What a screen reader hears of a block: a button named by its face and how to open it, not
   // expanded, current while selected. A pointerless click on it while it's selected opens it (a
   // screen reader's browse mode sends Enter as one), and the open frame is expanded.
@@ -789,7 +831,6 @@ test("The keyboard: Tab lands on the changed column, arrows select the nearest p
   await server.dispatchEvent("click");
   const serverFrame = page.locator('[data-perf="frame"][data-id="crates-server"]');
   await expect(serverFrame).toBeVisible();
-  await expect(undoes(page)).toHaveText(`undoes: opened ${nodeOf("crates-server").name}`);
   await expect(serverFrame).toHaveAttribute("aria-expanded", "true");
   await expect(serverFrame).toHaveAttribute("aria-current", "true");
   await expect(serverFrame).toHaveAttribute("aria-label", /, Enter folds$/);
@@ -1007,7 +1048,7 @@ test("The legend: its rows match what's drawn, hover fades the rest, a click pin
   await expect(legend).toBeVisible();
 });
 
-test("Keys: zoom in, out, reset and fit; Backspace goes out one level; Escape clears the selection", async ({ context }) => {
+test("Keys: zoom in, out, reset and fit; Backspace goes up one crumb; Escape clears the selection", async ({ context }) => {
   const page = await signIn(context);
   await open(page);
   const zoom = page.locator('[data-perf="zoom-level"]');
@@ -1022,19 +1063,116 @@ test("Keys: zoom in, out, reset and fit; Backspace goes out one level; Escape cl
   await page.keyboard.press("f");
   await expect.poll(async () => Number((await zoom.textContent())!.replace("%", ""))).toBeLessThan(100);
   // The hint bar shows the canvas's keys while it has the focus.
-  await expect(page.locator('[data-perf="hints"]')).toContainText("Out one level");
+  await expect(page.locator('[data-perf="hints"]')).toContainText("Up one crumb");
 
-  // Backspace: the innermost open frame round the selection folds, and is selected.
+  // Backspace, up one crumb (#219 §3): from a part to its parent part, the frame round it folded,
+  // one entry for the fold and the pick.
+  const crumb = page.locator('[data-perf="crumbs"]');
   await block(page, "crates-server").dblclick();
   const kid = V2.nodes.find((n: Json) => n.parent === "crates-server");
   await settled(page);
   await block(page, kid.id).click();
   await expect.poll(() => selOf(page)).toBe(`part:${kid.id}`);
+  // The analysis can't fold (`unbacked`): no All purposes, the code view first.
+  await expect(crumb).toHaveText(`Code view › ${nodeOf("crates-server").name} › ${kid.name}`);
+  const entries = await page.evaluate(() => history.length);
   await page.keyboard.press("Backspace");
   await expect(block(page, "crates-server")).toBeVisible();
   await expect.poll(() => selOf(page)).toBe("part:crates-server");
+  await expect(crumb).toHaveText(`Code view › ${nodeOf("crates-server").name}`);
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+  // From a top-level part to the scope: nothing, in the code view.
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => selOf(page)).toBeNull();
+  await expect(crumb).toHaveText("Code view");
+  // Back undoes each: the part, then its child with its frame open again.
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe("part:crates-server");
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(`part:${kid.id}`);
+  await expect(item(page, "crates-server")).toHaveAttribute("data-perf", "frame");
+  await viewport(page).focus();
   await page.keyboard.press("Escape");
   await expect.poll(() => selOf(page)).toBeNull();
+});
+
+test("The crumb (#219 §3) for a part, a line, a group, a conflict and several parts; its scope crumbs set `at`; Backspace walks it up, purposes included", async ({ context }) => {
+  const page = await signIn(context);
+  const crumb = page.locator('[data-perf="crumbs"]');
+  const here = crumb.locator('[aria-current="location"]');
+  const at = () => param(page, "at");
+  // A line: its from-part's parents, then the line. Backspace goes to the scope.
+  const e = V2.edges.find((x: Json) => x.from === "crates-mirror-db.queries" && x.to === "store-mirrors");
+  await open(page, `?sel=line:${encodeURIComponent(e.id)}`);
+  await expect(crumb).toHaveText(`Code view › ${nodeOf("crates-mirror-db").name} › ${nodeOf(e.from).name} → ${nodeOf(e.to).name}`);
+  await viewport(page).focus();
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => selOf(page)).toBeNull();
+  // A group (a column): its name. Backspace goes to the scope.
+  await open(page, "?sel=group:column:changed");
+  const group = await panel(page).locator('[data-perf="group-panel"] h2').textContent();
+  await expect(crumb).toHaveText(`Code view › ${group}`);
+  await expect(here).toHaveText(group!);
+  await viewport(page).focus();
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => selOf(page)).toBeNull();
+  // Several parts: "N parts", no parents.
+  await open(page, "?sel=part:crates-server.src,crates-analysis");
+  await expect(crumb).toHaveText("Code view › 2 parts");
+
+  // An analysis that folds, with sub-purposes and conflicts (v1).
+  const p2 = await context.newPage();
+  await p2.setViewportSize({ width: 1500, height: 900 });
+  const v1 = await serve(p2, "v1");
+  const c2 = p2.locator('[data-perf="crumbs"]');
+  const sel2 = () => new URL(p2.url()).searchParams.get("sel");
+  const at2 = () => new URL(p2.url()).searchParams.get("at");
+  const go2 = async (search: string) => {
+    await p2.goto(VIEW + search);
+    await expect(p2.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  };
+  const sub = v1.purposes.find((x: Json) => x.parent);
+  const parent = v1.purposes.find((x: Json) => x.id === sub.parent);
+  // A conflict: its question, no parents.
+  const k = v1.conflicts[0];
+  await go2(`?sel=${k.id}`);
+  await expect(c2).toHaveText(`All purposes › ${bare(k.question)}`);
+  // A part under a sub-purpose's scope: the purpose chain, then its parents; the parent purpose's
+  // crumb stands on it (`at` and `sel`), All purposes on the PR.
+  const n = v1.nodes.find((x: Json) => x.id === sub.serves[0].node);
+  await go2(`?at=${sub.id}&sel=part:${n.id}`);
+  await expect(c2).toContainText(`All purposes › ${parent.name} › ${sub.name} ›`);
+  await expect(c2.locator('[aria-current="location"]')).toHaveText(n.name);
+  await c2.getByRole("button", { name: parent.name, exact: true }).click();
+  await expect.poll(sel2).toBe(parent.id);
+  expect(at2()).toBeNull();
+  await expect(c2).toHaveText(`All purposes › ${parent.name}`);
+  await p2.goBack();
+  await expect.poll(at2).toBe(sub.id);
+  // Code view, a scope crumb too: the code view with nothing focused.
+  await go2(`?at=code&sel=part:${n.id}`);
+  await c2.getByRole("button", { name: "Code view", exact: true }).click();
+  await expect.poll(sel2).toBeNull();
+  expect(at2()).toBe("code");
+  await expect(c2).toHaveText("All purposes › Code view");
+  // Backspace walks purposes: the sub-purpose, its parent, All purposes; each a new entry.
+  await go2(`?sel=${sub.id}`);
+  await expect(c2).toHaveText(`All purposes › ${parent.name} › ${sub.name}`);
+  await p2.locator('[data-perf="canvas-viewport"]').focus();
+  await p2.keyboard.press("Backspace");
+  await expect.poll(sel2).toBe(parent.id);
+  expect(at2()).toBeNull();
+  await expect(c2).toHaveText(`All purposes › ${parent.name}`);
+  await p2.keyboard.press("Backspace");
+  await expect.poll(sel2).toBeNull();
+  await expect(c2).toHaveText("All purposes");
+  // Nothing above All purposes.
+  await p2.keyboard.press("Backspace");
+  await p2.goBack();
+  await expect.poll(sel2).toBe(parent.id);
+  await p2.goBack();
+  await expect.poll(sel2).toBe(sub.id);
+  expect(at()).toBeNull();
 });
 
 test("Clicks: one selects, the background clears, a drag on the background pans, a drag from a block selects nothing", async ({ context }) => {

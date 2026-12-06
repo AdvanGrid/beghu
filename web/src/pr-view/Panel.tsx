@@ -29,7 +29,7 @@ import type { BuiltKind, Carried, CarriedCause, Edge, FacetAssignment, Node, Que
 import { claimCount, ClaimList, useEvidencePaths } from "./claims";
 import { standing, UNASSIGNED, UNKNOWN, UNSETTLED } from "./facets";
 import type { Model } from "./model";
-import { line, NavContext, part, selOf, useNav, type Nav } from "./nav";
+import { line, part, selOf, STEPS, useNav } from "./nav";
 import { hiddenBy, parseLines, type Sel } from "./state";
 import { ChangeWord, changeText, Cue, Fold, githubBlob, githubTree, Mark, Pick, Reveal, Ticks, ui, unticked } from "./ui";
 import { colors } from "../tokens.stylex";
@@ -39,17 +39,12 @@ import { ConflictWalk, DIRECTION, LineWalk, WHEN, PartWalk, PrWalk, PurposeWalk,
 import { createPanelTab, PanelTabContext } from "./PanelTabs";
 
 export function Panel(props: { note?: string; dismiss: () => void }) {
-  const outer = useNav();
-  // Every pick in the panel follows a link: the place it lands on offers the way back (`CameFrom`).
-  const nav: Nav = { ...outer, select: (to) => outer.select(to, true) };
   // The tab the reader chose, kept as they move from place to place (PanelTabs.tsx).
   const tab = createPanelTab();
   return (
-    <NavContext value={nav}>
-      <PanelTabContext value={tab}>
-        <PanelBody note={props.note} dismiss={props.dismiss} />
-      </PanelTabContext>
-    </NavContext>
+    <PanelTabContext value={tab}>
+      <PanelBody note={props.note} dismiss={props.dismiss} />
+    </PanelTabContext>
   );
 }
 
@@ -697,7 +692,6 @@ function Responsibilities(props: { n: Node }) {
                 }
                 aside={
                   <Show when={users().length > 0}>
-                    {/* Records no came-from on purpose: the stepper offers its own way back. */}
                     <button
                       type="button"
                       {...stylex.attrs(ui.pick, ui.muted, ui.small)}
@@ -1036,10 +1030,10 @@ function StepPanel(props: { scenario: string; n: number }) {
         <Ticks text={sc().title} /> · step {props.n} of {sc().steps.length}
       </p>
       <div {...stylex.attrs(ui.row, s.gap)}>
-        <button type="button" {...stylex.attrs(ui.button)} disabled={props.n <= 1} onClick={() => nav.select(step(props.n - 1))}>
+        <button type="button" {...stylex.attrs(ui.button)} disabled={props.n <= 1} onClick={() => nav.select(step(props.n - 1), STEPS)}>
           ← Previous
         </button>
-        <button type="button" {...stylex.attrs(ui.button)} disabled={props.n >= sc().steps.length} onClick={() => nav.select(step(props.n + 1))}>
+        <button type="button" {...stylex.attrs(ui.button)} disabled={props.n >= sc().steps.length} onClick={() => nav.select(step(props.n + 1), STEPS)}>
           Next →
         </button>
       </div>

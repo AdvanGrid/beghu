@@ -16,22 +16,38 @@
 // - The canvas (canvas/, slice 8) beside the panel, which follows the selection and is resizable
 //   as the issue panel is. The canvas's state (its opens and folds, the drawing) belongs to the
 //   body, so the panel reads the same drawing (canvas/store.ts).
-// - The tabs, Canvas and Path (#184): a switch is a history entry, and the panel never changes on
-//   one. Path is its own chunk, loaded the first time its tab is on; each tab stays mounted once
-//   shown, hidden while the other is on, so the canvas keeps its pan and zoom and Path its ✓
-//   marks. The canvas's entries carry `path=` only while Path has a trail worth restoring (a
-//   pick, or a root other than the selection's: path/trail.ts `trailParam`). The tabs follow
-//   the ARIA tabs pattern: one tab stop, the arrow keys (and Home, End) switching between them.
+// - The tabs, Canvas, Path (#184) and Order (#219 §5, the order of actions, once a lens): a switch
+//   is a history entry, and the panel never changes on one. Path and Order are chunks of their
+//   own, loaded the first time their tab is on. Canvas and Path stay mounted once shown, hidden
+//   while another is on, so the canvas keeps its pan and zoom and Path its ✓ marks; Order is
+//   mounted only while it's on, and the canvas's drawing isn't under it (they share the canvas's
+//   keys: canvas/Canvas.tsx), each one's working state in the canvas's store. A step picked from
+//   outside Order (the panel, a conflict, Path) switches to Order in the same entry; a cold link to
+//   a step with no `tab` stays on the canvas, and leaving Order keeps the step as the focus.
+//   `scenario` and `chapter` are written only under Order: leaving it (by a tab, a crumb or Back)
+//   and coming back by its tab brings back the ones it was last shown with. An old link's `lens=order` (state.ts) is rewritten
+//   in place of its entry. The canvas's entries carry `path=` only while Path has a trail worth restoring (a
+//   pick, or a root other than the focus's: path/trail.ts `trailParam`), and once Path has been
+//   shown a focus set elsewhere writes the trail's root out, so Path keeps it (#219 §6). The tabs
+//   follow the ARIA tabs pattern: one tab stop, the arrow keys (and Home, End) switching.
+// - Moving around (#219, nav.ts): the scope (`at`) and the focus (`sel`) are the URL's, forwarded
+//   to the analysis shown (forward.ts: an old link, a restored entry, Show it; one note when both
+//   name the same purpose). The history is one model at every width, nav.ts's table: each entry
+//   keeps, as it's left, the canvas's snapshot and Order's open pills (and on the phone the map's
+//   view and the drawer), and Back or Forward restores it with the focus, never pushing. A new
+//   entry drops what the entries after it kept (the browser has dropped them), and a page keeps
+//   the latest 200; one further back draws as after a reload. A move reads the focus and the
+//   scope through any write made earlier in its tick. The panel's "← ‹place›"
+//   (`Nav.came`) went: the browser's Back is that link. `depth` stays for the phone's ← Back.
+// - The crumb (#219 §3, Crumb.tsx): one row under the top bar's tabs, on every tab, the view's
+//   one way up (Scope › Focus); its scope crumbs (`Nav.scopeTo`) and a step's scenario and chapter
+//   (`Nav.order`) are new entries. On a phone it's the drawer's (phone/Phone.tsx).
 // - Below 720 px, the phone's view (#186, phone/Phone.tsx, its own chunk): one screen, the canvas
 //   as a map under a drawer holding Path's column (Elements) and the panel (Details), with its
 //   own top bar in place of this one. Width picks the layout: crossing 720 px swaps them, the
-//   selection and the settings kept. On the phone every step is a history entry (a pick, an open
-//   or fold, Open inside, Up, a jump to Details, a purpose fold), each keeping the canvas and the
-//   map as they were, so the phone's back gesture and its Back restore them; the settings still
-//   replace the current entry, as on desktop. Desktop's pushes are numbered steps too, so Back's
-//   count holds across widths. While the graph or the phone's chunk loads, or either fails (no
-//   analysis among them), a phone gets a bar with the way out, "← #‹n›" to the PR's panel
-//   (`PhoneStub`): the app's header isn't shown on a phone's view (Root.tsx).
+//   scope, the focus and the settings kept. While the graph or the phone's chunk loads, or
+//   either fails (no analysis among them), a phone gets a bar with the way out, "← #‹n›" to the
+//   PR's panel (`PhoneStub`): the app's header isn't shown on a phone's view (Root.tsx).
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, Errored, For, lazy, Loading, onSettled, refresh, Show, untrack, type Accessor } from "solid-js";
 import { revalidate, useLocation, useNavigate, type RouteSectionProps } from "@solidjs/router";
@@ -44,15 +60,17 @@ import { Failure, reloadOnce } from "../Root";
 import { ChunkFailed } from "../router";
 import { colors, fonts, media } from "../tokens.stylex";
 import { Analysed } from "./Analysed";
-import { Canvas } from "./canvas/Canvas";
+import { Canvas, OrderTab } from "./canvas/Canvas";
 import { CanvasContext, createCanvasStore, type Snapshot } from "./canvas/store";
 import { ClaimsProvider, createClaims } from "./claims";
-import { forward } from "./forward";
+import { CrumbRow } from "./Crumb";
+import { forward, forwardScope } from "./forward";
 import { outsideBoxFacet } from "./layout/graph";
 import { buildModel, type Model } from "./model";
-import { NavContext, type Nav } from "./nav";
+import { atParam, HISTORY, NavContext, part, pickScope, readScope, selOfScope, type History, type Nav } from "./nav";
 import { Panel } from "./Panel";
-import { parseSel, parseState, sameSel, selString, writeState, type Replacing, type Sel, type Tab } from "./state";
+import { rootOf, trailParam } from "./path/trail";
+import { parseState, sameScope, sameSel, scopeString, selString, writeState, type Replacing, type Scope, type Sel, type Tab, type ViewState } from "./state";
 import { ui } from "./ui";
 
 /** The phone's view (#186): its own chunk, loaded below 720 px. */
@@ -78,11 +96,11 @@ function createPhone(): Accessor<boolean> {
 }
 
 /**
- * The phone's steps (#186): each a browser history entry, keeping what the canvas and the map
- * showed before it for Back. The phone's map and drawer say what they keep (`keep`).
+ * The phone's steps (#186): each a browser history entry (nav.ts `entry`), keeping what the canvas
+ * and the map showed before it for Back. The phone's map and drawer say what they keep (`keep`).
  */
 export interface PhoneSteps {
-  /** Makes what follows (this tick) a step of its own, even if the URL doesn't change. */
+  /** Makes what follows (this tick) a step of its own, even if the URL doesn't change: `Nav.entry`. */
   step: () => void;
   /** Whether there's a step to go back to. */
   canBack: Accessor<boolean>;
@@ -90,9 +108,10 @@ export interface PhoneSteps {
   keep: (k: { snap: () => unknown; restore: (s: unknown) => void }) => () => void;
 }
 
-/** What one of the phone's entries kept: the canvas, and the map's own. */
+/** What a history entry kept: the canvas, Order's open pills, and on the phone the map's own. */
 interface Kept {
   canvas: Snapshot;
+  pills: ReadonlySet<string>;
   map?: unknown;
 }
 
@@ -120,12 +139,11 @@ function names(where: string, repo: string, number: number): boolean {
 
 /**
  * The view's history state: where its ← goes back to (the PR panel, with the list's view); the
- * entry's step (its number, and how many steps it is from where the view opened); and, when the
- * reader followed a link to it, where from (`sel` as the URL writes it, "" for the PR) and that
- * entry's depth. A step that keeps the selection (an open on the phone, a tab switch) keeps it;
- * a replace that moves the selection drops it.
+ * entry's number (`step`) and how many entries it is from where the view opened (`depth`, the
+ * phone's ← Back); and the run of steps it was made by, if it was (`stepping`: the next step of
+ * the same run replaces it, nav.ts).
  */
-type Back = { back?: string; step?: number; depth?: number; from?: { sel: string; depth: number } };
+type Back = { back?: string; step?: number; depth?: number; stepping?: string };
 
 export function PrView(props: RouteSectionProps) {
   /** The body's moves, once it's there: the tabs switch through them. */
@@ -268,9 +286,10 @@ function TabButton(props: { id: Tab; name: string; on: boolean; disabled: boolea
 const TABS: readonly { id: Tab; name: string }[] = [
   { id: "canvas", name: "Canvas" },
   { id: "path", name: "Path" },
+  { id: "order", name: "Order" },
 ];
 
-/** Canvas and Path: a switch is a history entry (none until the analysis is in, nor its panels: no `aria-controls` till then). */
+/** Canvas, Path and Order: a switch is a history entry (none until the analysis is in, nor its panels: no `aria-controls` till then). */
 function Tabs(props: { nav?: Nav }) {
   const on = (): Tab => (props.nav ? props.nav.state().tab : "canvas");
   /** The arrow keys, Home and End: the next, previous, first or last tab, on and focused. */
@@ -364,6 +383,9 @@ function NoAnalysisYet(props: { where: string; detail: Accessor<IssueDetail>; lo
   );
 }
 
+/** How many entries' snapshots a page keeps for Back. */
+const KEPT = 200;
+
 /** Below this width the panel goes under the canvas. */
 const NARROW = 900;
 /** The narrowest either side of the divider may be. */
@@ -398,14 +420,16 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   const claims = createClaims(() => model().g.claimsUrl);
   /** Boxes' default for outside systems in this analysis, which the URL leaves out. */
   const outside = createMemo(() => outsideBoxFacet(model().a.facets));
-  const st = createMemo(() => parseState(location.search, outside()));
+  // An entry pushed with the same URL (an open, a fold: nav.ts) leaves the state as it was.
+  const search = createMemo(() => location.search);
+  const st = createMemo(() => parseState(search(), outside()));
 
-  /** The analysis being left by Show it: the selection's place is kept against it. */
+  /** The analysis being left by Show it: the focus's and the scope's places are kept against it. */
   const [leaving, setLeaving] = createSignal<Model>();
   /**
-   * The forwarding note on screen, with the URL's `sel` it was made from and the one it forwarded
-   * to: it stays while the URL says either, and goes with the next pick, or when Back or Forward
-   * moves the URL's selection anywhere else.
+   * The forwarding note on screen, with the URL's `sel` and `at` it was made from and the ones it
+   * forwarded to: it stays while the URL says either, and goes with the next pick, or when Back or
+   * Forward moves the URL anywhere else.
    */
   const [note, setNote] = createSignal<{ text: string; from: string; to: string }>();
   /**
@@ -413,55 +437,67 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
    * detail, read again on the stream's `reset` (a push missed while the stream was down).
    */
   const [newer, setNewer] = createSignal<string>();
-  const urlSel = createMemo(() => {
-    const v = st().sel;
-    return v ? selString(v) : "";
-  });
-  createEffect(urlSel, (now) => {
+  /** The URL's focus and scope, as one string: what the note was made from. */
+  const placeKey = (sel: Sel | undefined, at: Scope | undefined) => `${sel ? selString(sel) : ""}\u0000${at ? scopeString(at) : ""}`;
+  const urlPlace = createMemo(() => placeKey(st().sel, st().at));
+  createEffect(urlPlace, (now) => {
     const n = untrack(note);
     if (n && now !== n.from && now !== n.to) setNote(undefined);
   });
 
   const forwarded = createMemo(() => forward(st().sel, model(), leaving()));
   const sel = createMemo(() => forwarded().sel, { equals: sameSel });
+  const forwardedAt = createMemo(() => forwardScope(st().at, model(), leaving()));
+  const scope = createMemo(() => readScope(forwardedAt().at, sel(), model()), { equals: sameScope });
 
-  // A selection this analysis doesn't have went where `carried` says: the URL says so too (in
-  // place of its entry), and the note says why.
-  createEffect(forwarded, (f) => {
-    untrack(() => {
-      const was = st().sel;
-      if (leaving()) setLeaving(undefined);
-      if (sameSel(was, f.sel)) return;
-      if (f.note) setNote({ text: f.note, from: was ? selString(was) : "", to: f.sel ? selString(f.sel) : "" });
-      go({ ...st(), sel: f.sel }, true);
-    });
-  });
+  // A focus or scope this analysis doesn't have went where `carried` says: the URL says so too
+  // (in place of its entry), and the note says why: one note when both name the same purpose.
+  createEffect(
+    () => [forwarded(), forwardedAt()] as const,
+    ([f, a]) => {
+      untrack(() => {
+        const was = st();
+        if (leaving()) setLeaving(undefined);
+        if (sameSel(was.sel, f.sel) && sameScope(was.at, a.at)) return;
+        const same = was.at?.kind === "purpose" && was.sel?.kind === "purpose" && was.sel.ids.length === 1 && was.sel.ids[0] === was.at.id;
+        const text = [f.note, same ? undefined : a.note].filter((x) => x !== undefined).join(" · ");
+        if (text) setNote({ text, from: placeKey(was.sel, was.at), to: placeKey(f.sel, a.at && atParam(a.at, f.sel, model())) });
+        go({ ...was, sel: f.sel, at: a.at }, HISTORY.setting);
+      });
+    },
+  );
 
-  // The phone's steps: the entry on screen (its step, as its history state has it), what each
-  // entry kept, and the step begun this tick: the URL's change that follows pushes its entry, or
-  // at the tick's end, if none does, it pushes the same URL (two writes in one tick, a push and a
-  // replace, would be one to the router).
+  // The history (nav.ts): the entry on screen (its step, as its history state has it), what each
+  // entry kept as it was left (the canvas's snapshot, and the phone's map's), and the entry begun
+  // this tick: the URL's change that follows pushes it, or at the tick's end, if none does, it
+  // pushes the same URL (two writes in one tick, a push and a replace, would be one to the
+  // router).
   let entry: Back = untrack(() => location.state) ?? {};
   let seq = Date.now();
   const kept = new Map<number, Kept>();
   let keeper: { snap: () => unknown; restore: (s: unknown) => void } | undefined;
-  /** The step begun this tick, its entry not pushed yet. */
+  /** The entry begun this tick, not pushed yet. */
   let pending: Back | undefined;
   const [depth, setDepth] = createSignal(entry.depth ?? 0);
   /** What the entry being left showed, for Back (or Forward) to it. */
-  const keep = () => kept.set(entry.step ?? 0, { canvas: untrack(() => canvas.snapshot()), map: keeper?.snap() });
+  const keep = () => kept.set(entry.step ?? 0, { canvas: untrack(() => canvas.snapshot()), pills: canvas.order.snapshot(), map: keeper?.snap() });
   /**
-   * A new entry for a step: kept what the one being left showed; its state, carrying the view's ←
-   * and where the reader came from (`go` drops or replaces it when the selection moves).
+   * A new entry: kept what the one being left showed; its state carries the view's ←. The entries
+   * after the one being left are gone from the browser's history (steps grow with time), and only
+   * the latest `KEPT` are kept: one further back draws its scope's kept drawing, as after a reload.
    */
-  const stepState = (): Back => {
+  const newEntry = (): Back => {
     keep();
-    entry = { back: untrack(() => location.state)?.back, step: ++seq, depth: (entry.depth ?? 0) + 1, from: entry.from };
+    const from = entry.step ?? 0;
+    for (const k of [...kept.keys()]) if (k > from) kept.delete(k);
+    if (kept.size > KEPT) for (const k of [...kept.keys()].sort((a, b) => a - b).slice(0, kept.size - KEPT)) kept.delete(k);
+    entry = { back: untrack(() => location.state)?.back, step: ++seq, depth: (entry.depth ?? 0) + 1 };
     setDepth(entry.depth!);
     return entry;
   };
-  // Back or Forward to another entry: what it kept, if this page made it. Before the canvas's
-  // store, so its own effects see the canvas as restored.
+  // Back or Forward to another entry: what it kept, if this page made it, never an entry of its
+  // own. Before the canvas's store, so its own effects see the canvas as restored. An entry with
+  // nothing kept (Back after a reload) draws its scope's kept drawing or start (canvas/store.ts).
   createEffect(
     () => location.state?.step ?? 0,
     (step) => {
@@ -471,47 +507,143 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
         entry = location.state ?? {};
         setDepth(entry.depth ?? 0);
         const k = kept.get(step);
-        if (!k || !props.phone()) return;
+        if (!k) return;
         canvas.restore(k.canvas);
+        canvas.order.restore(k.pills);
         keeper?.restore(k.map);
       });
     },
   );
 
-  const go = (next: ReturnType<typeof parseState>, replace: boolean, follow = false) => {
-    const url = location.pathname + writeState(next, untrack(outside));
-    const was = untrack(sel);
-    /** Where a new entry came from, given the one it's pushed after: a followed link's start, if it moved the selection. */
-    const from = (before: Back): Back["from"] => (sameSel(next.sel, was) ? before.from : follow ? { sel: was ? selString(was) : "", depth: before.depth ?? 0 } : undefined);
-    // On the phone, a step begun this tick pushes its entry with the URL's change.
-    if (untrack(props.phone) && pending) {
+  /** Path's tab has been on: it stays mounted (hidden under the canvas), keeping its ✓ marks. */
+  const [pathShown, setPathShown] = createSignal(false);
+
+  /**
+   * The state last written this tick: the URL's own shows it only once the write settles, so a
+   * second move in the same tick builds on this, not on the state the first replaced.
+   */
+  let written: ViewState | undefined;
+  const latest = () => written ?? st();
+  /** The focus and the scope as last written this tick (`latest`), else the URL's, forwarded. */
+  const selNow = () => (written ? written.sel : untrack(sel));
+  const scopeNow = () => (written ? readScope(written.at, written.sel, untrack(model)) : untrack(scope));
+  /** Writes `next` to the URL as `how` says (nav.ts `HISTORY`); `stepping` names a run of steps. */
+  const go = (next: ViewState, how: History, stepping?: string) => {
+    if (!written) queueMicrotask(() => (written = undefined));
+    written = next;
+    const url = location.pathname + writeState({ ...next, at: atParam(next.at, next.sel, untrack(model)) }, untrack(outside));
+    // An entry begun this tick pushes with the URL's change.
+    if (pending) {
       const st = pending;
       pending = undefined;
-      st.from = from({ from: st.from, depth: (st.depth ?? 1) - 1 });
       return navigate(url, { scroll: false, state: st });
     }
+    if (how === "stepping") how = stepping !== undefined && location.state?.stepping === stepping ? "replace" : "entry";
     if (url === location.pathname + location.search) return;
-    // A push is a step at any width, numbered, so Back's count holds when the width changes.
-    if (!replace) {
-      const f = from(entry);
-      const st = stepState();
-      st.from = f;
+    if (how === "entry") {
+      const st = newEntry();
+      if (stepping !== undefined) st.stepping = stepping;
       return navigate(url, { scroll: false, state: st });
     }
-    // A replace that moves the selection leaves where a link was followed from behind: every
-    // entry that keeps `from` showed the place it was followed to (`came`'s Back relies on it).
-    navigate(url, { replace, scroll: false, state: sameSel(next.sel, was) ? location.state : { ...location.state, from: undefined } });
+    navigate(url, { replace: true, scroll: false, state: location.state });
   };
-  const steps: PhoneSteps = {
-    step: () => {
+  /**
+   * A focus set outside Path, once Path has been shown, with no `path=`: the trail it shows (rooted
+   * at the focus being left) is written out, so Path keeps it rather than re-rooting (§6).
+   */
+  const keepTrail = (to: Sel | undefined): string | undefined => {
+    const now = latest();
+    if (now.path !== undefined || !untrack(pathShown)) return now.path;
+    const was = selNow();
+    return sameSel(was, to) ? undefined : trailParam({ root: rootOf(was), picks: [] }, to);
+  };
+  /** The tab a pick of `to` shows: Order for a step (#219 §5), in the pick's entry; else the tab on. */
+  const tabFor = (to: Sel | undefined, now: ViewState): ViewState => (to?.kind === "step" && now.tab !== "order" ? toTab(now, "order") : now);
+  /** Moves the focus to `to` and the scope to `at`. */
+  const focus = (to: Sel | undefined, at: Scope, how: History, stepping?: string) => {
+    setNote(undefined);
+    const now = latest();
+    if (sameSel(to, selNow()) && sameScope(at, scopeNow()) && tabFor(to, now) === now) return;
+    go({ ...tabFor(to, now), path: keepTrail(to), sel: to, at }, how, stepping);
+  };
+  /**
+   * What Order was left with (its scenario and open chapters, which the URL writes only under
+   * Order): coming back to its tab brings them back, however it was left (its tab, a step's
+   * crumb, Back).
+   */
+  let orderLeft: Pick<ViewState, "scenario" | "chapter"> = {};
+  createEffect(st, (now) => {
+    if (now.tab === "order") orderLeft = { scenario: now.scenario, chapter: now.chapter };
+  });
+  /** `now` on tab `tab`: leaving Order keeps its scenario and chapters for later, coming back restores them. */
+  const toTab = (now: ViewState, tab: Tab): ViewState => {
+    if (now.tab === "order") orderLeft = { scenario: now.scenario, chapter: now.chapter };
+    return tab === "order" ? { ...now, ...orderLeft, tab } : { ...now, tab };
+  };
+
+  const nav: Nav = {
+    state: st,
+    sel,
+    scope,
+    model,
+    select: (to, stepping) => focus(to, pickScope(to, scopeNow(), untrack(model), (s) => canvas.draws(s)), stepping === undefined ? HISTORY.focus : HISTORY.stepping, stepping),
+    clear: () => {
+      const at = scopeNow();
+      focus(selOfScope(at), at, HISTORY.focus);
+    },
+    scopeTo: (at) => focus(selOfScope(at), at, HISTORY.scope),
+    order: (scenario, k) => {
+      setNote(undefined);
+      const at = scopeNow();
+      const now = toTab(latest(), "order");
+      const first = untrack(model).a.scenarios[0]?.id;
+      const id = scenario === first ? undefined : scenario.replace(/^scenario:/, "");
+      // Only chapter `k` folded, of the ones open on the same scenario; else all folded.
+      const chapter = k === undefined || now.scenario !== id ? undefined : (now.chapter ?? "").split(",").filter((x) => x && x !== String(k + 1)).join(",") || undefined;
+      go({ ...now, scenario: id, chapter, sel: selOfScope(at), at }, HISTORY.focus);
+    },
+    codeView: (id) => focus(part(id), { kind: "code" }, HISTORY.scope),
+    rescope: (at) => {
+      // Not over a move made this tick: the canvas looks again once it lands.
+      if (!written && !sameScope(at, untrack(scope))) go({ ...st(), at }, HISTORY.setting);
+    },
+    tab: (tab: Tab) => {
+      const now = latest();
+      if (tab === now.tab) return;
+      // Path's trail, if it has one, rides along; back on Path, a focus it doesn't show leaves it as
+      // it is, offering to start there (path/Path.tsx).
+      go({ ...toTab(now, tab), at: scopeNow() }, HISTORY.tab);
+    },
+    walk: (path, to, replace = false) => {
+      setNote(undefined);
+      const at = pickScope(to, scopeNow(), untrack(model), (s) => canvas.draws(s));
+      go({ ...tabFor(to, latest()), path, sel: to, at }, replace ? HISTORY.setting : HISTORY.focus);
+    },
+    startPath: () => {
+      // The trail rooted at the focus (no `path=`), the scope kept: the focus isn't a pick.
+      setNote(undefined);
+      go({ ...latest(), at: scopeNow(), path: undefined }, HISTORY.startPath);
+    },
+    set: (key: Replacing, value: string | undefined) => go({ ...latest(), at: scopeNow(), [key]: value }, HISTORY.setting),
+    setAll: (values, push = false) => {
+      if ("sel" in values) setNote(undefined);
+      const at = scopeNow();
+      // No focus is the scope's own (a purpose's, the unclaimed parts'), as a background click's.
+      const sel = "sel" in values ? { sel: values.sel ?? selOfScope(at) } : {};
+      go({ ...latest(), at, ...values, ...sel }, push ? HISTORY.depth : HISTORY.setting);
+    },
+    entry: () => {
       if (pending) return;
-      const st = (pending = stepState());
+      const st = (pending = newEntry());
       queueMicrotask(() => {
         if (pending !== st) return;
         pending = undefined;
         navigate(location.pathname + location.search, { scroll: false, state: st });
       });
     },
+  };
+  const steps: PhoneSteps = {
+    step: nav.entry,
     canBack: () => depth() > 0,
     keep: (k) => {
       keeper = k;
@@ -520,57 +652,25 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
       };
     },
   };
-
-  const nav: Nav = {
-    state: st,
-    sel,
-    model,
-    select: (to: Sel | undefined, follow = false) => {
-      setNote(undefined);
-      if (sameSel(to, sel())) return;
-      go({ ...st(), sel: to }, false, follow);
-    },
-    tab: (tab: Tab) => {
-      const now = st();
-      if (tab === now.tab) return;
-      // Path's trail, if it has one, rides along; back on Path, it restarts at a selection the
-      // trail doesn't show (path/Path.tsx).
-      go({ ...now, tab }, false);
-    },
-    walk: (path, to, replace = false, follow = false) => {
-      setNote(undefined);
-      go({ ...st(), path, sel: to }, replace, follow);
-    },
-    set: (key: Replacing, value: string | undefined) => go({ ...st(), [key]: value }, true),
-    setAll: (values, push = false) => {
-      if ("sel" in values) setNote(undefined);
-      go({ ...st(), ...values }, !push);
-    },
-    came: () => {
-      const f = location.state?.from;
-      if (!f) return undefined;
-      // Forwarded as the URL's selection is (an old link, Show it), so it names where it lands.
-      const to = forward(parseSel(f.sel), model()).sel;
-      const d = location.state?.depth ?? 0;
-      // On the phone, the top bar's Back goes to the entry before: the panel doesn't offer it twice.
-      if (sameSel(to, sel()) || (d - f.depth === 1 && props.phone())) return undefined;
-      // Every entry since that one kept the selection (`go`), so it's the browser's Back, however
-      // many entries are between; a plain pick, recording no way back, if the count is off.
-      return { sel: to, back: () => (f.depth < d ? history.go(f.depth - d) : nav.select(to)) };
-    },
-  };
   onSettled(() => {
     props.onNav(nav);
     return () => props.onNav(undefined);
   });
   const onPath = () => st().tab === "path";
-  /** Path's tab has been on: it stays mounted (hidden under the canvas), keeping its ✓ marks. */
-  const [pathShown, setPathShown] = createSignal(false);
   createEffect(onPath, (on) => {
     if (on) setPathShown(true);
   });
 
   const canvas = createCanvasStore(nav, props.phone);
+
+  // A link from before Order was a tab (`lens=order`, read as `tab=order` or dropped: state.ts)
+  // says so in the URL too, in place of its entry.
+  createEffect(
+    () => new URLSearchParams(search()).get("lens") === "order",
+    (old) => {
+      if (old) untrack(() => go(latest(), HISTORY.setting));
+    },
+  );
 
   // An `analysis` push naming this PR with another analysis than the one shown: a newer upload.
   onSettled(() =>
@@ -640,6 +740,9 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     <NavContext value={nav}>
       <CanvasContext value={canvas}>
       <ClaimsProvider read={claims}>
+        <Show when={!props.phone()}>
+          <CrumbRow />
+        </Show>
         <div ref={row} {...stylex.attrs(s.body)} data-perf="view-body" data-analysis={model().g.id}>
           <Errored fallback={null}>
             <Loading fallback={null}>
@@ -676,8 +779,14 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
             </Errored>
           </Show>
           <Show when={!props.phone()}>
-          <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-canvas" aria-labelledby="pr-view-tab-canvas" hidden={onPath()}>
-            <Canvas shown={() => !onPath()} />
+          <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-canvas" aria-labelledby="pr-view-tab-canvas" hidden={st().tab !== "canvas"}>
+            <Canvas shown={() => st().tab === "canvas"} />
+          </div>
+          {/* Always there for its tab's `aria-controls`; Order itself only while its tab is on. */}
+          <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-order" aria-labelledby="pr-view-tab-order" hidden={st().tab !== "order"} data-perf="order-slot">
+            <Show when={st().tab === "order"}>
+              <OrderTab />
+            </Show>
           </div>
           {/* Always there for its tab's `aria-controls`; Path itself only once its tab has been on. */}
           <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-path" aria-labelledby="pr-view-tab-path" hidden={!onPath()} data-perf="path-slot">

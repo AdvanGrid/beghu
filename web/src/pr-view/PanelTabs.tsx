@@ -1,8 +1,9 @@
-// The panel's tabs: under a place's summary (its trail, title and walk), what the place holds,
-// split by kind, so the panel never reads as one long scroll. At the PR: Purposes · Conflicts ·
-// All changes · Description and coverage. At a purpose: Overview · Conflicts · Parts and lines.
-// At a part: Overview · Conflicts · Questions · Connections · Files. At a line: Overview ·
-// Conflicts · Questions and evidence.
+// The panel's tabs: under a place's summary (its kind line, title and walk; the way up is the
+// view's crumb since #219 §3, Crumb.tsx, above every tab), what the place holds, split by kind,
+// so the panel never reads as one long scroll. At the PR: Purposes · Conflicts · All changes ·
+// Description and coverage. At a purpose: Overview · Conflicts · Parts and lines. At a part:
+// Overview · Conflicts · Questions · Connections · Files. At a line: Overview · Conflicts ·
+// Questions and evidence.
 //
 // - The tab is the view's, not the place's: moving to another place keeps it, when that place has
 //   a tab of the same key with something in it (reading Conflicts, a click to a purpose shows the
@@ -10,8 +11,8 @@
 // - A tab with a count shows it; at 0 it's disabled, and Conflicts' count is the danger colour
 //   while there are any.
 // - Only the chosen tab's body is built.
-// - Keys as the view's own Canvas/Path tabs: ←/→ the previous or next enabled tab, Home and End
-//   the first and last, each chosen and focused.
+// - Keys as the view's own Canvas/Path/Order tabs: ←/→ the previous or next enabled tab, Home
+//   and End the first and last, each chosen and focused.
 import * as stylex from "@stylexjs/stylex";
 import { createContext, createMemo, createSignal, For, Show, untrack, useContext, type Accessor, type Element, type Setter } from "solid-js";
 import { colors } from "../tokens.stylex";

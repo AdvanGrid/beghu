@@ -1,47 +1,55 @@
 // The canvas's state, owned by the view's body so the panel reads the same drawing (the Group
-// panel's groups, what a hover on the panel lights): the settings from the URL, the canvas's own
-// opens and folds with their ← Back steps, the no-lines grid's toggle, and the scene laid out from
-// them. Opens and folds are the canvas's (never in the URL, slice 7): each is one Back step that
-// says what it undoes; Start over returns to the starting state (layout A, columns open, parts
-// folded); a selection's change opens down to it when it's inside a folded block (one Back step).
+// panel's groups, what a hover on the panel lights): the settings from the URL, the drawing (what
+// it draws and its opens and folds), the no-lines grid's toggle, and the scene laid out from them.
+// Opens and folds are never in the URL (slice 7): each (an open, a fold, Fold to groups, Start
+// over) is a history entry (#219, nav.ts), the canvas's snapshot kept with the entry it leaves,
+// so Back and Forward restore the drawing with the focus. A focus's change opens down to it when
+// it's inside a folded block, as part of the entry that made it (or of the entry restored, with
+// no snapshot of its own); restoring never makes an entry.
 //
-// The fold (#183): while the panel stands on the whole PR, a purpose or the unclaimed parts, the
-// canvas draws that place's fold plan (fold.ts), made once per place and lens; its opens and
-// folds lay over the plan, Start over returns to it, and standing on another place starts afresh
-// (a fresh Back history), as does another lens. Picking a part, a line or anything else keeps the
-// canvas as it is when the fold draws it. A pick of a part the fold draws only inside a rest
-// block, a folded group or a closed block (from the panel, a conflict, the next level, a cold
-// `?sel=part:…`) opens the fold down to it, one Back step: the blocks it sits in open, a group
+// What it draws comes only from the scope (#219, the URL's `at`, nav.ts): a place's fold plan
+// (fold.ts, made once per place and lens) at the PR, a purpose or the unclaimed parts, or layout
+// A in the code view (the fallback when the analysis can't fold, `unbacked`). Opens and folds lay
+// over the plan; Start over returns to it (layout A's start in the code view), dropping what the
+// scope kept. Each scope keeps its drawing (§4), per lens under a fold and once in the code view,
+// for the analysis shown and the life of the page: coming back to a scope or a lens by a new pick
+// (not Back, which restores its entry's snapshot) draws it as the reader left it, else from its
+// start, opened down to the focus. A pick of a part the fold draws only inside a rest block, a
+// folded group or a closed block opens the fold down to it: the blocks it sits in open, a group
 // holding one of them unfolds, and a part in a rest block is pulled out of it, a block of its own
-// in that frame. A pick of a line the fold doesn't draw does the same for its two ends. A part the
-// fold can't draw at all (one the lens leaves out, or inside a part outside the diff) is shown in
-// the code view instead, as "Code view at" does. "Code view at ‹part›" (or a double-click on a
-// part with nothing inside) leaves the fold for layout A opened down to that part; "← Back to
-// ‹place›" returns to the fold as it was, as does picking that place in the panel (another place
-// starts afresh). It starts on the PR's fold when the analysis has purposes, else in layout A
-// (the fallback, `unbacked`); the order lens (slice 11) keeps its own drawing.
+// in that frame. A pick of a line the fold doesn't draw does the same for its two ends. A part
+// the fold can't draw at all (one the lens leaves out, or inside a part outside the diff) moves
+// the scope to the code view (`draws`, nav.ts `pickScope`; a cold link's focus, in place of its
+// entry); a redraw never does (a lens, Show it, a scope's drawing opened down to the focus): the
+// focus stays the panel's, undrawn. Back keeps the drawing it leaves for its scope, as a pick
+// away does. The order of actions (slice 11), a tab of its own since #219 §5, keeps its working
+// state here too (`order`), so it outlives Order's chunk; the drawing waits as it was while
+// Order is on.
 //
-// On a phone (#186, below 720 px) the fold plan's budget is 8 blocks, and the PR starts folded to
-// groups in layout A, never on the PR's fold plan (nor when `unbacked`): standing on the PR again
-// returns there. Crossing 720 px (a phone turned, a window resized) starts the canvas afresh for
-// the selection only while it's still at its start for the width it was at; otherwise the
-// reader's opens and folds are kept, a fold on the plan it was drawn with (the mode's `budget`).
-// The phone's history keeps the canvas's state per browser history entry (`snapshot`, `restore`).
+// On a phone (#186, below 720 px) the fold plan's budget is 8 blocks, and the PR's scope draws
+// layout A folded to groups, never the PR's fold plan (nor when `unbacked`). Crossing 720 px (a
+// phone turned, a window resized) starts the canvas afresh for the scope only while it's still at
+// its start for the width it was at; otherwise the reader's opens and folds are kept, a fold on
+// the plan it was drawn with (the mode's `budget`), and the phone's drawing at the PR stays
+// layout A. Both are in each entry's snapshot, not the URL. A drawing is kept under its scope's
+// key at the width it's now at (the PR's is the lens's on desktop, one below 720 px), whether
+// it crossed or was restored from an entry made at the other width.
 //
-// Show it (a newer analysis) rebases the canvas onto it, with a fresh Back history: under the
-// fold, the new analysis's plan for the place (the PR's if the place went), with the reader's own
-// opens and closes of the old plan, and the parts a pick pulled out, that still name a part kept;
-// in layout A, the opens that still name a part. If the new analysis can't fold (`unbacked`), the canvas goes to layout A. Only the
-// shown analysis's plans are kept. What the panel lights goes with every change of the selection.
+// Show it (a newer analysis) rebases the drawing onto it: under the fold, the new analysis's plan
+// for the scope, with the reader's own opens and closes of the old plan, and the parts a pick
+// pulled out, that still name a part kept; in layout A, the opens that still name a part. The
+// scopes' kept drawings of the current lens are rebased the same way, other lenses' dropped, and
+// a snapshot taken before is rebased as it's restored. Only the shown analysis's plans are kept.
+// What the panel lights goes with every change of the focus.
 import { createContext, createEffect, createMemo, createSignal, onCleanup, untrack, useContext, type Accessor } from "solid-js";
 import type { Node } from "../../bindings/analysis";
 import { columnGroup } from "../layout/graph";
 import type { Layout } from "../layout/types";
 import type { Model } from "../model";
-import { part, type Nav } from "../nav";
+import { folds, part, type Nav } from "../nav";
 import { drawnFolders } from "../Panel";
-import { selString, type Sel } from "../state";
-import { placeOf, purposesOf, samePlace, selOfPlace, type Place } from "../purposes";
+import { selString, type Scope, type Sel } from "../state";
+import { purposesOf, samePlace, type Place } from "../purposes";
 import { createOrderState, type OrderState } from "../order/state";
 import { FOLD_BUDGET, isFoldOut, PHONE_FOLD_BUDGET, planOf, planState, type FoldInput, type FoldPlan } from "./fold";
 import { keyRows, type KeyRow } from "./key";
@@ -50,13 +58,6 @@ import { sameSettings, settingsOf, shownEdges, type Settings } from "./settings"
 
 export const START: CanvasState = { open: new Set(), folded: new Set() };
 
-/** One step ← Back undoes: the state before it, what it did, and the block it was about (it stays still going back). */
-export interface Step {
-  state: CanvasState;
-  what: string;
-  at?: string;
-}
-
 /** A glide under way: the drawing it leaves, the block that stays still, and its number. */
 export interface Glide {
   from: Scene;
@@ -64,35 +65,43 @@ export interface Glide {
   n: number;
 }
 
-/** What the canvas draws: a place's fold, or layout A (`from`: the fold it left by "Code view at", if it did). */
-/** The canvas's mode. A fold's `budget` is its plan's when it isn't the width's: a fold kept across 720 px. */
-export type Mode = { kind: "fold"; place: Place; budget?: number } | { kind: "code"; from?: Place };
+/**
+ * What the canvas draws: a place's fold (its `budget` the plan's when it isn't the width's: a fold
+ * kept across 720 px), layout A (the code view), or the phone's drawing of the PR's scope, layout
+ * A folded to groups (`groups`).
+ */
+export type Mode = { kind: "fold"; place: Place; budget?: number } | { kind: "code" } | { kind: "groups" };
 
 export interface CanvasStore {
   settings: Accessor<Settings>;
   mode: Accessor<Mode>;
-  /** Leaves the fold for layout A, opened down to `part` and with it selected (unless it is already: `select` false). */
-  codeView: (part: string, select?: boolean) => void;
-  /** Back from the code view to the fold it left, as it was. */
-  backToFold: () => void;
   state: Accessor<CanvasState>;
   scene: Accessor<Scene>;
-  history: Accessor<Step[]>;
   glide: Accessor<Glide | undefined>;
   endGlide: () => void;
   showLonely: Accessor<boolean>;
   setShowLonely: (on: boolean) => void;
-  /** Opens a part or unfolds a group, as a Back step. */
+  /** Opens a part or unfolds a group: a history entry. */
   open: (id: string, at?: string) => void;
-  /** Folds a frame, a box or a column, and whatever is open inside it, as a Back step. */
+  /** Folds a frame, a box or a column, and whatever is open inside it: a history entry. */
   fold: (id: string) => void;
+  /** Every group folded: a history entry. */
   foldToGroups: () => void;
-  back: () => void;
+  /** Back to the scope's start, dropping what it kept: a history entry. */
   startOver: () => void;
-  /** Whether Start over has nothing to do: the state is the start (the plan, under the fold) and there's no Back step. */
+  /** Whether Start over has nothing to do: the drawing is the scope's start for the width. */
   atStart: Accessor<boolean>;
-  /** Opens down to what `sel` names, if it's inside a folded block (under the fold, a rest block too): one Back step. Whether it did. */
-  openTo: (sel: Sel | undefined) => boolean;
+  /**
+   * Opens down to what `sel` names, if it's inside a folded block (under the fold, a rest block
+   * too), in the current entry. Whether it did, or (`rescope`: a pick or a cold link's focus, never
+   * a redraw for a lens, a scope or Show it) moved the scope to the code view, for a part the fold
+   * can't draw.
+   */
+  openTo: (sel: Sel | undefined, rescope?: boolean) => boolean;
+  /** Whether the drawing's fold draws `sel` (or can, opened down to it): what a pick needs to stay in the scope (nav.ts `pickScope`). */
+  draws: (sel: Sel) => boolean;
+  /** Runs `fn`'s opens and folds as part of the current history entry, not entries of their own (the phone's double tap). */
+  inEntry: (fn: () => void) => void;
   /** The legend's rows for the drawing on screen. */
   rows: Accessor<KeyRow[]>;
   /** What the panel lights on the canvas (a responsibility's users, a row, a conflict), or nothing; while stepping, the users stepped through. */
@@ -103,21 +112,22 @@ export interface CanvasStore {
   /** Selects user `at` of a responsibility (wrapping), stepping through them; undefined ends it. */
   step: (s: Stepping | undefined) => void;
   model: Accessor<Model>;
-  /** The order of actions lens's own working state (order/state.ts). */
+  /** The order of actions' own working state (order/state.ts): the Order tab's. */
   order: OrderState;
   /** Whether the view is the phone's (below 720 px). */
   phone: Accessor<boolean>;
-  /** What the canvas draws now, for a phone's history entry. */
+  /** What the canvas draws now, for the history entry being left. */
   snapshot: () => Snapshot;
-  /** Back to a phone's history entry, gliding there; the selection it was taken with is the URL's. */
+  /** Back (or Forward) to a history entry, gliding there; the focus it was taken with is the URL's. Never an entry of its own. */
   restore: (s: Snapshot) => void;
 }
 
-/** The canvas as one of the phone's history entries left it. */
+/** The canvas as a history entry left it: the drawing, the scope and lens it was kept under, and the analysis it was of. */
 export interface Snapshot {
   mode: Mode;
   state: CanvasState;
-  history: Step[];
+  key: string;
+  graph: string;
 }
 
 /** A responsibility's users being stepped through: its part, its ID, its users, and the one selected. */
@@ -188,6 +198,29 @@ export function useLight(): {
   };
 }
 
+/** The drawing on screen: what it draws, its opens and folds, and the scope (and lens) it's kept under (`keyOf`). */
+interface Drawing {
+  mode: Mode;
+  state: CanvasState;
+  key: string;
+}
+
+/** What a scope's drawing is kept under: the scope, and the lens under a fold (the code view's is one, whatever the lens). */
+function keyOf(sc: Scope, lens: string, phone: boolean): string {
+  if (sc.kind === "code") return "code";
+  if (sc.kind === "pr" && phone) return "pr\u0000groups";
+  return `${sc.kind === "purpose" ? `purpose\u0000${sc.id}` : sc.kind}\u0000${lens}`;
+}
+
+/** Key `key` at the width `phone` says: the PR's is the lens's on desktop, the phone's one drawing below 720 px (a snapshot taken at the other width). */
+function keyAt(key: string, lens: string, phone: boolean): string {
+  if (!key.startsWith("pr\u0000")) return key;
+  return phone ? "pr\u0000groups" : key.endsWith("\u0000groups") ? `pr\u0000${lens}` : key;
+}
+
+/** The lens a key was kept under, if a fold's. */
+const lensOfKey = (key: string) => (key === "code" || key.endsWith("\u0000groups") ? undefined : key.slice(key.lastIndexOf("\u0000") + 1));
+
 export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => false): CanvasStore {
   const model = () => nav.model();
   /** The fold plan's budget of blocks: the phone's, or the desktop's. */
@@ -195,24 +228,13 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
   // Equal settings are the same: a selection's change of the URL keeps the drawing as it is.
   const settings = createMemo(() => settingsOf(nav.state(), nav.model()), { equals: sameSettings });
   const purposes = createMemo(() => purposesOf(nav.model()));
-  /** Whether the analysis can fold at `pl`: it has purposes (unclaimed parts, for that place), and the lens isn't the order of actions. */
-  const folds = (pl: Place) => nav.state().lens !== "order" && (pl.kind === "unclaimed" ? model().a.unclaimed.length > 0 : purposes().tops.length > 0);
-  /** The mode the view starts in: the fold of the place the selection names, else the PR's, else layout A. */
-  const startMode = (ph = phone()): Mode => {
-    const pl = placeOf(nav.sel(), purposes()) ?? { kind: "pr" as const };
-    // The phone folds only at a purpose or the unclaimed parts: at the PR it starts folded to groups.
-    if (ph) return pl.kind !== "pr" && folds(pl) ? { kind: "fold", place: pl } : { kind: "code" };
-    return folds(pl) ? { kind: "fold", place: pl } : folds({ kind: "pr" }) ? { kind: "fold", place: { kind: "pr" } } : { kind: "code" };
-  };
+  /** What scope `sc` draws from the start, at a phone's width (`ph`) or not. */
+  const modeOf = (sc: Scope, ph = phone()): Mode => (sc.kind === "code" ? { kind: "code" } : ph && sc.kind === "pr" ? { kind: "groups" } : { kind: "fold", place: sc });
   /** Every group folded (the four columns, and the boxes they come out with): Fold to groups, and the phone's start. */
   const groupsFolded = (groups: Iterable<{ id: string; kind: string }>): CanvasState => ({
     open: new Set(),
     folded: new Set<string>([...COLUMNS.map(columnGroup), ...[...groups].filter((g) => g.kind !== "column").map((g) => g.id)]),
   });
-  // The mode and the state are derived from the graph (which may still be on its way) until the
-  // first change sets them.
-  const [modeSet, setMode] = createSignal<Mode>();
-  const mode = createMemo(() => modeSet() ?? startMode());
   // Each place's plan, made once per analysis, place and lens: only the shown analysis's are kept.
   const plans = new Map<string, { input: FoldInput; plan: FoldPlan }>();
   const planKey = (graph: string, lens: string, pl: Place, budget = budgetAt(phone())) => `${graph}\u0000${lens}\u0000${pl.kind === "purpose" ? pl.id : pl.kind}\u0000${budget}`;
@@ -233,20 +255,30 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
     }
     return x;
   };
-  /** The state mode `md` starts in, at a phone's width (`ph`) or not. */
+  /** The state mode `md` starts in, at a phone's width (`ph`) or not: the plan, or layout A's start (folded to groups on a phone). */
   const startState = (md: Mode, ph = phone()): CanvasState =>
-    md.kind === "fold"
-      ? planState(untrack(() => planFor(md.place, md.budget ?? budgetAt(ph))).plan)
-      : ph && md.from === undefined
-        ? groupsFolded(groupsOf(model(), settings()).groups.values())
-        : START;
+    md.kind === "fold" ? planState(untrack(() => planFor(md.place, md.budget ?? budgetAt(ph))).plan) : ph || md.kind === "groups" ? groupsFolded(groupsOf(model(), settings()).groups.values()) : START;
+
+  // The drawing follows the scope's start until the first change pins it. `cur` is the drawing as
+  // last set, which reads see at once (the signals' new values only show once the change settles).
+  const [modeSet, setMode] = createSignal<Mode>();
+  const mode = createMemo(() => modeSet() ?? modeOf(nav.scope()));
   const [stateSet, setState] = createSignal<CanvasState>();
   const state = createMemo(() => stateSet() ?? startState(mode()));
-  const [history, setHistory] = createSignal<Step[]>([]);
-  /** The selection a phone's history entry was restored with: the place it stands on is drawn as restored. */
-  let restoredAt: string | undefined;
-  /** The fold the code view left, kept as it was for ← Back to it. */
-  let left: { place: Place; state: CanvasState; history: Step[] } | undefined;
+  let cur: (Drawing & { graph: string }) | undefined;
+  const now = (): Drawing & { graph: string } =>
+    cur ?? untrack(() => ({ mode: mode(), state: state(), key: keyOf(nav.scope(), settings().lens, phone()), graph: model().g.id }));
+  /** Each scope's drawing as the reader left it (§4), by `keyOf`: of the shown analysis, for the life of the page. */
+  const kept = new Map<string, Drawing>();
+  /**
+   * A drawing set wholesale, until its scene is laid out: a scope's (`open`: then opened down to
+   * the focus) or a restored entry's (`keep`: drawn as it was). Till then nothing opens down
+   * against the scene on screen, which is the drawing being left.
+   */
+  let settling: "open" | "keep" | undefined;
+  /** The focus a restored entry was restored with: its drawing stays as the entry had it, not opened down to it again. */
+  let keptFor: string | undefined;
+
   const [showLonely, setShowLonely] = createSignal(false);
   const [glide, setGlide] = createSignal<Glide>();
   const [hovered, setLit] = createSignal<Lit | undefined>(undefined);
@@ -268,7 +300,8 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
     if (!st || !st.users.length) return setStepping(undefined);
     const at = ((st.at % st.users.length) + st.users.length) % st.users.length;
     setStepping({ ...st, at });
-    nav.select(part(st.users[at]!));
+    // The first user is a new entry, the rest replace it: Back leaves the stepping in one go.
+    nav.select(part(st.users[at]!), `used-by\u0000${st.owner}\u0000${st.resp}`);
   };
   let glides = 0;
   let last: Layout | undefined;
@@ -280,131 +313,136 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
     last = sc.layout;
     return sc;
   });
-  /** The state Start over returns to: the fold's plan, or layout A's start. */
-  const start = () => startState(untrack(mode));
-  /** Changes what the canvas draws, gliding from the drawing on screen. */
-  const switchTo = (md: Mode, st: CanvasState, h: Step[], at?: string) => {
-    setGlide({ from: untrack(scene), at, n: ++glides });
-    setMode(md);
-    setState(st);
-    setHistory(h);
-  };
-  // Standing on a place: its fold (afresh, or as the code view left it); anything else keeps the canvas.
-  createEffect(
-    () => [placeOf(nav.sel(), purposes()), nav.state().lens === "order"] as const,
-    ([pl, order]) => {
-      untrack(() => {
-        const md = mode();
-        // Pinned from here on: the start's mode and state no longer follow the selection.
-        if (modeSet() === undefined) {
-          setMode(md);
-          setState(state());
-        }
-        if (order) {
-          if (md.kind === "fold") switchTo({ kind: "code" }, START, []);
-          return;
-        }
-        // A phone's history entry restored: its canvas is drawn as it was, whatever place it's at.
-        const at = restoredAt;
-        restoredAt = undefined;
-        if (at !== undefined && at === selKey(nav.sel())) return;
-        // The phone at the PR: folded to groups, afresh unless the canvas is there already.
-        if (phone() && pl?.kind === "pr") {
-          if (md.kind === "code" && md.from === undefined) return;
-          left = undefined;
-          switchTo({ kind: "code" }, startState({ kind: "code" }), []);
-          return;
-        }
-        if (!pl || !folds(pl)) return;
-        if (md.kind === "fold" && samePlace(md.place, pl)) return;
-        if (md.kind === "code" && left && samePlace(left.place, pl)) {
-          const back = left;
-          left = undefined;
-          switchTo({ kind: "fold", place: back.place }, back.state, back.history);
-          return;
-        }
-        left = undefined;
-        switchTo({ kind: "fold", place: pl }, planState(planFor(pl).plan), []);
-      });
-    },
-  );
 
-  // Another lens under the fold: that lens's plan for the place, afresh (plans are per lens).
+  /** Draws `d`, gliding from the drawing on screen (`at`: the block that stays still); `settle`: a drawing set wholesale. */
+  const draw = (d: Drawing, at?: string, settle?: "open" | "keep") => {
+    const was = now();
+    cur = { ...d, graph: model().g.id };
+    if (was.mode === d.mode && was.state === d.state) return;
+    if (settle) settling = settle;
+    setGlide({ from: untrack(scene), at, n: ++glides });
+    setMode(d.mode);
+    setState(d.state);
+  };
+  /** Whether `d` is its scope's start at the width: nothing kept for it. */
+  const isStart = (d: Drawing, ph = phone()) => sameMode(d.mode, modeOf(untrack(nav.scope), ph)) && same(d.state, startState(d.mode, ph));
+  /** The drawing on screen kept for its scope, for a new pick of it later (none kept at its start). */
+  const remember = (d: Drawing = now()) => {
+    const atItsStart = !(d.mode.kind === "fold" && d.mode.budget !== undefined) && same(d.state, startState(d.mode));
+    if (atItsStart) kept.delete(d.key);
+    else kept.set(d.key, { mode: d.mode, state: d.state, key: d.key });
+  };
+  /** A change the reader made (an open, a fold): one history entry, unless it changes nothing. */
+  const change = (next: CanvasState, at?: string) => {
+    const d = now();
+    if (same(d.state, next)) return;
+    if (!quiet) nav.entry();
+    keptFor = undefined;
+    draw({ ...d, state: next }, at);
+  };
+  let quiet = false;
+
+  // The scope (or, under a fold, the lens) changing: its kept drawing, else its start, opened down
+  // to the focus. A restored entry set its own drawing first (its key the scope's already), and
+  // Show it rebases the drawing itself (below).
   createEffect(
-    () => settings().lens,
-    (lens, was) => {
-      if (was === undefined || lens === was) return;
+    () => [nav.scope(), settings().lens] as const,
+    ([sc, lens]) => {
       untrack(() => {
-        const md = mode();
-        if (md.kind === "fold") switchTo({ kind: "fold", place: md.place }, planState(planFor(md.place).plan), []);
+        const d = now();
+        if (!cur) {
+          // Pinned from here on: the start no longer follows the scope.
+          cur = d;
+          setMode(d.mode);
+          setState(d.state);
+        }
+        if (d.graph !== model().g.id) return;
+        const key = keyOf(sc, lens, phone());
+        if (key === d.key) return;
+        remember(d);
+        const k = kept.get(key);
+        const md = k?.mode ?? modeOf(sc);
+        keptFor = undefined;
+        draw({ mode: md, state: k?.state ?? startState(md), key }, undefined, "open");
       });
     },
   );
+  // A scope's drawing, laid out: opened down to the focus, in the same entry. Never to the code
+  // view: a lens or Show it redrawing the scope leaves a focus its fold can't draw in the panel
+  // (only a pick, or a cold link's focus, moves the scope).
+  createEffect(scene, () => {
+    const was = settling;
+    settling = undefined;
+    if (was === "open") untrack(() => store.openTo(nav.sel(), false));
+  });
 
   // Across 720 px: a canvas still at its start for the width it was at starts afresh for the
-  // selection, as a link would open it at this one. Otherwise the reader's place is kept: its opens
-  // and folds, and a fold the plan it was drawn with.
+  // scope, as a link would open it at this one. Otherwise the reader's place is kept: its opens
+  // and folds, and a fold the plan it was drawn with, kept under the key of the width it's now at
+  // (the PR's is the lens's on desktop, the phone's one drawing below 720 px).
   createEffect(phone, (on, was) => {
     if (was === undefined || on === was) return;
     untrack(() => {
-      const md = mode();
-      const wasStart = startMode(was);
-      const atStartThen = history().length === 0 && sameMode(md, wasStart) && same(state(), startState(md, was));
-      if (atStartThen) {
-        left = undefined;
-        const next = startMode(on);
-        switchTo(next, startState(next, on), []);
+      const d = now();
+      const sc = nav.scope(), key = keyOf(sc, settings().lens, on);
+      if (isStart(d, was)) {
+        const md = modeOf(sc, on);
+        draw({ mode: md, state: startState(md, on), key }, undefined, "open");
         return;
       }
-      if (md.kind === "fold" && md.budget === undefined) setMode({ ...md, budget: budgetAt(was) });
+      if (d.mode.kind === "fold" && d.mode.budget === undefined) draw({ ...d, mode: { ...d.mode, budget: budgetAt(was) }, key });
+      else cur = { ...d, key };
     });
   });
 
-  // Show it: the canvas rebased onto the newer analysis, with a fresh Back history.
+  /** The previous analysis's plans of the lens shown when Show it left it, for what's rebased onto the new one. */
+  let left: { graph: string; lens: string; plans: Map<string, FoldPlan> } | undefined;
+  /**
+   * Drawing `d` of analysis `was`, on the analysis shown: under the fold, the new plan for the same
+   * place with the reader's own opens and closes of the old plan, and the parts a pick pulled out,
+   * kept where they still name a part; in layout A, its opens that still name a part. Undefined
+   * when its place is gone (or no longer folds).
+   */
+  const rebase = (d: Drawing, was: string): Drawing | undefined => {
+    const m = model();
+    const named = (xs: Iterable<string>) => new Set([...xs].filter((x) => m.nodes.has(x)));
+    if (d.mode.kind !== "fold") return { ...d, state: { open: named(d.state.open), folded: d.state.folded } };
+    const pl = d.mode.place;
+    if (!folds(m, pl)) return undefined;
+    const plan = planFor(pl, d.mode.budget ?? budgetAt(phone())).plan;
+    const prev = left?.graph === was ? left.plans.get(planKey(was, left.lens, pl, d.mode.budget ?? budgetAt(phone()))) : undefined;
+    const opened = prev ? [...d.state.open].filter((x) => !prev.open.has(x) && m.nodes.has(x)) : [];
+    const closed = prev ? new Set([...prev.open].filter((x) => !d.state.open.has(x))) : new Set<string>();
+    const pulled = prev ? [...(d.state.pulled ?? [])].filter((x) => m.nodes.has(x)) : [];
+    const next: CanvasState = { open: new Set([...[...plan.open].filter((x) => !closed.has(x)), ...opened]), folded: new Set(plan.fold) };
+    return { ...d, state: pulled.length ? { ...next, pulled: new Set(pulled) } : next };
+  };
+
+  // Show it: the drawing and the kept ones rebased onto the newer analysis.
   createEffect(
     () => model().g.id,
     (id, was) => {
       if (was === undefined || id === was) return;
       untrack(() => {
-        const m = model(), lens = settings().lens;
-        const md = mode();
+        const lens = settings().lens;
         // The plans the old analysis made, before they're let go.
-        const previous = new Map([...plans].filter(([k]) => k.startsWith(`${was}\u0000${lens}\u0000`)).map(([k, v]) => [k, v.plan]));
-        const old = (pl: Place) => previous.get(planKey(was, lens, pl));
+        left = { graph: was, lens, plans: new Map([...plans].filter(([k]) => k.startsWith(`${was}\u0000${lens}\u0000`)).map(([k, v]) => [k, v.plan])) };
         for (const k of [...plans.keys()]) if (!k.startsWith(`${id}\u0000`)) plans.delete(k);
-        if (modeSet() === undefined) return; // still the start's: it follows the new analysis by itself
-        const exists = (pl: Place) => pl.kind !== "purpose" || purposes().byId.has(pl.id);
-        /**
-         * A fold's state on the new plan for `pl`: the reader's own opens and closes of `before`
-         * over `was`'s plan, and the parts a pick pulled out of a rest block, kept where they
-         * still name a part.
-         */
-        const rebase = (pl: Place, from: Place, before: CanvasState): CanvasState => {
-          const plan = planFor(pl).plan;
-          const prev = samePlace(pl, from) ? old(from) : undefined;
-          const opened = prev ? [...before.open].filter((x) => !prev.open.has(x) && m.nodes.has(x)) : [];
-          const closed = prev ? new Set([...prev.open].filter((x) => !before.open.has(x))) : new Set<string>();
-          const pulled = prev ? [...(before.pulled ?? [])].filter((x) => m.nodes.has(x)) : [];
-          const next: CanvasState = { open: new Set([...[...plan.open].filter((x) => !closed.has(x)), ...opened]), folded: new Set(plan.fold) };
-          return pulled.length ? { ...next, pulled: new Set(pulled) } : next;
-        };
-        /** Where a fold of `pl` goes: the same place, the PR's if it went, or none (the new analysis can't fold). */
-        const where = (pl: Place): Place | undefined => (exists(pl) && folds(pl) ? pl : folds({ kind: "pr" }) ? { kind: "pr" } : undefined);
-        if (md.kind === "fold") {
-          const sel = placeOf(nav.sel(), purposes());
-          const to = sel && folds(sel) ? sel : where(md.place);
-          left = undefined;
-          if (to) switchTo({ kind: "fold", place: to }, rebase(to, md.place, state()), []);
-          else switchTo({ kind: "code" }, START, []);
-          return;
+        for (const [k, d] of [...kept]) {
+          const l = lensOfKey(k);
+          const r = l === undefined || l === lens ? rebase(d, was) : undefined;
+          if (r) kept.set(k, r);
+          else kept.delete(k);
         }
-        // Layout A: its opens that still name a part; the fold it left, rebased too.
-        const s = state();
-        if (left) {
-          const to = where(left.place);
-          left = to && { place: to, state: rebase(to, left.place, left.state), history: [] };
-        }
-        switchTo({ kind: "code", from: left?.place }, { open: new Set([...s.open].filter((x) => m.nodes.has(x))), folded: s.folded }, []);
+        // The scope/lens effect above pinned the drawing (`cur`) when it first ran.
+        const d = now();
+        const sc = nav.scope(), key = keyOf(sc, lens, phone());
+        // The scope as forwarded: the same one rebased, else (it went) its kept drawing or start.
+        const r = key === d.key ? rebase(d, was) : undefined;
+        const k = r ?? kept.get(key);
+        const md = k?.mode ?? modeOf(sc);
+        keptFor = undefined;
+        draw({ mode: md, state: k?.state ?? startState(md), key }, undefined, "open");
       });
     },
   );
@@ -414,17 +452,6 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
     const at = sc.fold?.purpose;
     return keyRows(nav.model(), settings(), sc, at === undefined ? undefined : purposes().colour(at), phone());
   });
-  const name = (id: string) => {
-    const g = untrack(scene).groups.get(id);
-    return g ? g.title : model().name(id);
-  };
-  const step = (next: CanvasState, what: string, at?: string) => {
-    const before = untrack(state);
-    if (same(before, next)) return;
-    setHistory((h) => [...h, { state: before, what, at }]);
-    setGlide({ from: untrack(scene), at, n: ++glides });
-    setState(next);
-  };
   /** `s` without `id` open, nor any block inside it (in the analysis, or in the group's parts). */
   const without = (s: CanvasState, id: string): CanvasState => {
     const m = model();
@@ -433,36 +460,17 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
     return { ...s, open: new Set([...s.open].filter((x) => !inside(x))) };
   };
 
-  const atStart = createMemo(() => history().length === 0 && same(state(), untrack(() => startState(mode()))));
+  const atStart = createMemo(() => {
+    const md = modeOf(nav.scope());
+    return sameMode(mode(), md) && same(state(), untrack(() => startState(md)));
+  });
   const store: CanvasStore = {
     settings,
     mode,
     atStart,
-    codeView(id, select = true) {
-      const md = untrack(mode);
-      const m = model();
-      if (!m.nodes.has(id)) return;
-      if (md.kind === "fold") left = { place: md.place, state: untrack(state), history: untrack(history) };
-      const from = md.kind === "fold" ? md.place : md.from;
-      // Layout A opened down to the part: every block it sits in.
-      const sys = m.system?.id;
-      const open = new Set(m.ancestors(id).filter((x) => x !== sys));
-      switchTo({ kind: "code", from }, { open, folded: new Set() }, [], id);
-      if (select) nav.select(part(id));
-    },
-    backToFold() {
-      const md = untrack(mode);
-      if (md.kind !== "code" || !left) return;
-      const back = left;
-      left = undefined;
-      switchTo({ kind: "fold", place: back.place }, back.state, back.history);
-      const sel = selOfPlace(back.place);
-      nav.select(sel);
-    },
     state,
     scene,
     rows,
-    history,
     glide,
     endGlide: () => setGlide(undefined),
     showLonely,
@@ -474,86 +482,106 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
     step: stepTo,
     order: createOrderState(phone),
     open(id, at) {
-      const s = untrack(state);
+      const s = now().state;
       if (s.folded.has(id)) {
         const folded = new Set(s.folded);
         folded.delete(id);
         // A column opened after Fold to groups brings its boxes out folded.
-        step({ ...s, folded }, `opened ${name(id)}`, at ?? id);
+        change({ ...s, folded }, at ?? id);
         return;
       }
       if ((model().children.get(id) ?? []).length === 0 || s.open.has(id)) return;
-      step({ ...s, open: new Set([...s.open, id]) }, `opened ${name(id)}`, at ?? id);
+      change({ ...s, open: new Set([...s.open, id]) }, at ?? id);
     },
     fold(id) {
-      const s = untrack(state);
+      const s = now().state;
       const g = untrack(scene).groups.get(id);
       if (g) {
         const next = without(s, id);
-        step({ ...next, folded: new Set([...next.folded, id]) }, `folded ${g.title}`, id);
+        change({ ...next, folded: new Set([...next.folded, id]) }, id);
         return;
       }
       if (!s.open.has(id)) return;
-      step(without(s, id), `folded ${model().name(id)}`, id);
+      change(without(s, id), id);
     },
     foldToGroups() {
       // The four columns folded; their boxes come out folded when a column opens. Like the
       // reader's opens, the parts a pick pulled out go: each back in its rest block, so a column
       // or frame opened after it draws what the plan does (a pick pulls it out again).
-      step(groupsFolded(untrack(scene).groups.values()), "folded to groups");
-    },
-    phone,
-    snapshot: () => untrack(() => ({ mode: mode(), state: state(), history: history() })),
-    restore(snap) {
-      // The place effect, if the selection moved with it, leaves the restored canvas alone; a
-      // restore that kept the selection mustn't hold a later pick of it back.
-      const at = (restoredAt = selKey(untrack(nav.sel)));
-      queueMicrotask(() => {
-        if (restoredAt === at) restoredAt = undefined;
-      });
-      if (snap.mode.kind === "fold") left = undefined;
-      if (untrack(mode) === snap.mode && same(untrack(state), snap.state)) return void setHistory(snap.history);
-      switchTo(snap.mode, snap.state, snap.history);
-    },
-    back() {
-      const h = untrack(history);
-      const last = h.at(-1);
-      if (!last) return;
-      setHistory(h.slice(0, -1));
-      // The block the step was about stays still, and comes into view once the glide lands.
-      setGlide({ from: untrack(scene), at: last.at, n: ++glides });
-      setState(last.state);
+      change(groupsFolded(untrack(scene).groups.values()));
     },
     startOver() {
-      const h = untrack(history);
-      const to = start();
-      if (same(untrack(state), to) && h.length === 0) return;
-      setHistory([]);
-      // The first step's block stays still: the one the reader started from.
-      setGlide({ from: untrack(scene), at: h[0]?.at, n: ++glides });
-      setState(to);
+      const d = now();
+      const sc = untrack(nav.scope);
+      const md = modeOf(sc);
+      const to = startState(md);
+      const key = keyOf(sc, untrack(settings).lens, phone());
+      kept.delete(d.key);
+      kept.delete(key);
+      if (sameMode(d.mode, md) && same(d.state, to)) return;
+      if (!quiet) nav.entry();
+      draw({ mode: md, state: to, key });
     },
-    openTo(sel) {
-      if (untrack(mode).kind === "fold") {
+    inEntry(fn) {
+      const was = quiet;
+      quiet = true;
+      try {
+        fn();
+      } finally {
+        quiet = was;
+      }
+    },
+    phone,
+    snapshot: () => {
+      const d = now();
+      return { mode: d.mode, state: d.state, key: d.key, graph: d.graph };
+    },
+    restore(snap) {
+      // The drawing being left is kept for its scope, as a pick away from it keeps it (§4). A
+      // snapshot taken before Show it, rebased as the kept drawings were; the drawing it holds
+      // becomes its scope's kept one too.
+      const was = now();
+      if (was.graph === model().g.id) remember(was);
+      const d = snap.graph === model().g.id ? snap : rebase(snap, snap.graph);
+      if (!d) return;
+      draw({ mode: d.mode, state: d.state, key: keyAt(d.key, untrack(settings).lens, phone()) }, undefined, "keep");
+      keptFor = selKey(untrack(nav.sel));
+      remember(now());
+    },
+    openTo(sel, rescope = true) {
+      // A drawing set wholesale this tick isn't laid out yet: a scope's opens down once it is.
+      if (settling) return false;
+      if (keptFor !== undefined) {
+        if (keptFor === selKey(sel)) return false;
+        keptFor = undefined;
+      }
+      const d = now();
+      if (d.mode.kind === "fold") {
         const need = pulls(model(), untrack(scene), sel);
         if (!need) return false;
         if ("code" in need) {
-          store.codeView(need.code, false);
+          if (!rescope) return false;
+          nav.rescope({ kind: "code" });
           return true;
         }
-        const s = untrack(state);
+        const s = d.state;
         const next = { open: new Set([...s.open, ...need.open]), folded: new Set([...s.folded].filter((x) => !need.unfold.has(x))), pulled: new Set([...(s.pulled ?? []), ...need.pull]) };
         if (same(s, next)) return false;
-        step(next, `opened down to ${need.name}`);
+        draw({ ...d, state: next });
         return true;
       }
-      const need = openings(model(), untrack(scene), sel, untrack(state).folded, groupsOf(model(), untrack(settings)).groups);
+      const need = openings(model(), untrack(scene), sel, d.state.folded, groupsOf(model(), untrack(settings)).groups);
       if (!need) return false;
-      const s = untrack(state);
+      const s = d.state;
       const next = { open: new Set([...s.open, ...need.open]), folded: new Set([...s.folded].filter((x) => !need.unfold.has(x))) };
       if (same(s, next)) return false;
-      step(next, `opened down to ${need.name}`);
+      draw({ ...d, state: next });
       return true;
+    },
+    draws(sel) {
+      if (now().mode.kind !== "fold") return true;
+      const need = pulls(model(), untrack(scene), sel);
+      return !(need && "code" in need);
     },
   };
   return store;
@@ -564,7 +592,7 @@ const selKey = (s: Sel | undefined) => (s ? selString(s) : "");
 /** Whether two modes draw the same way: the same kind, at the same place, a fold on the same plan. */
 function sameMode(a: Mode, b: Mode): boolean {
   if (a.kind === "fold") return b.kind === "fold" && samePlace(a.place, b.place) && a.budget === b.budget;
-  return b.kind === "code" && (a.from === undefined ? b.from === undefined : b.from !== undefined && samePlace(a.from, b.from));
+  return a.kind === b.kind;
 }
 
 function same(a: CanvasState, b: CanvasState): boolean {

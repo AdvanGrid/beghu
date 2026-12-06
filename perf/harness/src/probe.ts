@@ -20,7 +20,11 @@ export type Check =
   | { kind: "comment"; text: string }
   /** The PR view's canvas has drawn the analysis (`data-drawn`), with blocks on it. */
   | { kind: "drawing"; analysis?: string }
-  /** The canvas's glide `n` has started: the frame it starts in. */
+  /**
+   * The canvas's glide `n` (or a later one) has started: the frame it starts in. A move can start
+   * two in one task (a scope's drawing, then its open-down to the focus, #219), and the frame shows
+   * only the last.
+   */
   | { kind: "glide"; n: number };
 
 declare global {
@@ -90,7 +94,7 @@ export function probe(initial: Check | null): void {
       return v.querySelector('[data-perf="block"]:not([hidden] *)') !== null;
     },
     glide(c: { n: number }) {
-      return document.querySelector<HTMLElement>('[data-perf="canvas-viewport"]')?.dataset.glide === String(c.n);
+      return Number(document.querySelector<HTMLElement>('[data-perf="canvas-viewport"]')?.dataset.glide ?? 0) >= c.n;
     },
   } as const;
 

@@ -1,5 +1,6 @@
-// The order of actions lens's URL values and the zoom levels' picker, for its own chunk
-// (Order.tsx) alone: nothing in the view's chunk imports them (see Kit in Order.tsx).
+// The order of actions' URL values (written only under its tab, `tab=order`, #219) and the zoom
+// levels' picker, for its own chunk (Order.tsx) alone: nothing in the view's chunk imports them
+// (see Kit in Order.tsx).
 //
 // `scenario` names a scenario without its `scenario:` prefix, as `sel=step:` does; `chapter` lists
 // the open chapters, 1-based (`chapter=1,3`).
