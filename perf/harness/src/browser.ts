@@ -760,7 +760,7 @@ function prViewProbes(c: BrowserCtx): Probe[] {
         await sleep(QUIET_MS);
         const n = Number((await page.locator('[data-perf="canvas-viewport"]').getAttribute("data-glide")) ?? 0) + 1;
         const r = await act(page, { kind: "glide", n }, () => go.click());
-        if (!(await page.locator('[data-perf="back-to-fold"]').count())) throw new Error("browser.pr-codeview-3x: the code view didn't open");
+        if (new URL(page.url()).searchParams.get("at") !== "code") throw new Error("browser.pr-codeview-3x: the code view didn't open");
         return { values: { "browser.pr-codeview-3x.ms": r.ms } };
       } finally {
         await page.close();
