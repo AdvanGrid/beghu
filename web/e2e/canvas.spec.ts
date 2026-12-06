@@ -219,8 +219,8 @@ test("Each lens draws its own lines and parts", async ({ context }) => {
   await expect(page.locator("[data-item][data-faded]").first()).toBeVisible();
   await expect(page.locator('[data-perf="legend-row"][data-row="faded"]')).toContainText("Faded: not on a line that crosses a boundary");
 
-  // Order of actions is listed and can be picked (order.spec.ts reads it).
-  await expect(page.locator('[data-perf="picker-lens"] option[value="order"]')).toHaveJSProperty("disabled", false);
+  // The order of actions isn't a lens: it's the Order tab (#219, order.spec.ts reads it).
+  await expect(page.locator('[data-perf="picker-lens"] option[value="order"]')).toHaveCount(0);
 });
 
 test("Show: the change and what it connects to, and changed parts only", async ({ context }) => {

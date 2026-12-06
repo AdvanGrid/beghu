@@ -53,9 +53,11 @@
 // so the canvas's keys work. The map marks how it took its last tap (`data-tapped`: `touch`,
 // or `click` from a browser's click), for the tests.
 //
-// Under the order of actions lens (#185) the Canvas tab draws the scenarios' sequence view
-// (order/Order.tsx, its own chunk, loaded when the lens is picked) under the same toolbar, in the
-// drawing's place; the canvas's state waits in its store, as it was.
+// The order of actions (#185, order/Order.tsx, its own chunk) is a tab of its own since #219 §5,
+// Order, with its own bar and no canvas toolbar: `OrderTab` loads it, for the view's tab panel
+// (View.tsx) and, on a phone, for the map's place while the drawer's Map switch says "Order of
+// actions". While it's shown the drawing isn't mounted (the two share the `canvas` keys' area);
+// the canvas's state waits in its store, as it was.
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createProjection, createSignal, Errored, For, lazy, Loading, onCleanup, onSettled, Show, untrack, type Accessor, type Element } from "solid-js";
 import { ChunkFailed } from "../../router";
@@ -70,7 +72,7 @@ import { part, useNav } from "../nav";
 import type { Sel } from "../state";
 import { Cards, DrawnAs, Placed, type Hover } from "./Cards";
 import type { Kit } from "../order/Order";
-import { scenarioOf, stepWhen } from "../order/state";
+import { scenarioOf, scenarioWhen, stepWhen } from "../order/state";
 import { Legend, useKeyRows } from "./Legend";
 import { changeKey, faceOf, fillOf, kindWord, ringsOf, sizeLine, titleOf, CHANGE_WORD, type ChangeKey, type Face } from "./look";
 import { arrow, countAt, rounded, tipOf } from "./paths";
@@ -177,7 +179,7 @@ interface Looks {
 }
 
 /**
- * The order of actions lens: its own chunk, loaded when the lens is picked. It takes what it uses
+ * The order of actions: its own chunk, loaded the first time its tab is on. It takes what it uses
  * of the view's chunk as one `kit` (order/Order.tsx `Kit`), never importing it back.
  */
 const Order = lazy(
@@ -189,34 +191,40 @@ const Order = lazy(
 );
 
 /**
- * The Canvas tab: the canvas's drawing, or under the order of actions lens, the sequence view.
- * `shown`: whether its tab is on (Path's hides it, keeping its pan, zoom and drawing).
+ * The Canvas tab's drawing. `shown`: whether its tab is on (Path's hides it, keeping its pan, zoom
+ * and drawing). Under the Order tab it isn't mounted; on a phone (`map`) Order draws in its place.
  */
 export function Canvas(props: { shown?: () => boolean; map?: MapHooks }) {
   const nav = useNav();
-  const kit: Kit = { nav, canvas: useCanvas(), Legend, Placed, DrawnAs, changeKey, kindWord, sizeLine, scenarioOf, stepWhen, Ticks, unticked };
   return (
-    <Show when={nav.state().lens === "order"} fallback={<Drawing shown={props.shown} map={props.map} />}>
-      <div {...stylex.attrs(s.canvas)} data-perf="canvas">
-        <Show when={!props.map}>
-          <Toolbar />
-        </Show>
-        <Errored
-          fallback={(_err, reset) => (
-            <p {...stylex.attrs(ui.p, ui.muted, s.orderFailed)} role="alert" data-perf="order-failed">
-              Couldn't load the order of actions ·{" "}
-              <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={reset}>
-                Retry
-              </button>
-            </p>
-          )}
-        >
-          <Loading fallback={<div {...stylex.attrs(s.orderLoading)} aria-busy="true" data-perf="order-loading" />}>
-            <Order kit={kit} />
-          </Loading>
-        </Errored>
-      </div>
+    <Show when={nav.state().tab === "order"} fallback={<Drawing shown={props.shown} map={props.map} />}>
+      <Show when={props.map}>
+        <OrderTab />
+      </Show>
     </Show>
+  );
+}
+
+/** The order of actions (order/Order.tsx), loading its chunk: the Order tab's panel, and the phone's map's place. */
+export function OrderTab() {
+  const kit: Kit = { nav: useNav(), canvas: useCanvas(), Legend, Placed, DrawnAs, changeKey, kindWord, sizeLine, scenarioOf, scenarioWhen, stepWhen, Ticks, unticked };
+  return (
+    <div {...stylex.attrs(s.canvas)} data-perf="order-tab">
+      <Errored
+        fallback={(_err, reset) => (
+          <p {...stylex.attrs(ui.p, ui.muted, s.orderFailed)} role="alert" data-perf="order-failed">
+            Couldn't load the order of actions ·{" "}
+            <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent)} onClick={reset}>
+              Retry
+            </button>
+          </p>
+        )}
+      >
+        <Loading fallback={<div {...stylex.attrs(s.orderLoading)} aria-busy="true" data-perf="order-loading" />}>
+          <Order kit={kit} />
+        </Loading>
+      </Errored>
+    </div>
   );
 }
 
@@ -1381,7 +1389,7 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
       ro.disconnect();
       viewport.removeEventListener("wheel", onWheel);
       viewport.removeEventListener("gesturestart", noGesture);
-      // The map's picks under the order lens don't act on a drawing that's gone.
+      // The map's picks under the Order tab don't act on a drawing that's gone.
       map?.bind(undefined);
     };
   });

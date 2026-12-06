@@ -16,10 +16,12 @@
 //   something to start over from (an open, a fold, anything the map isn't at its start for this
 //   place), so Start over is never a trip back to the PR away. At the start its button is
 //   disabled, saying why.
-// - Under the order of actions lens the map draws the scenarios, not the blocks: what acts on the
-//   blocks' drawing goes (the PR's blocks, "Open it on the map" and "Fold it on the map", Open
-//   inside), leaving the picks (which the Details tab follows) and View, where the lens changes
-//   back.
+// - "View" starts with the map's switch, "Map: Blocks | Order of actions" (#219 §5: the phone's
+//   stand-in for the desktop's Canvas and Order tabs), setting `tab`, a new history entry. Under
+//   the order of actions the map draws the scenarios, not the blocks: what acts on the blocks'
+//   drawing goes (the PR's blocks, "Open it on the map" and "Fold it on the map", Open inside, and
+//   View's toolbar and Start over), leaving the picks (which the Details tab follows) and the
+//   switch back.
 import * as stylex from "@stylexjs/stylex";
 import { createMemo, createSignal, Errored, For, Loading, Match, Show, Switch, type Accessor } from "solid-js";
 import type { Edge } from "../../bindings/analysis";
@@ -101,7 +103,7 @@ export function Elements(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail:
   const sub = () => props.ctl.subject();
   const c = useCanvas();
   const view = () => <ViewSection ctl={props.ctl} graph={props.graph} detail={props.detail} Analysed={props.Analysed} />;
-  const order = () => nav.state().lens === "order";
+  const order = () => nav.state().tab === "order";
   /** View under any other list, while there's something to start over from. */
   const viewIfMoved = () => <Show when={!c.atStart()}>{view()}</Show>;
   return (
@@ -248,7 +250,7 @@ function Rows(props: { ctl: PhoneCtl; rows: readonly Row[]; toggle: (key: string
 /** A block: a group's parts, or an open part's inside; its lines to other blocks; fold or open it on the map. */
 function BlockList(props: { ctl: PhoneCtl; id: string; inside: boolean }) {
   const nav = useNav();
-  const order = () => nav.state().lens === "order";
+  const order = () => nav.state().tab === "order";
   const c = useCanvas();
   const m = () => nav.model();
   const group = () => (props.inside ? undefined : c.scene().groups.get(props.id));
@@ -355,7 +357,7 @@ function PartList(props: { ctl: PhoneCtl; id: string }) {
               <button type="button" {...stylex.attrs(s.button)} data-perf="phone-details" onClick={() => props.ctl.details(part(props.id))}>
                 Details
               </button>
-              <Show when={inside() && nav.state().lens !== "order"}>
+              <Show when={inside() && nav.state().tab !== "order"}>
                 <button type="button" {...stylex.attrs(s.button)} data-perf="phone-open-inside" onClick={() => props.ctl.openInside(props.id)}>
                   Open inside ({inside()} {inside() === 1 ? "part" : "parts"})
                 </button>
@@ -435,15 +437,31 @@ function Chip(props: { ctl: PhoneCtl; line: PLine }) {
   );
 }
 
-/** "View": the canvas's toolbar (lens, Show, Colour by, Boxes, Outlines, the Lines menu), Start over (disabled at the start, saying why), and when the analysis was made. */
+/**
+ * "View": the map's switch (Blocks or the order of actions: `tab`); under Blocks the canvas's
+ * toolbar (lens, Show, Colour by, Boxes, Outlines, the Lines menu) and Start over (disabled at the
+ * start, saying why); and when the analysis was made.
+ */
 function ViewSection(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail: Accessor<IssueDetail>; Analysed: typeof Analysed }) {
+  const nav = useNav();
   const c = useCanvas();
+  const order = () => nav.state().tab === "order";
   return (
     <>
       <div {...stylex.attrs(s.section)} data-perf="phone-view">
         View
       </div>
       <div {...stylex.attrs(s.view)}>
+        <div {...stylex.attrs(s.mapSwitch)} role="group" aria-label="Map" data-perf="phone-map">
+          <span {...stylex.attrs(s.kind, s.mapLabel)}>Map</span>
+          <button type="button" {...stylex.attrs(s.seg, nav.state().tab !== "order" && s.segOn)} aria-pressed={order() ? "false" : "true"} data-perf="phone-map-blocks" onClick={() => nav.tab("canvas")}>
+            Blocks
+          </button>
+          <button type="button" {...stylex.attrs(s.seg, nav.state().tab === "order" && s.segOn)} aria-pressed={order() ? "true" : "false"} data-perf="phone-map-order" onClick={() => nav.tab("order")}>
+            Order of actions
+          </button>
+        </div>
+        <Show when={!order()}>
         <Toolbar />
         <div {...stylex.attrs(s.actions, s.viewActions)}>
           <button
@@ -462,6 +480,7 @@ function ViewSection(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail: Acc
             </span>
           </Show>
         </div>
+        </Show>
         <div {...stylex.attrs(s.analysed)}>
           <Errored fallback={null}>
             <Loading fallback={null}>
@@ -578,6 +597,24 @@ const s = stylex.create({
   note: { paddingBlock: 8, paddingInline: 14, color: colors.muted, fontSize: 12.5 },
   noteButton: { borderWidth: 0, backgroundColor: "transparent", cursor: "pointer", fontFamily: fonts.ui, textAlign: "start", width: "100%" },
   view: { gap: 8, display: "flex", flexDirection: "column" },
+  mapSwitch: { gap: 0, paddingInline: 14, alignItems: "center", display: "flex", flexWrap: "wrap" },
+  seg: {
+    borderColor: colors.line,
+    borderStyle: "solid",
+    borderWidth: 1,
+    paddingBlock: 6,
+    paddingInline: 12,
+    backgroundColor: colors.bg,
+    color: colors.muted,
+    cursor: "pointer",
+    fontFamily: fonts.ui,
+    fontSize: 13,
+    fontWeight: 600,
+    marginInlineStart: -1,
+    minHeight: 36,
+  },
+  segOn: { backgroundColor: colors.selected, color: colors.fg },
+  mapLabel: { marginInlineEnd: 10 },
   analysed: { gap: 8, paddingInline: 14, alignItems: "center", display: "flex", flexWrap: "wrap", marginTop: 4 },
 });
 

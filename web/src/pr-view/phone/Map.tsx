@@ -12,9 +12,10 @@
 //   Each waits for the glide that opens down to it, and a tap on a part that opens inside waits
 //   out the double tap it may begin, so the part stays under the finger for the second tap. A
 //   line picked comes into view at the reader's zoom if it's off it. Back puts the view back as
-//   the entry left it. Each drawing the map binds (the first, and again on leaving the order of
-//   actions lens) starts with the whole of it fitted, drawn there from its first frame with no
-//   glide; under that lens there's no map to place.
+//   the entry left it. Each drawing the map binds (the first, and again on switching the map back
+//   from the order of actions to Blocks, #219's Map switch: `tab`) starts with the whole of it
+//   fitted, drawn there from its first frame with no glide; under the order of actions there's no
+//   map to place.
 // - Over the map: the key strip along its top (the change colours, or under another Colour by its
 //   values, most-used first, as many as fit on the line; the purposes' dots under a purpose's
 //   fold), then "more ▾", which opens the whole key over the map; Fit; and inside a part, "↑ Up

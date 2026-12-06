@@ -10,6 +10,7 @@
 // them)"), groups and the parts reached only through a conflict, and Lines says strong (the
 // place's own lines, in the purpose's colour) and faint (the rest) in place of the change's
 // strong and quiet.
+import type { Element } from "solid-js";
 import type { Model } from "../model";
 import { standing, UNASSIGNED, UNKNOWN, UNSETTLED } from "../facets";
 import { CHANGE_KEYS, changeKey, colourOf, ringsOf, valuesOf, valueLabel, type ChangeKey } from "./look";
@@ -24,10 +25,9 @@ export type Sample =
   | { kind: "trunk" }
   | { kind: "area"; area: "column" | "changed" | "frame" | "box" | "shared" | "grid" }
   | { kind: "ring"; colour?: number; more?: boolean }
-  | { kind: "lifeline" }
-  | { kind: "arrow"; change?: "added" | "modified" | "removed" | "unchanged"; loop?: boolean }
-  | { kind: "pill" }
-  | { kind: "chapter" };
+  // Another drawing's own sample, drawn by its own chunk (the order of actions', #219: its samples
+  // live in order/Order.tsx, out of the view's chunk).
+  | { kind: "own"; view: () => Element };
 
 export interface KeyRow {
   id: string;

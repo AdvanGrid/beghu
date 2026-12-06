@@ -5,7 +5,8 @@
 // PR view into the view and its ← back with the list's view kept, every place the
 // panel shows (the PR, a part, a line, a step, a claim and its evidence), back and forward through
 // picks, the scope (`at`, #219: round-tripping, winning over `sel`, the code view kept by a reload,
-// a pick the fold can't draw), the graph failing and its Retry (and a migration's own message), the claims failing in
+// a pick the fold can't draw), links from before the Order tab (`lens=order`, with and without
+// `tab=path`, and a step with no `tab`), the graph failing and its Retry (and a migration's own message), the claims failing in
 // every place with one Retry, the skeleton while they're on their way, v1's IDs forwarding on v2
 // (merged, dropped, unknown), and both themes. Since the walkthrough (#183, purposes.spec.ts),
 // each place's panel here is its reference, folded at the walk's end (`reference` opens it).
@@ -357,6 +358,8 @@ test("A step's panel: previous and next, and the whole flow", async ({ context }
   await st.getByRole("button", { name: "Next →" }).click();
   await expect.poll(() => selOf(page)).toBe(`step:${bare}/3`);
   await expect(st.locator("h2")).toHaveText(sc.steps[2].action);
+  // A step picked from the panel shows the Order tab, in the same entry (#219).
+  expect(new URL(page.url()).searchParams.get("tab")).toBe("order");
   await st.getByRole("button", { name: "← Previous" }).click();
   await st.getByRole("button", { name: "← Previous" }).click();
   await expect(st.getByRole("button", { name: "← Previous" })).toBeDisabled();
@@ -436,6 +439,39 @@ test("The scope (`at`, #219): it round-trips and wins over `sel`; a link without
   await open(page, "?at=purpose:e2e-no-such-purpose");
   await drawn();
   await expect(trail).toHaveText("All purposes › Code view");
+});
+
+test("Links from before the Order tab open the same view: `lens=order` is the Order tab, beside Path it's dropped; a step with no tab is the canvas's", async ({ context }) => {
+  const page = await signIn(context, "tomsj");
+  const param = (k: string) => new URL(page.url()).searchParams.get(k);
+  const sc = V2.scenarios[1];
+  const bare = sc.id.slice("scenario:".length);
+  // `lens=order`, no tab: the Order tab, the lens at its default; the URL says so, in place of its entry.
+  await page.goto(`${VIEW}?lens=order&scenario=${bare}`);
+  await expect(page.locator('[data-perf="order-drawing"]')).toHaveAttribute("data-drawn", sc.id, { timeout: 30_000 });
+  await expect.poll(() => param("lens")).toBeNull();
+  expect(param("tab")).toBe("order");
+  expect(param("scenario")).toBe(bare);
+  await expect(page.locator('[data-perf="tab-order"]')).toHaveAttribute("aria-selected", "true");
+  // Beside `tab=path`: dropped, Path under Modules.
+  await page.goto(`${VIEW}?tab=path&lens=order`);
+  await expect(page.locator('[data-perf="path"]')).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => param("lens")).toBeNull();
+  expect(param("tab")).toBe("path");
+  await expect(page.locator('[data-perf="path-toolbar"] [data-perf="picker-lens"]')).toHaveValue("modules");
+  // A step with no tab: the canvas, the step in the panel.
+  await page.goto(`${VIEW}?sel=step:${bare}/1`);
+  await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  expect(param("tab")).toBeNull();
+  await expect(page.locator('[data-perf="tab-canvas"]')).toHaveAttribute("aria-selected", "true");
+  await expect(panel(page).locator('[data-perf="step-panel"]')).toContainText(sc.steps[0].action);
+  // `scenario` and `chapter` belong to Order: written only under it.
+  await page.goto(`${VIEW}?scenario=${bare}&chapter=1`);
+  await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await page.locator('[data-perf="picker-lens"]').selectOption("data");
+  await expect.poll(() => param("lens")).toBe("data");
+  expect(param("scenario")).toBeNull();
+  expect(param("chapter")).toBeNull();
 });
 
 test("A pick the scope's fold can't draw moves the scope to the code view in its own entry; Back returns to the fold", async ({ context }) => {

@@ -1,7 +1,10 @@
-// The order of actions lens (#185) in a real browser, on the recorded analyses of
-// AdvanGrid/beghu#191: v2 (the stack's own, which `./dev-ctl start` and `reset` upload for tomsj:
-// two scenarios) and v1 (four, one a deploy's, served through `serve`): the lens picked from the
-// toolbar loading its own chunk; the scenario picker and the URL (`scenario`, `chapter`); a flow
+// The order of actions (#185; the Order tab since #219 §5) in a real browser, on the recorded
+// analyses of AdvanGrid/beghu#191: v2 (the stack's own, which `./dev-ctl start` and `reset`
+// upload for tomsj: two scenarios) and v1 (four, one a deploy's, served through `serve`): the tab
+// loading its own chunk, with its own bar and no canvas toolbar, and the canvas's toolbar with
+// nothing greyed for it; a step picked from the panel switching to the tab in the same entry; j/k
+// and Previous/Next leaving in one Back; a chapter's and a pill's opens undone by Back; the
+// scenario picker and the URL (`scenario`, `chapter`); a flow
 // folded to its chapters, opened and folded, with its steps' numbers the scenario's own; the
 // lifelines' zoom levels and a lifeline split by a double-click on its head and joined back; a
 // pill opened in place; both directions (remembered); the hover cards; the legend; the Lines menu
@@ -62,9 +65,9 @@ async function signIn(context: BrowserContext, login = "tomsj"): Promise<Page> {
   return page;
 }
 
-/** Opens the view at `search` under the order lens, once its drawing is in. */
+/** Opens the view at `search` on the Order tab, once its drawing is in. */
 async function open(page: Page, search = ""): Promise<void> {
-  await page.goto(`${VIEW}?lens=order${search ? `&${search.replace(/^\?/, "")}` : ""}`);
+  await page.goto(`${VIEW}?tab=order${search ? `&${search.replace(/^\?/, "")}` : ""}`);
   await expect(drawing(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
 }
 
@@ -113,7 +116,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("the lens picker loads the order of actions in the canvas's place: its own chunk, the scenario picker and the URL", async ({ context }) => {
+test("the Order tab loads the order of actions: its own chunk, its own bar with no canvas toolbar, the scenario picker and the URL", async ({ context }) => {
   const page = await signIn(context);
   const chunks: string[] = [];
   page.on("request", (r) => {
@@ -121,15 +124,24 @@ test("the lens picker loads the order of actions in the canvas's place: its own 
   });
   await page.goto(VIEW);
   await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
-  // Not loaded until it's picked.
+  // Not loaded until its tab is on. The lens picker lists only the lenses.
   expect(chunks).toEqual([]);
-  await page.locator('[data-perf="picker-lens"]').selectOption("order");
-  await expect.poll(() => param(page, "lens")).toBe("order");
+  await expect(page.locator('[data-perf="picker-lens"] option')).toHaveText(["Modules and services", "Data flow", "External connections"]);
+  await expect(page.locator('[data-perf="tab-order"]')).toHaveText("Order");
+  const entries = await page.evaluate(() => history.length);
+  await page.locator('[data-perf="tab-order"]').click();
+  await expect.poll(() => param(page, "tab")).toBe("order");
+  expect(param(page, "lens")).toBeNull();
+  // A tab is a new entry.
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
   await expect(drawing(page)).toHaveAttribute("data-drawn", V2.scenarios[0].id);
   expect(chunks.length).toBeGreaterThan(0);
+  await expect(page.locator('[data-perf="tab-order"]')).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#pr-view-panel-order")).toBeVisible();
+  // Its own bar, with its own Lines menu: no canvas toolbar above it, and no canvas drawing under it.
+  await expect(page.locator('[data-perf="canvas-toolbar"]:visible')).toHaveCount(0);
   await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveCount(0);
-  // The canvas's own settings don't apply: greyed, saying why.
-  for (const p of ["show", "colour", "boxes-own", "boxes-outside", "outlines"]) await expect(page.locator(`[data-perf="picker-${p}"]`)).toBeDisabled();
+  await expect(page.locator('[data-perf="order-bar"] [data-perf="lines-menu"]')).toBeVisible();
 
   // The picker lists every scenario by its title, with its trigger; the first is the default.
   const picker = page.locator('[data-perf="scenario-picker"]');
@@ -142,14 +154,142 @@ test("the lens picker loads the order of actions in the canvas's place: its own 
   await expect.poll(() => param(page, "scenario")).toBe(bare(second.id));
   await expect(drawing(page)).toHaveAttribute("data-drawn", second.id);
   await expect(page.locator('[data-perf="order-trigger"]')).toContainText(`Starts when ${second.trigger}`);
-  // A scenario and chapters are the order lens's: another lens drops them from the URL.
-  await page.locator('[data-perf="picker-lens"]').selectOption("modules");
-  await expect.poll(() => param(page, "lens")).toBeNull();
+  // A scenario and chapters are Order's: the Canvas tab drops them from the URL, and Order's tab
+  // brings them back.
+  await page.locator('[data-perf="tab-canvas"]').click();
+  await expect.poll(() => param(page, "tab")).toBeNull();
   expect(param(page, "scenario")).toBeNull();
   await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/);
+  await page.locator('[data-perf="tab-order"]').click();
+  await expect.poll(() => param(page, "scenario")).toBe(bare(second.id));
+  await expect(drawing(page)).toHaveAttribute("data-drawn", second.id);
   // A cold URL names the scenario.
   await open(page, `scenario=${bare(second.id)}`);
   await expect(drawing(page)).toHaveAttribute("data-drawn", second.id);
+});
+
+test("the canvas's toolbar has no control greyed for the order of actions", async ({ context }) => {
+  const page = await signIn(context);
+  // In the code view, where nothing else greys a control: having been on Order changes nothing.
+  await open(page, "at=code");
+  await page.locator('[data-perf="tab-canvas"]').click();
+  await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  const bar = page.locator('[data-perf="canvas-toolbar"]');
+  for (const p of ["lens", "show", "colour", "boxes-own", "boxes-outside", "outlines"]) await expect(bar.locator(`[data-perf="picker-${p}"]`)).toBeEnabled();
+  // No hint about the order of actions anywhere on it, nor under the fold.
+  await expect(bar.locator("[title*='order of actions']")).toHaveCount(0);
+  await page.locator('[data-perf="lines-menu"]').click();
+  await expect(page.locator('[data-perf="lines-option"] input:disabled')).toHaveCount(0);
+  await page.goto(VIEW);
+  await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await expect(page.locator("[data-perf='canvas-toolbar'] [title*='order of actions']")).toHaveCount(0);
+});
+
+test("a step picked from the panel switches to Order in the same entry; a link to a step with no tab stays on the canvas, and leaving Order keeps the step", async ({ context }) => {
+  const page = await signIn(context);
+  await serve(page, "v1");
+  const sc = V1.scenarios.find((s: Json) => s.id === "scenario:agent-upload")!;
+  // A link to a step with no `tab`: the canvas, the step in the panel.
+  await page.goto(`${VIEW}?sel=step:${bare(sc.id)}/1`);
+  await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  expect(param(page, "tab")).toBeNull();
+  await expect(page.locator('[data-perf="tab-canvas"]')).toHaveAttribute("aria-selected", "true");
+  await expect(panel(page).locator('[data-perf="step-panel"]')).toContainText(sc.steps[0].action);
+  // The panel's flow picks another: Order, in the pick's one entry.
+  const entries = await page.evaluate(() => history.length);
+  await panel(page).locator('[data-perf="flow"] li button').nth(2).click();
+  await expect.poll(() => param(page, "tab")).toBe("order");
+  expect(param(page, "sel")).toBe(`step:${bare(sc.id)}/3`);
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+  await expect(drawing(page)).toHaveAttribute("data-drawn", sc.id, { timeout: 30_000 });
+  await settle(page);
+  await expect(step(page, 2)).toHaveAttribute("aria-current", "true");
+  // Back: the canvas and the first step, in one go.
+  await page.goBack();
+  await expect.poll(() => param(page, "tab")).toBeNull();
+  expect(param(page, "sel")).toBe(`step:${bare(sc.id)}/1`);
+  await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/);
+  // Forward, then the Canvas tab: the step stays the focus, in the panel.
+  await page.goForward();
+  await expect(drawing(page)).toHaveAttribute("data-drawn", sc.id, { timeout: 30_000 });
+  await page.locator('[data-perf="tab-canvas"]').click();
+  await expect.poll(() => param(page, "tab")).toBeNull();
+  expect(param(page, "sel")).toBe(`step:${bare(sc.id)}/3`);
+  await expect(panel(page).locator('[data-perf="step-panel"]')).toContainText(sc.steps[2].action);
+});
+
+test("j/k and the step panel's Previous and Next leave in one Back", async ({ context }) => {
+  const page = await signIn(context);
+  await serve(page, "v1");
+  const sc = V1.scenarios.find((s: Json) => s.id === "scenario:start-run")!;
+  await open(page, `scenario=${bare(sc.id)}&chapter=1`);
+  // A part picked first: what one Back returns to.
+  const lane = shown(page, "lane").first();
+  const id = await lane.getAttribute("data-id");
+  await lane.click();
+  await expect.poll(() => param(page, "sel")).toBe(`part:${id}`);
+  const entries = await page.evaluate(() => history.length);
+  await drawing(page).focus();
+  for (let n = 0; n < 3; n++) await page.keyboard.press("j");
+  await page.keyboard.press("k");
+  await expect.poll(() => param(page, "sel")).toBe(`step:${bare(sc.id)}/2`);
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+  await page.goBack();
+  await expect.poll(() => param(page, "sel")).toBe(`part:${id}`);
+  // The step panel's Previous and Next: the same run of steps.
+  await step(page, 0).click();
+  await expect.poll(() => param(page, "sel")).toBe(`step:${bare(sc.id)}/1`);
+  const next = panel(page).locator('[data-perf="step-panel"] button', { hasText: "Next →" });
+  await next.click();
+  await expect.poll(() => param(page, "sel")).toBe(`step:${bare(sc.id)}/2`);
+  await next.click();
+  await expect.poll(() => param(page, "sel")).toBe(`step:${bare(sc.id)}/3`);
+  await panel(page).locator('[data-perf="step-panel"] button', { hasText: "← Previous" }).click();
+  await expect.poll(() => param(page, "sel")).toBe(`step:${bare(sc.id)}/2`);
+  await page.goBack();
+  await expect.poll(() => param(page, "sel")).toBe(`step:${bare(sc.id)}/1`);
+});
+
+test("a chapter's open, Open all and a pill's open are history entries: Back undoes each, Forward redoes it", async ({ context }) => {
+  const page = await signIn(context);
+  await serve(page, "v1");
+  const sc = V1.scenarios.find((s: Json) => s.id === "scenario:agent-upload")!;
+  const chs = chaptersOf(sc);
+  await open(page, `scenario=${bare(sc.id)}`);
+  const entries = await page.evaluate(() => history.length);
+  // A chapter opened: an entry; Back folds it again.
+  await shown(page, "chapter").first().click();
+  await expect.poll(() => param(page, "chapter")).toBe("1");
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+  await settle(page);
+  await page.goBack();
+  await expect.poll(() => param(page, "chapter")).toBeNull();
+  await settle(page);
+  await expect(shown(page, "step")).toHaveCount(0);
+  await page.goForward();
+  await expect.poll(() => param(page, "chapter")).toBe("1");
+  // A pill opened: an entry too, though the URL doesn't change; Back folds it, Forward opens it.
+  const pill = pillOf(page, sc, 1);
+  await expect(pill).toHaveAttribute("aria-expanded", "false");
+  const before = await page.evaluate(() => history.length);
+  await pill.click();
+  await expect(pill).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => page.evaluate(() => history.length)).toBe(before + 1);
+  await page.goBack();
+  await expect(pill).toHaveAttribute("aria-expanded", "false");
+  expect(param(page, "chapter")).toBe("1");
+  await page.goForward();
+  await expect(pill).toHaveAttribute("aria-expanded", "true");
+  // Open all: one entry, undone by one Back.
+  await page.locator('[data-perf="open-chapters"]').click();
+  await expect.poll(() => param(page, "chapter")).toBe(chs.map((_, k) => k + 1).join(","));
+  await page.goBack();
+  await expect.poll(() => param(page, "chapter")).toBe("1");
+  // The zoom level is a setting: no entry, and Back doesn't undo it.
+  const at = await page.evaluate(() => history.length);
+  await page.locator('[data-perf="order-level"]').selectOption("2");
+  await expect(page.locator('[data-perf="order-level"]')).toHaveValue("2");
+  expect(await page.evaluate(() => history.length)).toBe(at);
 });
 
 test("a flow opens folded to its chapters; opening one shows its steps, numbered as the scenario numbers them", async ({ context }) => {
@@ -437,7 +577,7 @@ test("a step is a selection: its panel, and a step picked anywhere opens down to
   // A cold URL naming another scenario's step shows that scenario, its chapter open.
   const other = V1.scenarios.find((s: Json) => s.id === "scenario:tools-build")!;
   const j = other.steps.length - 1;
-  await page.goto(`${VIEW}?lens=order&sel=step:${bare(other.id)}/${j + 1}`);
+  await page.goto(`${VIEW}?tab=order&sel=step:${bare(other.id)}/${j + 1}`);
   await expect(drawing(page)).toHaveAttribute("data-drawn", other.id, { timeout: 30_000 });
   await expect.poll(() => param(page, "scenario")).toBe(bare(other.id));
   await expect.poll(() => param(page, "chapter")).toBe(String(chaptersOf(other).length));
@@ -543,7 +683,7 @@ test("a step folded in a pill, reached from another scenario, shows with its pil
   const fetch = V1.scenarios.find((s: Json) => s.id === "scenario:agent-fetch")!;
   // Not the first scenario, which a URL with no `scenario` shows.
   expect(V1.scenarios[0].id).not.toBe(up.id);
-  await page.goto(`${VIEW}?lens=order&sel=step:${bare(up.id)}/2`);
+  await page.goto(`${VIEW}?tab=order&sel=step:${bare(up.id)}/2`);
   await expect(drawing(page)).toHaveAttribute("data-drawn", up.id, { timeout: 30_000 });
   await expect.poll(() => param(page, "scenario")).toBe(bare(up.id));
   await expect.poll(() => param(page, "chapter")).toBe("1");

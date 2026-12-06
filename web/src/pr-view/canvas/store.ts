@@ -20,8 +20,9 @@
 // in that frame. A pick of a line the fold doesn't draw does the same for its two ends. A part
 // the fold can't draw at all (one the lens leaves out, or inside a part outside the diff) moves
 // the scope to the code view (`draws`, nav.ts `pickScope`; a cold link's focus, in place of its
-// entry). The order of actions lens (slice 11) draws Order in the canvas's place: the drawing
-// waits underneath as it was.
+// entry). The order of actions (slice 11), a tab of its own since #219 §5, keeps its working
+// state here too (`order`), so it outlives Order's chunk; the drawing waits as it was while
+// Order is on.
 //
 // On a phone (#186, below 720 px) the fold plan's budget is 8 blocks, and the PR's scope draws
 // layout A folded to groups, never the PR's fold plan (nor when `unbacked`). Crossing 720 px (a
@@ -106,7 +107,7 @@ export interface CanvasStore {
   /** Selects user `at` of a responsibility (wrapping), stepping through them; undefined ends it. */
   step: (s: Stepping | undefined) => void;
   model: Accessor<Model>;
-  /** The order of actions lens's own working state (order/state.ts). */
+  /** The order of actions' own working state (order/state.ts): the Order tab's. */
   order: OrderState;
   /** Whether the view is the phone's (below 720 px). */
   phone: Accessor<boolean>;

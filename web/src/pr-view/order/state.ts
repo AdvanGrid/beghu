@@ -1,15 +1,18 @@
-// The order of actions lens's working state (#185), kept in the canvas's store (canvas/store.ts)
-// so it outlives the lens's own chunk (Order.tsx) across lens switches: the lifelines' zoom level,
-// the lanes split into their children, the pills opened, and which way time runs. None of it is in
-// the URL (the scenario and its open chapters are: `scenario`, `chapter`). Pills are kept by
+// The order of actions' working state (#185), kept in the canvas's store (canvas/store.ts) so it
+// outlives Order's own chunk (Order.tsx), which is mounted only while its tab (#219, `tab=order`)
+// is shown: the lifelines' zoom level, the lanes split into their children, the pills opened, and
+// which way time runs. None of it is in the URL (the scenario and its open chapters are:
+// `scenario`, `chapter`). The pills are depth (#219): each history entry keeps them (`snapshot`,
+// View.tsx), and Back or Forward puts them back (`restore`); the zoom level, the split lanes and
+// the direction are projection, in no entry. Pills are kept by
 // scenario (`<scenario> <pill>`); leaving a scenario joins its lanes back and folds its pills, so
 // another starts with no lane split and none of its pills open bar the one a step it was reached
 // by is in, at the same zoom level and direction. Which way time runs
 // is this browser's: remembered, as the legend's folding is; on a phone (#186) time always runs
-// across, and the switch isn't offered. With it, what the toolbar and the
-// lens's chunk both read: which scenario `scenario` names, and when a step happens. The URL's own
-// values are params.ts's.
-import { createSignal, type Accessor } from "solid-js";
+// across, and the switch isn't offered. With it, what the Order tab's bar and its chunk both
+// read: which scenario `scenario` names, and when a step happens. The URL's own values are
+// params.ts's.
+import { createSignal, untrack, type Accessor } from "solid-js";
 import type { Model } from "../model";
 import type { Dir } from "./sequence";
 
@@ -30,6 +33,10 @@ export interface OrderState {
   fixed: Accessor<boolean>;
   /** Leaving `scenario` for another: no lane split, none of its pills open. */
   reset: (scenario: string) => void;
+  /** The pills open, for the history entry being left. */
+  snapshot: () => ReadonlySet<string>;
+  /** Back (or Forward) to an entry: its pills open again. */
+  restore: (pills: ReadonlySet<string>) => void;
 }
 
 const DIR_KEY = "beghu.pr-view-order-dir";
@@ -79,6 +86,8 @@ export function createOrderState(across: Accessor<boolean> = () => false): Order
       setSplit(new Set<string>());
       setPills((s) => new Set([...s].filter((k) => !k.startsWith(`${scenario} `))));
     },
+    snapshot: () => untrack(pills),
+    restore: (p) => setPills(p),
   };
 }
 

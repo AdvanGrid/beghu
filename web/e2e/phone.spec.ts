@@ -4,9 +4,9 @@
 // lines are rows whose chip opens the line's details and lights its route, and whose Go › moves
 // to the far end; the drawer's heights and tabs; Back through each kind of step, the map's zoom
 // and place restored; a purpose's fold within 8 blocks; the key strip following Colour by, and
-// the whole key; Drawn as at the end of Details; the order of actions with time running across,
-// its bar inside the screen, its key folded behind Key and saying "double-tap", and the map
-// fitted again on leaving it; the map at its fit from its first frame on a load, with no glide;
+// the whole key; Drawn as at the end of Details; the order of actions (View's Map switch, #219:
+// `tab=order`, a history entry) with time running across, its bar inside the screen, its key
+// folded behind Key and saying "double-tap", and the map fitted again on leaving it; the map at its fit from its first frame on a load, with no glide;
 // Start over under View wherever there's something to start over from; a link followed in Details
 // offering one way back; no app header or key-hint
 // bar, and a way out to the PR while the view loads, fails or has no analysis; and at 720 px the
@@ -697,12 +697,23 @@ test("Details ends with a folded Drawn as: the hover card's content for the sele
   await expect(page.locator('[data-perf="phone-drawn-as"]')).toBeAttached();
 });
 
-test("the order of actions: time runs across, with no switch, its bar inside the screen; leaving it fits the map again", async ({ page }) => {
-  // The map fitted, then the lens: the drawing that comes back on leaving it is a new one, and
-  // it's fitted too (not drawn at full size from the corner).
+test("View's Map switch: the order of actions (a history entry, `tab=order`), time running across with no switch, its bar inside the screen; Blocks again fits the map", async ({ page }) => {
+  // The map fitted, then the order of actions: the drawing that comes back on leaving it is a new
+  // one, and it's fitted too (not drawn at full size from the corner).
   await open(page);
-  const lens = elements(page).locator('[data-perf="picker-lens"]');
-  await lens.selectOption("order");
+  // The lens picker lists only the lenses: the order of actions is the map's switch.
+  await expect(elements(page).locator('[data-perf="picker-lens"] option[value="order"]')).toHaveCount(0);
+  const blocks = elements(page).locator('[data-perf="phone-map-blocks"]');
+  const order = elements(page).locator('[data-perf="phone-map-order"]');
+  await expect(blocks).toHaveAttribute("aria-pressed", "true");
+  const entries = await page.evaluate(() => history.length);
+  await order.tap();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("order");
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+  await expect(order).toHaveAttribute("aria-pressed", "true");
+  // Under it, View is the switch: the blocks' toolbar and Start over aren't for this drawing.
+  await expect(elements(page).locator('[data-perf="canvas-toolbar"]')).toHaveCount(0);
+  await expect(elements(page).locator('[data-perf="phone-start-over"]')).toHaveCount(0);
   const frame = page.locator('[data-perf="order-drawing"]');
   await expect(frame).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
   await expect(page.locator('[data-perf="time-down"]')).toHaveCount(0);
@@ -719,8 +730,15 @@ test("the order of actions: time runs across, with no switch, its bar inside the
   // Elements offers no blocks to open on a map that draws the scenarios.
   await expect(elements(page).locator('[data-perf="phone-block-heading"]')).toHaveCount(0);
   await expect(elements(page).locator('[data-perf="phone-view"]')).toHaveCount(1);
-  // Back to the blocks: the map is fitted afresh.
-  await lens.selectOption("modules");
+  // Back undoes the switch; Blocks again is a new entry. The map is fitted afresh.
+  await page.goBack();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBeNull();
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await page.goForward();
+  await expect(frame).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
+  await blocks.tap();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBeNull();
+  expect(await page.evaluate(() => history.length)).toBe(entries + 2);
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   await settled(page);
   await steadyView(page);
@@ -730,7 +748,7 @@ test("the order of actions: time runs across, with no switch, its bar inside the
 
 test("the order of actions' key starts folded behind Key, unremembered, and says double-tap; a double tap on a head splits it", async ({ page }) => {
   await open(page);
-  await elements(page).locator('[data-perf="picker-lens"]').selectOption("order");
+  await elements(page).locator('[data-perf="phone-map-order"]').tap();
   const frame = page.locator('[data-perf="order-drawing"]');
   await expect(frame).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
   // Folded: only its Key button, over the drawing's corner.

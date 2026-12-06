@@ -16,17 +16,25 @@
 // - The canvas (canvas/, slice 8) beside the panel, which follows the selection and is resizable
 //   as the issue panel is. The canvas's state (its opens and folds, the drawing) belongs to the
 //   body, so the panel reads the same drawing (canvas/store.ts).
-// - The tabs, Canvas and Path (#184): a switch is a history entry, and the panel never changes on
-//   one. Path is its own chunk, loaded the first time its tab is on; each tab stays mounted once
-//   shown, hidden while the other is on, so the canvas keeps its pan and zoom and Path its ✓
-//   marks. The canvas's entries carry `path=` only while Path has a trail worth restoring (a
+// - The tabs, Canvas, Path (#184) and Order (#219 §5, the order of actions, once a lens): a switch
+//   is a history entry, and the panel never changes on one. Path and Order are chunks of their
+//   own, loaded the first time their tab is on. Canvas and Path stay mounted once shown, hidden
+//   while another is on, so the canvas keeps its pan and zoom and Path its ✓ marks; Order is
+//   mounted only while it's on, and the canvas's drawing isn't under it (they share the canvas's
+//   keys: canvas/Canvas.tsx), each one's working state in the canvas's store. A step picked from
+//   outside Order (the panel, a conflict, Path) switches to Order in the same entry; a cold link to
+//   a step with no `tab` stays on the canvas, and leaving Order keeps the step as the focus.
+//   `scenario` and `chapter` are written only under Order: leaving it and coming back by its tab
+//   brings back the ones it was left with. An old link's `lens=order` (state.ts) is rewritten
+//   in place of its entry. The canvas's entries carry `path=` only while Path has a trail worth restoring (a
 //   pick, or a root other than the focus's: path/trail.ts `trailParam`), and once Path has been
 //   shown a focus set elsewhere writes the trail's root out, so Path keeps it (#219 §6). The tabs
 //   follow the ARIA tabs pattern: one tab stop, the arrow keys (and Home, End) switching.
 // - Moving around (#219, nav.ts): the scope (`at`) and the focus (`sel`) are the URL's, forwarded
 //   to the analysis shown (forward.ts: an old link, a restored entry, Show it; one note when both
 //   name the same purpose). The history is one model at every width, nav.ts's table: each entry
-//   keeps, as it's left, the canvas's snapshot (and on the phone the map's view and the drawer),
+//   keeps, as it's left, the canvas's snapshot and Order's open pills (and on the phone the map's
+//   view and the drawer),
 //   and Back or Forward restores it with the focus, never pushing. The panel's "← ‹place›"
 //   (`Nav.came`) went: the browser's Back is that link. `depth` stays for the phone's ← Back.
 // - Below 720 px, the phone's view (#186, phone/Phone.tsx, its own chunk): one screen, the canvas
@@ -47,7 +55,7 @@ import { Failure, reloadOnce } from "../Root";
 import { ChunkFailed } from "../router";
 import { colors, fonts, media } from "../tokens.stylex";
 import { Analysed } from "./Analysed";
-import { Canvas } from "./canvas/Canvas";
+import { Canvas, OrderTab } from "./canvas/Canvas";
 import { CanvasContext, createCanvasStore, type Snapshot } from "./canvas/store";
 import { ClaimsProvider, createClaims } from "./claims";
 import { forward, forwardScope } from "./forward";
@@ -94,9 +102,10 @@ export interface PhoneSteps {
   keep: (k: { snap: () => unknown; restore: (s: unknown) => void }) => () => void;
 }
 
-/** What one of the phone's entries kept: the canvas, and the map's own. */
+/** What a history entry kept: the canvas, Order's open pills, and on the phone the map's own. */
 interface Kept {
   canvas: Snapshot;
+  pills: ReadonlySet<string>;
   map?: unknown;
 }
 
@@ -271,9 +280,10 @@ function TabButton(props: { id: Tab; name: string; on: boolean; disabled: boolea
 const TABS: readonly { id: Tab; name: string }[] = [
   { id: "canvas", name: "Canvas" },
   { id: "path", name: "Path" },
+  { id: "order", name: "Order" },
 ];
 
-/** Canvas and Path: a switch is a history entry (none until the analysis is in, nor its panels: no `aria-controls` till then). */
+/** Canvas, Path and Order: a switch is a history entry (none until the analysis is in, nor its panels: no `aria-controls` till then). */
 function Tabs(props: { nav?: Nav }) {
   const on = (): Tab => (props.nav ? props.nav.state().tab : "canvas");
   /** The arrow keys, Home and End: the next, previous, first or last tab, on and focused. */
@@ -461,7 +471,7 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   let pending: Back | undefined;
   const [depth, setDepth] = createSignal(entry.depth ?? 0);
   /** What the entry being left showed, for Back (or Forward) to it. */
-  const keep = () => kept.set(entry.step ?? 0, { canvas: untrack(() => canvas.snapshot()), map: keeper?.snap() });
+  const keep = () => kept.set(entry.step ?? 0, { canvas: untrack(() => canvas.snapshot()), pills: canvas.order.snapshot(), map: keeper?.snap() });
   /** A new entry: kept what the one being left showed; its state carries the view's ←. */
   const newEntry = (): Back => {
     keep();
@@ -483,6 +493,7 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
         const k = kept.get(step);
         if (!k) return;
         canvas.restore(k.canvas);
+        canvas.order.restore(k.pills);
         keeper?.restore(k.map);
       });
     },
@@ -527,11 +538,24 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     const was = untrack(sel);
     return sameSel(was, to) ? undefined : trailParam({ root: rootOf(was), picks: [] }, to);
   };
+  /** The tab a pick of `to` shows: Order for a step (#219 §5), in the pick's entry; else the tab on. */
+  const tabFor = (to: Sel | undefined, now: ViewState): ViewState => (to?.kind === "step" && now.tab !== "order" ? toTab(now, "order") : now);
   /** Moves the focus to `to` and the scope to `at`. */
   const focus = (to: Sel | undefined, at: Scope, how: History, stepping?: string) => {
     setNote(undefined);
-    if (sameSel(to, untrack(sel)) && sameScope(at, untrack(scope))) return;
-    go({ ...latest(), path: keepTrail(to), sel: to, at }, how, stepping);
+    const now = latest();
+    if (sameSel(to, untrack(sel)) && sameScope(at, untrack(scope)) && tabFor(to, now) === now) return;
+    go({ ...tabFor(to, now), path: keepTrail(to), sel: to, at }, how, stepping);
+  };
+  /**
+   * What Order was left with (its scenario and open chapters, which the URL writes only under
+   * Order): coming back to its tab brings them back.
+   */
+  let orderLeft: Pick<ViewState, "scenario" | "chapter"> = {};
+  /** `now` on tab `tab`: leaving Order keeps its scenario and chapters for later, coming back restores them. */
+  const toTab = (now: ViewState, tab: Tab): ViewState => {
+    if (now.tab === "order") orderLeft = { scenario: now.scenario, chapter: now.chapter };
+    return tab === "order" ? { ...now, ...orderLeft, tab } : { ...now, tab };
   };
 
   const nav: Nav = {
@@ -554,12 +578,12 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
       if (tab === now.tab) return;
       // Path's trail, if it has one, rides along; back on Path, a focus it doesn't show leaves it as
       // it is, offering to start there (path/Path.tsx).
-      go({ ...now, at: untrack(scope), tab }, HISTORY.tab);
+      go({ ...toTab(now, tab), at: untrack(scope) }, HISTORY.tab);
     },
     walk: (path, to, replace = false) => {
       setNote(undefined);
       const at = pickScope(to, untrack(scope), untrack(model), (s) => canvas.draws(s));
-      go({ ...latest(), path, sel: to, at }, replace ? HISTORY.setting : HISTORY.focus);
+      go({ ...tabFor(to, latest()), path, sel: to, at }, replace ? HISTORY.setting : HISTORY.focus);
     },
     set: (key: Replacing, value: string | undefined) => go({ ...latest(), at: untrack(scope), [key]: value }, HISTORY.setting),
     setAll: (values, push = false) => {
@@ -596,6 +620,15 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   });
 
   const canvas = createCanvasStore(nav, props.phone);
+
+  // A link from before Order was a tab (`lens=order`, read as `tab=order` or dropped: state.ts)
+  // says so in the URL too, in place of its entry.
+  createEffect(
+    () => new URLSearchParams(search()).get("lens") === "order",
+    (old) => {
+      if (old) untrack(() => go(latest(), HISTORY.setting));
+    },
+  );
 
   // An `analysis` push naming this PR with another analysis than the one shown: a newer upload.
   onSettled(() =>
@@ -701,8 +734,14 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
             </Errored>
           </Show>
           <Show when={!props.phone()}>
-          <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-canvas" aria-labelledby="pr-view-tab-canvas" hidden={onPath()}>
-            <Canvas shown={() => !onPath()} />
+          <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-canvas" aria-labelledby="pr-view-tab-canvas" hidden={st().tab !== "canvas"}>
+            <Canvas shown={() => st().tab === "canvas"} />
+          </div>
+          {/* Always there for its tab's `aria-controls`; Order itself only while its tab is on. */}
+          <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-order" aria-labelledby="pr-view-tab-order" hidden={st().tab !== "order"} data-perf="order-slot">
+            <Show when={st().tab === "order"}>
+              <OrderTab />
+            </Show>
           </div>
           {/* Always there for its tab's `aria-controls`; Path itself only once its tab has been on. */}
           <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-path" aria-labelledby="pr-view-tab-path" hidden={!onPath()} data-perf="path-slot">

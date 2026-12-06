@@ -2,7 +2,10 @@
 // screen. The canvas fills the area under the top bar as a map (Map.tsx), starting folded to
 // groups, with a drawer over it holding two tabs: Elements (Path's column for whatever is picked,
 // Elements.tsx) and Details (the desktop panel for the selection, ending with a folded "Drawn as":
-// the hover card's content). There are no Canvas and Path tabs.
+// the hover card's content). There are no Canvas, Path and Order tabs: the drawer's View section
+// switches the map between Blocks and the order of actions (#219 §5, Elements.tsx), setting
+// `tab=order` as the desktop's Order tab does, a new history entry; a step picked anywhere shows
+// it, as on desktop.
 //
 // - The top bar: "← Back" while there's a step to go back to; the PR's number, always, leading to
 //   its panel (as the desktop's top bar's ← does; "← #‹n›" while there's no Back); and a title
@@ -18,7 +21,8 @@
 //   too since #219): a pick (map or list), opening or folding a block, Open inside, Up, a jump to
 //   Details (a line's chip, a part's Details button), and a purpose fold (`at=`, as on desktop).
 //   Each entry keeps the map's view, the tab and what the drawer was about, so Back (the phone's
-//   or the top bar's) restores them with the canvas. The settings (lens, Show, Colour by, Lines)
+//   or the top bar's) restores them with the canvas (and Order's pills). The settings (lens,
+//   Show, Colour by, Lines)
 //   aren't steps, nor is switching tabs by hand. A double tap that
 //   opens inside a part is one step with the pick its first tap made: Back goes to before both.
 // - The drawer's tabs are ARIA tabs (one tab stop, the arrow keys, Home and End switch), over one

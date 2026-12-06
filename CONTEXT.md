@@ -232,7 +232,7 @@ Two facts about a PR that don't agree, side by side with their sources and no ve
 _Avoid_: Issue, problem, finding
 
 **Canvas**:
-The PR view's one drawing of the code view, where parts open in place as frames. The order of actions and a purpose's fold are drawn on it too.
+The PR view's one drawing of the code view, where parts open in place as frames. A purpose's fold is drawn on it too. The order of actions isn't: it has its own tab, Order (`tab=order`), beside Canvas and Path; on a phone, the map's "Order of actions".
 _Avoid_: Drawn graph, Clusters, diagram
 
 **Scope**:

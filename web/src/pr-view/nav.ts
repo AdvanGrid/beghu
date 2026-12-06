@@ -18,17 +18,22 @@
 //
 // | Move                                                              | History                 |
 // | ----------------------------------------------------------------- | ----------------------- |
-// | the scope, the focus, the tab; an open or fold, Open inside, Fold | a new entry (`entry`)   |
-// | to groups, Start over; Start Path here                            |                         |
-// | the lens, Show, Colour by, Boxes, Outlines, Lines; `scenario` and | replaces it (`replace`) |
-// | `chapter` as a setting                                            |                         |
+// | the scope, the focus, the tab; an open or fold (the canvas's, or  | a new entry (`entry`)   |
+// | Order's chapters and pills), Open inside, Fold to groups, Open    |                         |
+// | all, Fold all, Start over; Start Path here                        |                         |
+// | the lens, Show, Colour by, Boxes, Outlines, Lines; Order's zoom,  | replaces it (`replace`) |
+// | direction and split lanes; `scenario` and `chapter` as a setting  |                         |
 // | stepping through users, j/k and Previous/Next through steps       | the first step a new    |
 // |                                                                   | entry, then replaces    |
 // |                                                                   | (`stepping`)            |
 // | the panel's tab; hovering, lighting, pinning a legend row         | none                    |
 //
-// An entry carries the canvas's snapshot (canvas/store.ts `snapshot`; on the phone the map's view
-// and the drawer's too), kept as the entry is left: Back and Forward restore the drawing with the
+// The order of actions is a tab (#219 §5, `tab=order`): a step picked from outside it switches to
+// it in the pick's entry (View.tsx). Order's zoom, direction and split lanes aren't in the URL:
+// they make no entry and none restores them.
+//
+// An entry carries the canvas's snapshot (canvas/store.ts `snapshot`, and Order's open pills; on
+// the phone the map's view and the drawer's too), kept as the entry is left: Back and Forward restore the drawing with the
 // focus, and never push. A move that changes the canvas and the focus at once (an open-down with
 // its pick, Backspace's fold and pick) is one entry: `entry` begins it, and whatever the tick
 // writes joins it. A setting's replace never resets the canvas, Order or Path.
@@ -58,7 +63,8 @@ export interface Nav {
   scope: () => Scope;
   model: () => Model;
   /**
-   * A pick of `sel` (undefined: the PR): a new entry, the scope as `pickScope` says. `stepping`
+   * A pick of `sel` (undefined: the PR): a new entry, the scope as `pickScope` says; a step's
+   * switches to the Order tab in it. `stepping`
    * names a run of steps (a responsibility's users, a scenario's steps): its first is a new entry,
    * the rest replace it.
    */
@@ -69,7 +75,7 @@ export interface Nav {
   codeView: (part: string) => void;
   /** The scope moved without a pick (the fold can't draw a cold link's focus): in place of the current entry. */
   rescope: (scope: Scope) => void;
-  /** Switches the tab, as a new history entry. */
+  /** Switches the tab (the phone's Map switch too, for Order), as a new history entry. */
   tab: (tab: Tab) => void;
   /**
    * Sets Path's trail (`path=`; undefined: Path starts at the focus) and the focus its pick makes,

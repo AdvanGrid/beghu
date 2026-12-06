@@ -13,9 +13,9 @@
 // stepping through the panel's "used by" users (one Back leaves them); layout A's order whatever the canvas draws; old
 // IDs forwarded on the trail (a cold link, Show it); `path=` typed and encoded for any ID; a
 // hover a cut took away; the Lines menu's counts by what the current column hangs on; `path=`
-// only when worth restoring; the tabs' panel and arrow keys. And beside the order of actions
-// lens (#185), which draws only in the Canvas tab: Path under it lists what it lists under
-// Modules, with its own Lines menu.
+// only when worth restoring; the tabs' panel and arrow keys, Order the third. And an old link to
+// Path under the order of actions lens (#185, a tab of its own since #219): the lens dropped,
+// Path lists what it lists under Modules, with its own Lines menu.
 //
 // v2 has no written stops, and no partly drawn part: those come from v2 edited on the way in, or
 // a hand-written case, served as #191's graph (analyses.ts).
@@ -857,7 +857,12 @@ test("path= rides into the canvas's entries only when it's worth restoring; the 
   await expect.poll(() => param(page, "tab")).toBeNull();
   await expect(page.locator('[data-perf="tab-canvas"]')).toBeFocused();
   expect(param(page, "path")).toBeNull();
+  // End: the last tab, Order; ← from it, Path.
   await page.keyboard.press("End");
+  await expect.poll(() => param(page, "tab")).toBe("order");
+  await expect(page.locator('[data-perf="tab-order"]')).toBeFocused();
+  await expect(page.locator('[data-perf="tab-order"]')).toHaveAttribute("aria-controls", "pr-view-panel-order");
+  await page.keyboard.press("ArrowLeft");
   await expect.poll(() => param(page, "tab")).toBe("path");
   // A pick: a trail worth restoring, which the canvas's entries keep.
   await face(card(page, 0, "crates-analysis-db.src")).click();
@@ -868,15 +873,18 @@ test("path= rides into the canvas's entries only when it's worth restoring; the 
   expect(param(page, "path")).toBe("part:crates-analysis-db.src,part:crates-analysis-db.src");
 });
 
-test("Under the order of actions lens, Path lists what it lists under Modules: the lens picker says so, Boxes stays greyed, the Lines menu is Path's own", async ({ context }) => {
+test("An old link to Path under the order of actions lens: the lens is dropped, Path lists what it lists under Modules, its Lines menu its own", async ({ context }) => {
   const page = await signIn(context);
   await open(page, "?tab=path&lens=order&sel=part:crates-analysis&path=part:crates-analysis,part:crates-analysis");
+  // The order of actions is a tab now (#219): beside Path, `lens=order` goes, from the URL too.
+  await expect.poll(() => param(page, "lens")).toBeNull();
+  expect(param(page, "tab")).toBe("path");
+  expect(param(page, "path")).toBe("part:crates-analysis,part:crates-analysis");
   const bar = page.locator('[data-perf="path"] [data-perf="path-toolbar"]');
   const picker = (perf: string) => bar.locator(`[data-perf="picker-${perf}"]`);
-  await expect(picker("lens")).toHaveValue("order");
-  await expect(bar.locator('label:has([data-perf="picker-lens"])')).toHaveAttribute("title", /Canvas tab; Path lists the code view's parts and lines/);
-  await expect(picker("lens")).toBeEnabled();
-  // Show, Colour by and Outlines apply to Path's cards; Boxes is greyed for Path's reason, not the lens's.
+  await expect(picker("lens")).toHaveValue("modules");
+  await expect(bar.locator("[title*='order of actions']")).toHaveCount(0);
+  // Show, Colour by and Outlines apply to Path's cards; Boxes is greyed for Path's reason.
   for (const perf of ["show", "colour", "outlines"]) await expect(picker(perf)).toBeEnabled();
   await expect(picker("boxes-own")).toBeDisabled();
   await expect(bar.locator('label:has([data-perf="picker-boxes-own"])')).toHaveAttribute("title", /Path draws no boxes/);
@@ -890,8 +898,8 @@ test("Under the order of actions lens, Path lists what it lists under Modules: t
   await expect(menu.locator('[data-perf="lines-fixed"]')).toHaveCount(0);
   await expect(menu.locator('[data-perf="lines-option"][data-value="test"] input')).toBeEnabled();
   await page.keyboard.press("Escape");
-  // The Canvas tab draws the lens, its toolbar greying what doesn't apply to it.
+  // The Canvas tab draws its drawing, under Modules.
   await page.locator('[data-perf="tab-canvas"]').click();
-  await expect(page.locator('[data-perf="canvas"] [data-perf="canvas-toolbar"] [data-perf="picker-show"]')).toBeDisabled();
-  await expect(page.locator('[data-perf="canvas"] [data-perf="canvas-toolbar"] [data-perf="picker-lens"]')).toHaveValue("order");
+  await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/);
+  await expect(page.locator('[data-perf="canvas-toolbar"] [data-perf="picker-lens"]')).toHaveValue("modules");
 });

@@ -4,7 +4,9 @@
 // scroll; Path its columns), which is never in the URL. Each parameter is written only when it
 // isn't its default:
 //
-// - `tab`: `canvas` (the default) or `path`;
+// - `tab`: `canvas` (the default), `path` or `order` (#219 §5: the order of actions, once a lens,
+//   is a tab of its own). A link from before, `lens=order`, reads as `tab=order` with the lens at
+//   its default when it has no `tab`; beside `tab=path` its `lens=order` is dropped;
 // - `at` (#219), the scope: what the canvas draws and the crumb starts at. `pr`, `purpose:<slug>`
 //   (`purpose:a/b` for a sub-purpose, its `%` percent-encoded), `unclaimed` or `code` (the code
 //   view). Its default, which the URL leaves out, is the focus's place (nav.ts `defaultScope`):
@@ -23,7 +25,7 @@
 //   one part `a,b`), so any ID reads back as itself, and a path-like one, or a group's with
 //   commas, is written as it is;
 // - `lens`, `show`, `colour`, `boxes`, `outlines`, `lines`, and `scenario` and `chapter` under
-//   the order lens; `path=a,b,c`, Path's trail (its root, then a pick per column: path/trail.ts),
+//   the Order tab (written only there); `path=a,b,c`, Path's trail (its root, then a pick per column: path/trail.ts),
 //   which a pick writes with the selection it makes, as one entry. `boxes` is its two slots, `<own>,<outside>`
 //   (`folder`, `none` or a facet's ID each), a slot left empty at its default (own parts by
 //   Folder, outside by the analysis's required `outside-*` facet, layout/graph.ts
@@ -35,7 +37,7 @@
 //
 // History: nav.ts's table (#219 §7), at every width.
 
-export type Tab = "canvas" | "path";
+export type Tab = "canvas" | "path" | "order";
 
 /** Where the purpose view's fold stands: the whole PR, a purpose or sub-purpose, or the unclaimed parts. */
 export type Place = { kind: "pr" } | { kind: "purpose"; id: string } | { kind: "unclaimed" };
@@ -196,7 +198,14 @@ export function sameSel(a: Sel | undefined, b: Sel | undefined): boolean {
  */
 export function parseState(search: string, outside?: string): ViewState {
   const p = new URLSearchParams(search);
-  const st: ViewState = { tab: p.get("tab") === "path" ? "path" : "canvas", sel: parseSel(p.get("sel")) };
+  const tab = p.get("tab");
+  const st: ViewState = { tab: tab === "path" || tab === "order" ? tab : "canvas", sel: parseSel(p.get("sel")) };
+  // The order of actions was a lens before #219: an old link's `lens=order` is the Order tab when
+  // the link names no tab, and dropped beside one (Path's).
+  if (p.get("lens") === "order") {
+    p.delete("lens");
+    if (tab === null) st.tab = "order";
+  }
   const at = parseScope(p.get("at"));
   if (at) st.at = at;
   for (const k of REPLACING) {
@@ -214,11 +223,11 @@ export function writeState(st: ViewState, outside?: string): string {
   if (st.tab !== "canvas") p.set("tab", st.tab);
   if (st.at) p.set("at", scopeString(st.at));
   if (st.sel) p.set("sel", selString(st.sel));
-  // `scenario` and `chapter` belong to the order lens.
+  // `scenario` and `chapter` belong to the Order tab.
   for (const k of REPLACING) {
     const v = normalise(k, st[k], outside);
     if (v === undefined) continue;
-    if ((k === "scenario" || k === "chapter") && st.lens !== "order") continue;
+    if ((k === "scenario" || k === "chapter") && st.tab !== "order") continue;
     p.set(k, v);
   }
   if (st.path) p.set("path", st.path);

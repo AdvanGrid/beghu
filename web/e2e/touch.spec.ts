@@ -3,7 +3,7 @@
 // selects as a click does and two quick taps open a block as a double-click does; a long press
 // shows the hover card, kept once the finger lifts, until the next touch; two fingers pinch,
 // zooming round the point between them; and a tap among lines asks "which line?", listing each
-// one near it to pick, or to go to its far end. Under the order of actions lens the key says
+// one near it to pick, or to go to its far end. On the Order tab the key says
 // "double-tap" once a finger presses ("double-click" to a mouse), and a double tap on a lifeline's
 // head splits it. The fingers are Chromium's own touch events
 // (DevTools' Input.dispatchTouchEvent), so the page sees what a touch screen sends.
@@ -183,7 +183,7 @@ test("the order of actions' key says double-click to a mouse and double-tap once
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/auth/login?login=tomsj");
   await page.waitForURL((u) => u.pathname === "/issues");
-  await page.goto(`${VIEW}?lens=order`);
+  await page.goto(`${VIEW}?tab=order`);
   const frame = page.locator('[data-perf="order-drawing"]');
   await expect(frame).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   // At desktop width the key is open, as it was.
