@@ -676,6 +676,41 @@ test("Backspace folds the pill round the selected step, and clears the selection
   expect(param(page, "chapter")).toBe("1");
 });
 
+test("The crumb for a step (#219 §3): its scenario, its chapter, then the step; the chapter's crumb folds it and the scenario's folds them all, the focus back to the scope; from the canvas they show Order", async ({ context }) => {
+  const page = await signIn(context);
+  await serve(page, "v1");
+  const sc = V1.scenarios.find((s: Json) => s.id === "scenario:agent-upload")!;
+  const n = sc.chapters[1].from + 1;
+  const crumb = page.locator('[data-perf="crumbs"]');
+  const ticks = (t: string) => t.replaceAll("`", "");
+  await open(page, `scenario=${bare(sc.id)}&chapter=1,2&sel=step:${bare(sc.id)}/${n}`);
+  await expect(crumb).toHaveText(`All purposes › ${ticks(sc.title)} › ${ticks(sc.chapters[1].title)} › Step ${n}`);
+  await expect(crumb.locator('[aria-current="location"]')).toHaveText(`Step ${n}`);
+  // The chapter's crumb: that chapter folded, the others as they were, nothing selected; a new entry.
+  await crumb.getByRole("button", { name: ticks(sc.chapters[1].title), exact: true }).click();
+  await expect.poll(() => param(page, "chapter")).toBe("1");
+  expect(param(page, "sel")).toBeNull();
+  expect(param(page, "tab")).toBe("order");
+  await expect(crumb).toHaveText("All purposes");
+  await page.goBack();
+  await expect.poll(() => param(page, "sel")).toBe(`step:${bare(sc.id)}/${n}`);
+  expect(param(page, "chapter")).toBe("1,2");
+  // The scenario's: all its chapters folded.
+  await crumb.getByRole("button", { name: ticks(sc.title), exact: true }).click();
+  await expect.poll(() => param(page, "sel")).toBeNull();
+  expect(param(page, "chapter")).toBeNull();
+  expect(param(page, "scenario")).toBe(bare(sc.id));
+  await expect(drawing(page)).toHaveAttribute("data-drawn", sc.id);
+  // The crumb is on every tab: from the canvas's, a step's chapter crumb shows Order.
+  await page.goto(`${VIEW}?sel=step:${bare(sc.id)}/${n}`);
+  await expect(page.locator('[data-perf="tab-canvas"]')).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+  await expect(crumb).toHaveText(`All purposes › ${ticks(sc.title)} › ${ticks(sc.chapters[1].title)} › Step ${n}`);
+  await crumb.getByRole("button", { name: ticks(sc.chapters[1].title), exact: true }).click();
+  await expect.poll(() => param(page, "tab")).toBe("order");
+  expect(param(page, "sel")).toBeNull();
+  await expect(drawing(page)).toHaveAttribute("data-drawn", sc.id, { timeout: 30_000 });
+});
+
 test("a step folded in a pill, reached from another scenario, shows with its pill open: a cold URL, and Back and Forward", async ({ context }) => {
   const page = await signIn(context);
   await serve(page, "v1");

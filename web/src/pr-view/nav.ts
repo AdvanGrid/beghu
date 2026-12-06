@@ -12,6 +12,8 @@
 //   (a part outside the purpose's fold, one the lens leaves out, one inside a part outside the
 //   diff), which moves the scope to the code view in the same entry. A background click and
 //   Escape set the focus to the scope (`selOfScope`) and never change it.
+// - Up (§3): one crumb, Scope › Focus (Crumb.tsx), whose scope crumbs move the scope as a purpose
+//   pick does (`scopeTo`), and Backspace walks it up one crumb.
 //
 // The history rules, the one place they're written (§7). View.tsx's `go` applies them, for the
 // desktop and the phone alike:
@@ -20,7 +22,8 @@
 // | ----------------------------------------------------------------- | ----------------------- |
 // | the scope, the focus, the tab; an open or fold (the canvas's, or  | a new entry (`entry`)   |
 // | Order's chapters and pills), Open inside, Fold to groups, Open    |                         |
-// | all, Fold all, Start over; Start Path here                        |                         |
+// | all, Fold all, Start over; Backspace (up one crumb); Start Path   |                         |
+// | here                                                              |                         |
 // | the lens, Show, Colour by, Boxes, Outlines, Lines; Order's zoom,  | replaces it (`replace`) |
 // | direction and split lanes; `scenario` and `chapter` as a setting  |                         |
 // | stepping through users, j/k and Previous/Next through steps       | the first step a new    |
@@ -71,6 +74,13 @@ export interface Nav {
   select: (sel: Sel | undefined, stepping?: string) => void;
   /** The focus back to the scope (a background click, Escape), the scope kept: a new entry. */
   clear: () => void;
+  /** A scope crumb: the scope `scope`, the focus its own (nothing at the PR and in the code view), as a new entry. */
+  scopeTo: (scope: Scope) => void;
+  /**
+   * A step's scenario or chapter crumb: the Order tab on `scenario`, the focus back to the scope,
+   * as a new entry; its chapters folded, or with `chapter` (0-based) only that one folded.
+   */
+  order: (scenario: string, chapter?: number) => void;
   /** "Code view at ‹part›": the code view, opened down to `part`, focused on it, as a new entry. */
   codeView: (part: string) => void;
   /** The scope moved without a pick (the fold can't draw a cold link's focus): in place of the current entry. */

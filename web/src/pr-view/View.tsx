@@ -37,6 +37,9 @@
 //   view and the drawer),
 //   and Back or Forward restores it with the focus, never pushing. The panel's "← ‹place›"
 //   (`Nav.came`) went: the browser's Back is that link. `depth` stays for the phone's ← Back.
+// - The crumb (#219 §3, Crumb.tsx): one row under the top bar's tabs, on every tab, the view's
+//   one way up (Scope › Focus); its scope crumbs (`Nav.scopeTo`) and a step's scenario and chapter
+//   (`Nav.order`) are new entries. On a phone it's the drawer's (phone/Phone.tsx).
 // - Below 720 px, the phone's view (#186, phone/Phone.tsx, its own chunk): one screen, the canvas
 //   as a map under a drawer holding Path's column (Elements) and the panel (Details), with its
 //   own top bar in place of this one. Width picks the layout: crossing 720 px swaps them, the
@@ -58,6 +61,7 @@ import { Analysed } from "./Analysed";
 import { Canvas, OrderTab } from "./canvas/Canvas";
 import { CanvasContext, createCanvasStore, type Snapshot } from "./canvas/store";
 import { ClaimsProvider, createClaims } from "./claims";
+import { CrumbRow } from "./Crumb";
 import { forward, forwardScope } from "./forward";
 import { outsideBoxFacet } from "./layout/graph";
 import { buildModel, type Model } from "./model";
@@ -568,6 +572,17 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
       const at = untrack(scope);
       focus(selOfScope(at), at, HISTORY.focus);
     },
+    scopeTo: (at) => focus(selOfScope(at), at, HISTORY.scope),
+    order: (scenario, k) => {
+      setNote(undefined);
+      const at = untrack(scope);
+      const now = toTab(latest(), "order");
+      const first = untrack(model).a.scenarios[0]?.id;
+      const id = scenario === first ? undefined : scenario.replace(/^scenario:/, "");
+      // Only chapter `k` folded, of the ones open on the same scenario; else all folded.
+      const chapter = k === undefined || now.scenario !== id ? undefined : (now.chapter ?? "").split(",").filter((x) => x && x !== String(k + 1)).join(",") || undefined;
+      go({ ...now, scenario: id, chapter, sel: selOfScope(at), at }, HISTORY.focus);
+    },
     codeView: (id) => focus(part(id), { kind: "code" }, HISTORY.scope),
     rescope: (at) => {
       // Not over a move made this tick: the canvas looks again once it lands.
@@ -698,6 +713,9 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
     <NavContext value={nav}>
       <CanvasContext value={canvas}>
       <ClaimsProvider read={claims}>
+        <Show when={!props.phone()}>
+          <CrumbRow />
+        </Show>
         <div ref={row} {...stylex.attrs(s.body)} data-perf="view-body" data-analysis={model().g.id}>
           <Errored fallback={null}>
             <Loading fallback={null}>

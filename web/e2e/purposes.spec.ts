@@ -37,6 +37,9 @@ const selOf = (page: Page) => new URL(page.url()).searchParams.get("sel");
 /** The URL's scope (`at`, #219): absent at its default, the focus's place. */
 const atOf = (page: Page) => new URL(page.url()).searchParams.get("at");
 const startOver = (page: Page) => page.locator('[data-perf="canvas-start-over"]');
+/** The view's crumb (#219 §3), Scope › Focus; and one of its crumbs by its words. */
+const crumb = (page: Page) => page.locator('[data-perf="crumbs"]');
+const crumbTo = (page: Page, name: string) => crumb(page).getByRole("button", { name, exact: true });
 /** An ID as a CSS attribute value (a group's holds quotes). */
 const attr = (id: string) => id.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 /** A drawn item, not hidden. */
@@ -49,6 +52,12 @@ const settled = (page: Page) => expect(page.locator('[data-perf="canvas-lines"]'
 const tops = V2.purposes.filter((p: Json) => !p.parent);
 const claimOf = (a: Json, id: string): Json => a.claims.find((c: Json) => c.id === id);
 const nodeOf = (a: Json, id: string): Json => a.nodes.find((n: Json) => n.id === id);
+/** A part's containment parents in V2, outermost first (the system left out): its crumbs. */
+const ancestorsOf = (id: string): string[] => {
+  const out: string[] = [];
+  for (let x = nodeOf(V2, id)?.parent; x && x !== "system" && nodeOf(V2, x); x = nodeOf(V2, x).parent) out.unshift(x);
+  return out;
+};
 /** Renames ID `from` to `to` everywhere in `a`. */
 function rename(a: Json, from: string, to: string): void {
   const walk = (x: unknown): unknown => {
@@ -125,8 +134,12 @@ test("The PR's walkthrough: its top, the walk with its chips and Stated, not fou
   const page = await signIn(context);
   await open(page);
   const p = panel(page);
-  // No trail at the top: the title names the place, and nothing is above it.
+  // No trail in the panel (the view's crumb is the way up): at the PR it's All purposes, where the
+  // reader is, not a link.
   await expect(p.locator('[data-perf="walk-trail"]')).toHaveCount(0);
+  await expect(crumb(page)).toHaveText("All purposes");
+  await expect(crumb(page).locator('[aria-current="location"]')).toHaveText("All purposes");
+  await expect(crumb(page).locator("button")).toHaveCount(0);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText(`The whole PR · ${tops.length} purposes`);
   await expect(p.locator('[data-perf="walk-title"]')).toHaveText(V2.pr.title);
   // One paragraph: intro, journey, destination; then the chips, one per kind of source.
@@ -203,7 +216,7 @@ test("A purpose's fold: its blocks within 16, how much of each serves it, the do
   const page = await signIn(context);
   const at = tops[1];
   await open(page, `?sel=${at.id}`, { fit: true });
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${at.name}`);
+  await expect(crumb(page)).toHaveText(`All purposes › ${at.name}`);
   const p = panel(page);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText(`Purpose · ${at.kind}`);
   await expect(p.locator('[data-perf="walk-title"] [data-perf="purpose-dot"]')).toHaveAttribute("data-colour", "1");
@@ -275,15 +288,15 @@ test("A purpose's fold: its blocks within 16, how much of each serves it, the do
   await item(page, opened).dblclick();
   await settled(page);
   await expect(startOver(page)).toBeEnabled();
-  await p.locator('[data-perf="crumb"]').first().click();
+  await crumbTo(page, "All purposes").click();
   await expect.poll(() => selOf(page)).toBeNull();
   await page.locator('[data-perf="walk-next"] [data-perf="next-row"]').nth(2).click();
   await expect.poll(() => selOf(page)).toBe(tops[2].id);
   await settled(page);
   await expect(startOver(page)).toBeDisabled();
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${tops[2].name}`);
+  await expect(crumb(page)).toHaveText(`All purposes › ${tops[2].name}`);
   expect((await blockIds(page)).length).toBeLessThanOrEqual(16);
-  await page.locator('[data-perf="fold-trail"] button', { hasText: "All purposes" }).click();
+  await crumbTo(page, "All purposes").click();
   await expect.poll(() => selOf(page)).toBeNull();
   await page.locator('[data-perf="walk-next"] [data-perf="next-row"]').nth(1).click();
   await expect.poll(() => selOf(page)).toBe(at.id);
@@ -314,10 +327,10 @@ test("Code view at a part and back: layout A opened down to it (`at=code`), then
   await go.click();
   await settled(page);
   // Layout A, opened down to the part, which is selected; the scope is the code view, which the
-  // trail says. There's no "← Back to" of its own: Back and the trail's All purposes cover it.
+  // crumb says. There's no "← Back to" of its own: Back and the crumb's All purposes cover it.
   await expect.poll(() => atOf(page)).toBe("code");
   expect(selOf(page)).toBe(`part:${id}`);
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText("All purposes › Code view");
+  await expect(crumb(page)).toHaveText(["All purposes", "Code view", ...[...ancestorsOf(id)].map((x) => nodeOf(V2, x).name), nodeOf(V2, id).name].join(" › "));
   await expect(page.locator('[data-perf="back-to-fold"]')).toHaveCount(0);
   await expect(item(page, id)).toHaveAttribute("data-selected", "");
   await expect(viewport(page).locator("[data-serve]")).toHaveCount(0);
@@ -372,14 +385,14 @@ test("Back and the canvas stay in step (#219): a part, then another scope, then 
   const id = (await leaf.getAttribute("data-item"))!;
   await leaf.click();
   await expect.poll(() => selOf(page)).toBe(`part:${id}`);
-  await panel(page).locator('[data-perf="walk-trail"] [data-perf="crumb"]').first().click();
+  await crumbTo(page, "All purposes").click();
   await expect.poll(() => selOf(page)).toBeNull();
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText("All purposes");
+  await expect(crumb(page)).toHaveText("All purposes");
   // Back: the part, on the purpose's fold as it was, its open kept.
   await page.goBack();
   await expect.poll(() => selOf(page)).toBe(`part:${id}`);
   await settled(page);
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${at.name}`);
+  await expect(crumb(page)).toContainText(`All purposes › ${at.name} ›`);
   expect(await blockIds(page)).toEqual(before);
   await expect(item(page, opened)).toHaveAttribute("data-perf", "frame");
   // A lens switch replaces the entry and never resets the canvas: back on Modules, the open is kept.
@@ -399,7 +412,7 @@ test("Back and the canvas stay in step (#219): a part, then another scope, then 
   await page.goBack();
   await expect.poll(() => selOf(page)).toBe(`part:${opened}`);
   await settled(page);
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${at.name}`);
+  await expect(crumb(page)).toContainText(`All purposes › ${at.name} ›`);
   await expect(item(page, opened)).toHaveAttribute("data-selected", "");
 });
 
@@ -409,8 +422,8 @@ test("A part's walkthrough: its purposes by top-level purpose, What it now does,
   await open(page, `?sel=part:${n.id}`);
   const p = panel(page);
   const served = tops.filter((t: Json) => V2.purposes.filter((q: Json) => q.id === t.id || q.parent === t.id).some((q: Json) => q.serves.some((s: Json) => s.node === n.id || s.node.startsWith(`${n.id}.`))));
-  // The trail is the part's parents, never the part itself: its title names it.
-  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText("#191");
+  // The crumb: the scope, the part's parents (none: it's top-level), then the part itself.
+  await expect(crumb(page)).toHaveText(`All purposes › ${n.name}`);
   await expect(p.locator('[data-perf="walk-title"]')).toHaveText(n.name);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText(`Part · ${served.length} purposes`);
   await expect(p.locator('[data-perf="walk-text"]')).toContainText(bare(`${n.walk.intro} ${n.walk.journey} ${n.walk.destination}`));
@@ -508,12 +521,12 @@ test("The panel's tabs: each place's own, an empty one disabled, the arrow keys,
   // Files chosen at the part stays chosen at its parent, which has files too.
   await tab(page, "files");
   await expect(p.locator('[data-perf="part-files"]')).toBeVisible();
-  await p.locator('[data-perf="walk-trail"] [data-perf="crumb"]', { hasText: parent.name }).click();
+  await crumbTo(page, parent.name).click();
   await expect.poll(() => selOf(page)).toBe(`part:${parent.id}`);
   await expect(chosen).toHaveText(/^Files/);
   await expect(p.locator('[data-perf="part-files"]')).toBeVisible();
   // The PR has no Files: it opens on its first tab. Back at the part, Files again.
-  await p.locator('[data-perf="walk-trail"] [data-perf="crumb"]', { hasText: "#191" }).click();
+  await crumbTo(page, "All purposes").click();
   await expect.poll(() => selOf(page)).toBeNull();
   await expect(chosen).toHaveText("Purposes");
   await page.goBack();
@@ -569,7 +582,7 @@ test("A link followed in the panel: the browser's Back is the way back (no ← o
   const landed = selOf(page);
   expect(atOf(page)).toBe(at.id);
   await expect(came).toHaveCount(0);
-  await expect(p.locator('[data-perf="walk-trail"] [data-perf="crumb"]').first()).toHaveText("#191");
+  await expect(crumb(page).locator('[data-perf="crumb"]').first()).toHaveText("All purposes");
   await page.goBack();
   await expect.poll(() => selOf(page)).toBe(at.id);
   await page.goForward();
@@ -591,7 +604,7 @@ test("A link followed in the panel: the browser's Back is the way back (no ← o
   await page.goBack();
   await expect.poll(() => selOf(page)).toBe(at.id);
   await page.locator('[data-perf="tab-canvas"]').waitFor();
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${at.name}`);
+  await expect(crumb(page)).toHaveText(`All purposes › ${at.name}`);
   await expect(came).toHaveCount(0);
 });
 
@@ -616,7 +629,7 @@ test("Show it forwards the scope as it forwards the focus: a renamed purpose's `
   expect(selOf(page)).toBe(landed);
   // The scope went where the rename took it, and says so once.
   await expect.poll(() => atOf(page)).toBe(to);
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText("All purposes › Renamed purpose");
+  await expect(crumb(page)).toContainText("All purposes › Renamed purpose ›");
   await expect(panel(page).locator('[data-perf="forward-note"]')).toContainText("was renamed to Renamed purpose");
   // Back to the purpose's own entry: its old ID forwards too, one note for `sel` and `at` alike.
   await page.goBack();
@@ -709,13 +722,13 @@ test("v1's walkthrough: How it's built, the journey's stops, a sub-purpose's tra
   const sub = v1.purposes.find((x: Json) => x.parent);
   const parent = v1.purposes.find((x: Json) => x.id === sub.parent);
   await open(page, `?sel=${sub.id}`);
-  await expect(p.locator('[data-perf="walk-trail"]')).toHaveText(`#191 › ${parent.name}`);
+  await expect(p.locator('[data-perf="walk-trail"]')).toHaveCount(0);
   await expect(p.locator('[data-perf="walk-title"]')).toHaveText(sub.name);
   await expect(p.locator('[data-perf="walk-kind"]')).toHaveText(`Sub-purpose · ${sub.kind}`);
   // A sub-purpose takes its parent's colour.
   const colour = String(v1.purposes.filter((x: Json) => !x.parent).indexOf(parent));
   await expect(p.locator('[data-perf="walk-title"] [data-perf="purpose-dot"]')).toHaveAttribute("data-colour", colour);
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${parent.name} › ${sub.name}`);
+  await expect(crumb(page)).toHaveText(`All purposes › ${parent.name} › ${sub.name}`);
   // A part a sub-purpose serves lists it under its top-level purpose.
   const s = sub.serves[0];
   await open(page, `?sel=part:${s.node}`);
@@ -785,7 +798,7 @@ test("Rules it sets, a broken rule's conflict, code outside the diff, and Outsid
   await expect(card.locator('[data-perf="conflict-side"][data-who="purpose"] [data-perf="conflict-text"]')).toHaveText(bare(purposeSide.text));
   await card.locator('[data-perf="go-to-purpose"]').click();
   await expect.poll(() => selOf(page)).toBe(sub.id);
-  await p.locator('[data-perf="walk-trail"] [data-perf="crumb"]', { hasText: parent.name }).click();
+  await crumbTo(page, parent.name).click();
   await expect(p.locator(`[data-perf="rule"][data-id="${held.id}"] [data-perf="rule-result"]`)).toHaveText(`Checked ${held.checked.found} sites: all hold`);
   // At the PR too, the conflict (its tab counts it; the tab names it, no heading of its own) and its outside part.
   await open(page);
@@ -1042,7 +1055,8 @@ test("A pick of a part the fold draws only inside a rest block or a closed block
   await expect.poll(() => selOf(page)).toBe(`part:${picked.id}`);
   await settled(page);
   await expect(item(page, picked.id)).toHaveAttribute("data-selected", "");
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText("All purposes");
+  await expect(crumb(page)).toHaveText(["All purposes", ...ancestorsOf(picked.id).map((x) => nodeOf(V2, x).name), picked.name].join(" › "));
+  expect(atOf(page)).toBeNull();
 });
 
 test("Outside the diff stays within the budget: 29 parts only a conflict reaches, its first ones, then and N more, which a pick can't open", async ({ context }) => {
@@ -1077,7 +1091,7 @@ test("Outside the diff stays within the budget: 29 parts only a conflict reaches
   await settled(page);
   // The link reads as the code view (#219: `at=code`, in place of its entry).
   await expect.poll(() => atOf(page)).toBe("code");
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText("All purposes › Code view");
+  await expect(crumb(page)).toHaveText(/^All purposes › Code view › /);
   await expect(viewport(page).locator("[data-serve]")).toHaveCount(0);
   await page.locator('[data-perf="show-lonely"]').click();
   await expect(item(page, cut)).toHaveAttribute("data-selected", "");
@@ -1106,7 +1120,8 @@ test("Show it under the fold: the newer analysis's plan for the place, the reade
   await pill.getByRole("button", { name: "Show it" }).click();
   await expect(page.locator('[data-perf="view-body"]')).toHaveAttribute("data-analysis", "e2e-newer-v1");
   await settled(page);
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${q1.name}`);
+  // (The double-click's first click picked the block it opened: the crumb goes on to it.)
+  await expect(crumb(page)).toContainText(`All purposes › ${q1.name} ›`);
   await expect(item(page, opened!)).toHaveAttribute("data-perf", "frame");
   // Every block is v1's, each holding a member of v1's purpose.
   for (const b of await viewport(page).locator('[data-perf="block"]:not([hidden] *)').all()) {
@@ -1142,12 +1157,13 @@ test("Show it onto an analysis with no backed purpose: the canvas goes to layout
   const page = await signIn(context);
   await serveNewer(page, "unbacked");
   await open(page, "", { fit: true });
-  await expect(page.locator('[data-perf="fold-bar"]')).toBeVisible();
+  await expect(crumb(page)).toHaveText("All purposes");
   await expect(viewport(page).locator("[data-serve]").first()).toBeVisible();
   await page.locator('[data-perf="newer"]').getByRole("button", { name: "Show it" }).click();
   await expect(page.locator('[data-perf="view-body"]')).toHaveAttribute("data-analysis", "e2e-newer-unbacked");
   await settled(page);
-  await expect(page.locator('[data-perf="fold-bar"]')).toHaveCount(0);
+  // No fold to go back to: the crumb is the code view alone, All purposes left out.
+  await expect(crumb(page)).toHaveText("Code view");
   await expect(viewport(page).locator("[data-serve]")).toHaveCount(0);
   await expect(viewport(page).locator("[data-fold]")).toHaveCount(0);
   await expect(panel(page).locator('[data-perf="unbacked"]')).toBeVisible();
@@ -1278,7 +1294,7 @@ test("The unclaimed parts: a history step, each with its reason, the canvas fold
   const rows = p.locator('[data-perf="unclaimed-row"]');
   await expect(rows).toHaveCount(V2.unclaimed.length);
   for (let i = 0; i < V2.unclaimed.length; i++) await expect(rows.nth(i).locator('[data-perf="unclaimed-reason"]')).toHaveText(V2.unclaimed[i].reason);
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${V2.unclaimed.length} changed parts serve no purpose`);
+  await expect(crumb(page)).toHaveText("All purposes › Unclaimed parts");
   await settled(page);
   // The canvas folds to them: each block holds one, and its card gives the reason.
   const b = viewport(page).locator('[data-perf="block"]:not([hidden] *)').first();
@@ -1324,9 +1340,10 @@ test("The fallback: unbacked leads the PR's panel, its tabs open on All changes,
   await expect(p.locator('[data-perf="panel-tab"][data-tab="conflicts"] [data-perf="panel-tab-count"]')).toHaveText(String(a.conflicts.length));
   await tab(page, "conflicts");
   await expect(p.locator('[data-perf="conflicts"] [data-perf="conflict"]')).toHaveCount(a.conflicts.length);
-  // Layout A: no fold bar and its hint, its parts with no lines (this case's lines are all build
-  // lines) in the grid it shows when asked, none saying how much of it serves a purpose.
-  await expect(page.locator('[data-perf="fold-bar"]')).toHaveCount(0);
+  // Layout A: the crumb the code view alone, the fold's hint gone, its parts with no lines (this
+  // case's lines are all build lines) in the grid it shows when asked, none saying how much of it
+  // serves a purpose.
+  await expect(crumb(page)).toHaveText("Code view");
   await expect(page.locator('[data-perf="canvas-hint"]')).toHaveText("Click selects; double-click opens. Back undoes an open or fold");
   await page.locator('[data-perf="show-lonely"]').click();
   await expect(viewport(page).locator('[data-perf="block"]:not([hidden] *)').first()).toBeVisible();

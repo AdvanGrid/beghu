@@ -1,4 +1,5 @@
-// The phone's Elements tab (#186): Path's column for whatever the drawer is about.
+// The phone's Elements tab (#186): Path's column for whatever the drawer is about. The way up is
+// the drawer's crumb above its tabs (#219 §3, Phone.tsx, Crumb.tsx), not a trail of its own.
 //
 // - Nothing picked (the PR): the blocks (layout A's columns), each with its parts; a block's
 //   heading opens it on the map. Then "View": the lens, Show, Colour by, the Lines menu (the

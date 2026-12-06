@@ -243,6 +243,10 @@ _Avoid_: Place (for the code view too), mode, level
 What the PR view's panel reads about: a part, line, purpose, conflict, step, group or boundary, or nothing. It's the URL's `sel`. Not Focus view, the list's mode, nor keyboard focus.
 _Avoid_: Selection (in the PR view), current item
 
+**Crumb**:
+The PR view's one way up: one trail for the whole view, on every tab, Scope › Focus ("All purposes › ● Purpose › service › module › part"). Its scope crumbs move the scope as a purpose pick does; the focus's are its containment parents (a part's, a line's from-part's), a step's scenario and chapter, or nothing more. The last crumb is where the reader is. Backspace walks it up one crumb. Not Path's crumbs, which are its trail of picks.
+_Avoid_: Breadcrumbs, trail (for this), Up from here
+
 **Path**:
 The PR view's second explorer: columns of cards, one per pick, each holding what the picked card connects to.
 _Avoid_: Columns view, drill-down

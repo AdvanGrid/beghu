@@ -4,6 +4,8 @@
 // - The first column is the trail's root (columns.ts); a pick adds the next column beside it,
 //   holding what the picked card connects to, and selects what it names (the panel follows). A
 //   pick in an earlier column, or a crumb of the trail above the columns, cuts back to there.
+//   Those crumbs are Path's trail (traversal), not the way up: the view's crumb (#219 §3,
+//   Crumb.tsx, Scope › Focus) is its own row above Path, as above every tab.
 //   Columns stay where they are; each new one starts level with the card it came from, so the
 //   path reads as a staircase of short lines. Cards picked before keep a ✓ (while Path is
 //   mounted; the trail's own picks always do).

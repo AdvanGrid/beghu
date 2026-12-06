@@ -403,7 +403,7 @@ test("The scope (`at`, #219): it round-trips and wins over `sel`; a link without
   const tops = V2.purposes.filter((p: Json) => !p.parent);
   const [a, b] = [tops[0], tops[1]];
   const atOf = () => new URL(page.url()).searchParams.get("at");
-  const trail = page.locator('[data-perf="fold-trail"]');
+  const trail = page.locator('[data-perf="crumbs"]');
   const drawn = () => expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   const served = page.locator('[data-perf="canvas-viewport"] [data-serve]');
   // A link written before `at`: the purpose's own fold, `at` left out at its default.
@@ -414,11 +414,11 @@ test("The scope (`at`, #219): it round-trips and wins over `sel`; a link without
   // `at` and `sel` that disagree: A's fold, B in the panel; a reload draws the same.
   await open(page, `?at=${a.id}&sel=${b.id}`);
   await drawn();
-  await expect(trail).toHaveText(`All purposes › ${a.name}`);
+  await expect(trail).toHaveText(`All purposes › ${a.name} › ${b.name}`);
   await expect(panel(page).locator('[data-perf="walk-title"]')).toHaveText(b.name);
   await page.reload();
   await drawn();
-  await expect(trail).toHaveText(`All purposes › ${a.name}`);
+  await expect(trail).toHaveText(`All purposes › ${a.name} › ${b.name}`);
   expect(atOf()).toBe(a.id);
   expect(selOf(page)).toBe(b.id);
   // The code view by `at` alone, kept by a reload, its trail a way back to the fold.
@@ -477,24 +477,27 @@ test("Links from before the Order tab open the same view: `lens=order` is the Or
 test("A pick the scope's fold can't draw moves the scope to the code view in its own entry; Back returns to the fold", async ({ context }) => {
   const page = await signIn(context, "tomsj");
   const atOf = () => new URL(page.url()).searchParams.get("at");
-  const trail = page.locator('[data-perf="fold-trail"]');
+  const trail = page.locator('[data-perf="crumbs"]');
   // A line into a store, which the PR's fold (Modules and services: code parts only) can't draw.
   const e = V2.edges.find((x: Json) => x.from === "crates-mirror-db.queries" && x.to === "store-mirrors");
   const store = V2.nodes.find((n: Json) => n.id === "store-mirrors");
+  const name = (id: string) => V2.nodes.find((n: Json) => n.id === id).name;
+  // The line's crumb: its from-part's parents, then the line.
+  const lineCrumb = `All purposes › ${name("crates-mirror-db")} › ${name(e.from)} → ${store.name}`;
   await open(page, `?sel=line:${encodeURIComponent(e.id)}`);
-  await expect(trail).toHaveText("All purposes");
+  await expect(trail).toHaveText(lineCrumb);
   await tab(page, "details");
   const before = await page.evaluate(() => history.length);
   await panel(page).getByRole("button", { name: store.name, exact: true }).first().click();
   await expect.poll(() => selOf(page)).toBe("part:store-mirrors");
   expect(atOf()).toBe("code");
-  await expect(trail).toHaveText("All purposes › Code view");
+  await expect(trail).toHaveText(`All purposes › Code view › ${store.name}`);
   // One entry: the pick and the scope together.
   expect(await page.evaluate(() => history.length)).toBe(before + 1);
   await page.goBack();
   await expect.poll(() => selOf(page)).toBe(`line:${e.id}`);
   expect(atOf()).toBeNull();
-  await expect(trail).toHaveText("All purposes");
+  await expect(trail).toHaveText(lineCrumb);
   await page.goForward();
   await expect.poll(atOf).toBe("code");
   expect(selOf(page)).toBe("part:store-mirrors");

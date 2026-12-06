@@ -297,9 +297,10 @@ test("Tab switches keep the selection: Path starts at it with no trail, keeps a 
   await expect.poll(() => param(page, "tab")).toBe("path");
   await expect.poll(() => param(page, "sel")).toBe("part:crates-mirror-db.queries");
 
-  // A selection Path doesn't show, picked in the panel while Path is on (the whole PR, from its
-  // trail; Path's root is runs.rs): Path keeps its trail (#219), and offers to start there.
-  await panel(page).locator('[data-perf="walk-trail"] [data-perf="crumb"]').first().click();
+  // A selection Path doesn't show, picked while Path is on (the whole PR, from the view's crumb,
+  // which sits above Path's own; Path's root is runs.rs): Path keeps its trail (#219), and offers
+  // to start there.
+  await page.locator('[data-perf="crumbs"] button', { hasText: "All purposes" }).click();
   await expect.poll(() => param(page, "sel")).toBeNull();
   expect(param(page, "path")).toBe(trail);
   expect(await columns(page)).toBe(4);
@@ -317,10 +318,11 @@ test("A focus set outside Path that its trail doesn't show keeps the trail: the 
   // Path rooted at the focus, nothing picked: no `path=` yet.
   await expect(card(page, 0, "crates-analysis-db.src")).toHaveAttribute("data-selected", "");
   expect(param(page, "path")).toBeNull();
-  // A pick in the panel off the trail (the part's parent, up its trail): the trail's root is
-  // written out, so the trail stays as it was, and the bar names the focus.
+  // A pick off the trail (the part's parent, up the view's crumb): the trail's root is written
+  // out, so the trail stays as it was, and the bar names the focus.
   const parent = nodeOf(V2, "crates-analysis-db");
-  await panel(page).locator('[data-perf="walk-trail"] [data-perf="crumb"]').last().click();
+  await expect(page.locator('[data-perf="crumbs"]')).toHaveText(`All purposes › ${parent.name} › ${nodeOf(V2, "crates-analysis-db.src").name}`);
+  await page.locator('[data-perf="crumbs"] button', { hasText: parent.name }).click();
   await expect.poll(() => param(page, "sel")).toBe("part:crates-analysis-db");
   expect(param(page, "path")).toBe("part:crates-analysis-db.src");
   await expect(card(page, 0, "crates-analysis-db.src")).toBeVisible();

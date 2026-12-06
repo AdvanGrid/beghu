@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
-import { serve } from "./analyses";
+import { bare, serve } from "./analyses";
 
 type Json = Record<string, any>;
 const V2 = JSON.parse(readFileSync(fileURLToPath(new URL("../../fixtures/pr-view/beghu-191/analysis-v2.json", import.meta.url)), "utf8")) as Json;
@@ -1032,7 +1032,7 @@ test("The legend: its rows match what's drawn, hover fades the rest, a click pin
   await expect(legend).toBeVisible();
 });
 
-test("Keys: zoom in, out, reset and fit; Backspace goes out one level; Escape clears the selection", async ({ context }) => {
+test("Keys: zoom in, out, reset and fit; Backspace goes up one crumb; Escape clears the selection", async ({ context }) => {
   const page = await signIn(context);
   await open(page);
   const zoom = page.locator('[data-perf="zoom-level"]');
@@ -1047,19 +1047,116 @@ test("Keys: zoom in, out, reset and fit; Backspace goes out one level; Escape cl
   await page.keyboard.press("f");
   await expect.poll(async () => Number((await zoom.textContent())!.replace("%", ""))).toBeLessThan(100);
   // The hint bar shows the canvas's keys while it has the focus.
-  await expect(page.locator('[data-perf="hints"]')).toContainText("Out one level");
+  await expect(page.locator('[data-perf="hints"]')).toContainText("Up one crumb");
 
-  // Backspace: the innermost open frame round the selection folds, and is selected.
+  // Backspace, up one crumb (#219 §3): from a part to its parent part, the frame round it folded,
+  // one entry for the fold and the pick.
+  const crumb = page.locator('[data-perf="crumbs"]');
   await block(page, "crates-server").dblclick();
   const kid = V2.nodes.find((n: Json) => n.parent === "crates-server");
   await settled(page);
   await block(page, kid.id).click();
   await expect.poll(() => selOf(page)).toBe(`part:${kid.id}`);
+  // The analysis can't fold (`unbacked`): no All purposes, the code view first.
+  await expect(crumb).toHaveText(`Code view › ${nodeOf("crates-server").name} › ${kid.name}`);
+  const entries = await page.evaluate(() => history.length);
   await page.keyboard.press("Backspace");
   await expect(block(page, "crates-server")).toBeVisible();
   await expect.poll(() => selOf(page)).toBe("part:crates-server");
+  await expect(crumb).toHaveText(`Code view › ${nodeOf("crates-server").name}`);
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+  // From a top-level part to the scope: nothing, in the code view.
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => selOf(page)).toBeNull();
+  await expect(crumb).toHaveText("Code view");
+  // Back undoes each: the part, then its child with its frame open again.
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe("part:crates-server");
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(`part:${kid.id}`);
+  await expect(item(page, "crates-server")).toHaveAttribute("data-perf", "frame");
+  await viewport(page).focus();
   await page.keyboard.press("Escape");
   await expect.poll(() => selOf(page)).toBeNull();
+});
+
+test("The crumb (#219 §3) for a part, a line, a group, a conflict and several parts; its scope crumbs set `at`; Backspace walks it up, purposes included", async ({ context }) => {
+  const page = await signIn(context);
+  const crumb = page.locator('[data-perf="crumbs"]');
+  const here = crumb.locator('[aria-current="location"]');
+  const at = () => param(page, "at");
+  // A line: its from-part's parents, then the line. Backspace goes to the scope.
+  const e = V2.edges.find((x: Json) => x.from === "crates-mirror-db.queries" && x.to === "store-mirrors");
+  await open(page, `?sel=line:${encodeURIComponent(e.id)}`);
+  await expect(crumb).toHaveText(`Code view › ${nodeOf("crates-mirror-db").name} › ${nodeOf(e.from).name} → ${nodeOf(e.to).name}`);
+  await viewport(page).focus();
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => selOf(page)).toBeNull();
+  // A group (a column): its name. Backspace goes to the scope.
+  await open(page, "?sel=group:column:changed");
+  const group = await panel(page).locator('[data-perf="group-panel"] h2').textContent();
+  await expect(crumb).toHaveText(`Code view › ${group}`);
+  await expect(here).toHaveText(group!);
+  await viewport(page).focus();
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => selOf(page)).toBeNull();
+  // Several parts: "N parts", no parents.
+  await open(page, "?sel=part:crates-server.src,crates-analysis");
+  await expect(crumb).toHaveText("Code view › 2 parts");
+
+  // An analysis that folds, with sub-purposes and conflicts (v1).
+  const p2 = await context.newPage();
+  await p2.setViewportSize({ width: 1500, height: 900 });
+  const v1 = await serve(p2, "v1");
+  const c2 = p2.locator('[data-perf="crumbs"]');
+  const sel2 = () => new URL(p2.url()).searchParams.get("sel");
+  const at2 = () => new URL(p2.url()).searchParams.get("at");
+  const go2 = async (search: string) => {
+    await p2.goto(VIEW + search);
+    await expect(p2.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  };
+  const sub = v1.purposes.find((x: Json) => x.parent);
+  const parent = v1.purposes.find((x: Json) => x.id === sub.parent);
+  // A conflict: its question, no parents.
+  const k = v1.conflicts[0];
+  await go2(`?sel=${k.id}`);
+  await expect(c2).toHaveText(`All purposes › ${bare(k.question)}`);
+  // A part under a sub-purpose's scope: the purpose chain, then its parents; the parent purpose's
+  // crumb stands on it (`at` and `sel`), All purposes on the PR.
+  const n = v1.nodes.find((x: Json) => x.id === sub.serves[0].node);
+  await go2(`?at=${sub.id}&sel=part:${n.id}`);
+  await expect(c2).toContainText(`All purposes › ${parent.name} › ${sub.name} ›`);
+  await expect(c2.locator('[aria-current="location"]')).toHaveText(n.name);
+  await c2.getByRole("button", { name: parent.name, exact: true }).click();
+  await expect.poll(sel2).toBe(parent.id);
+  expect(at2()).toBeNull();
+  await expect(c2).toHaveText(`All purposes › ${parent.name}`);
+  await p2.goBack();
+  await expect.poll(at2).toBe(sub.id);
+  // Code view, a scope crumb too: the code view with nothing focused.
+  await go2(`?at=code&sel=part:${n.id}`);
+  await c2.getByRole("button", { name: "Code view", exact: true }).click();
+  await expect.poll(sel2).toBeNull();
+  expect(at2()).toBe("code");
+  await expect(c2).toHaveText("All purposes › Code view");
+  // Backspace walks purposes: the sub-purpose, its parent, All purposes; each a new entry.
+  await go2(`?sel=${sub.id}`);
+  await expect(c2).toHaveText(`All purposes › ${parent.name} › ${sub.name}`);
+  await p2.locator('[data-perf="canvas-viewport"]').focus();
+  await p2.keyboard.press("Backspace");
+  await expect.poll(sel2).toBe(parent.id);
+  expect(at2()).toBeNull();
+  await expect(c2).toHaveText(`All purposes › ${parent.name}`);
+  await p2.keyboard.press("Backspace");
+  await expect.poll(sel2).toBeNull();
+  await expect(c2).toHaveText("All purposes");
+  // Nothing above All purposes.
+  await p2.keyboard.press("Backspace");
+  await p2.goBack();
+  await expect.poll(sel2).toBe(parent.id);
+  await p2.goBack();
+  await expect.poll(sel2).toBe(sub.id);
+  expect(at()).toBeNull();
 });
 
 test("Clicks: one selects, the background clears, a drag on the background pans, a drag from a block selects nothing", async ({ context }) => {

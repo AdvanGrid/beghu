@@ -25,6 +25,10 @@
 //   Show, Colour by, Lines)
 //   aren't steps, nor is switching tabs by hand. A double tap that
 //   opens inside a part is one step with the pick its first tap made: Back goes to before both.
+// - The crumb (#219 §3, Crumb.tsx): one line at the top of the drawer, above its tabs, the view's
+//   one way up (Scope › Focus) as on desktop, truncated from the left, its last crumb always shown.
+//   The top bar's title stays, naming what the drawer is about; the map's "↑ Up to ‹parent›" for
+//   "Inside ‹part›" stays too (Map.tsx): it's the drawer's own view of a block, not the focus.
 // - The drawer's tabs are ARIA tabs (one tab stop, the arrow keys, Home and End switch), over one
 //   tab panel; its handle says whether the drawer is up past its peek (`aria-expanded`). Its
 //   foot keeps clear of a phone's home indicator (`env(safe-area-inset-bottom)`).
@@ -36,6 +40,7 @@ import type { Graph } from "../../analysis";
 import { parseAt } from "../../at";
 import { colors, fonts } from "../../tokens.stylex";
 import { Canvas, DOUBLE_MS, type View } from "../canvas/Canvas";
+import { CrumbRow } from "../Crumb";
 import { useCanvas } from "../canvas/store";
 import { part, useNav } from "../nav";
 import { Panel } from "../Panel";
@@ -406,6 +411,7 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
           >
             <span {...stylex.attrs(s.gripBar)} />
           </button>
+          <CrumbRow phone />
           <div {...stylex.attrs(s.tabs)} {...grip} role="tablist" aria-label="What the drawer shows" onKeyDown={roam}>
             <For each={TABS}>
               {(t) => (

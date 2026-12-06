@@ -44,7 +44,7 @@ export const LABEL: Record<Action, string> = {
   zoomReset: "Reset zoom",
   zoomFit: "Fit the drawing",
   openFold: "Open or fold the selection",
-  outLevel: "Out one level",
+  outLevel: "Up one crumb",
   canvasEscape: "Unpin, close a card or clear the selection",
   partLeft: "Select the part to the left",
   partRight: "Select the part to the right",

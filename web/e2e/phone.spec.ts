@@ -887,17 +887,50 @@ test("a purpose's fold keeps its scope (`at`) and its canvas across 720 px, and 
   // Turned: the desktop's view, the same scope and focus.
   await page.setViewportSize({ width: 844, height: 390 });
   await expect(page.locator('[data-perf="tab-canvas"]')).toBeVisible();
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${at.name}`);
+  await expect(page.locator('[data-perf="crumbs"]')).toContainText(`All purposes › ${at.name} ›`);
+  await expect(page.locator('[data-perf="crumbs"] [aria-current="location"]')).toHaveText(nodeOf(id).name);
   expect(selOf(page)).toBe(picked);
   expect(atOf()).toBe(slug);
   // Back at the desktop's width: the entry the phone made before the pick.
   await page.goBack();
   await expect.poll(() => selOf(page)).toBe(slug);
-  await expect(page.locator('[data-perf="fold-trail"]')).toHaveText(`All purposes › ${at.name}`);
+  await expect(page.locator('[data-perf="crumbs"]')).toHaveText(`All purposes › ${at.name}`);
   // And Forward, back on the phone.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(drawer(page)).toBeVisible();
   await page.goForward();
   await expect.poll(() => selOf(page)).toBe(picked);
   expect(atOf()).toBe(slug);
+});
+
+test("the crumb (#219 §3) is one line at the top of the drawer, above its tabs: a part's parents pick them; a long one is cut from the left, its last crumb always shown", async ({ page }) => {
+  const crumb = drawer(page).locator('[data-perf="crumbs"]');
+  const n = nodeOf("crates-analysis.src.schema");
+  const src = nodeOf(n.parent);
+  await open(page, `?sel=part:${n.id}`);
+  await expect(crumb).toHaveText(`All purposes › ${nodeOf(src.parent).name} › ${src.name} › ${n.name}`);
+  // The top bar's title stays.
+  await expect(title(page)).toBeVisible();
+  // One line, above the drawer's tabs.
+  const row = (await crumb.boundingBox())!;
+  const tabs = (await drawer(page).locator('[role="tablist"]').boundingBox())!;
+  expect(row.y + row.height).toBeLessThanOrEqual(tabs.y + 1);
+  expect(row.height).toBeLessThanOrEqual(34);
+  // A parent is a part pick, a step of its own.
+  await crumb.locator('button[data-perf="crumb"]', { hasText: src.name }).tap();
+  await expect.poll(() => selOf(page)).toBe(`part:${src.id}`);
+  await expect(crumb).toHaveText(`All purposes › ${nodeOf(src.parent).name} › ${src.name}`);
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(`part:${n.id}`);
+  // A step's crumb, longer than the phone is wide: its start is cut off, its last crumb shown whole.
+  const sc = V2.scenarios.find((x: Json) => x.chapters.length > 1);
+  await open(page, `?sel=step:${sc.id.slice("scenario:".length)}/${sc.chapters[1].from + 1}`);
+  const last = crumb.locator('[aria-current="location"]');
+  await expect(last).toHaveText(`Step ${sc.chapters[1].from + 1}`);
+  const first = (await crumb.locator('[data-perf="crumb"]').first().boundingBox())!;
+  const end = (await last.boundingBox())!;
+  const width = page.viewportSize()!.width;
+  expect(first.x).toBeLessThan(0);
+  expect(end.x).toBeGreaterThanOrEqual(0);
+  expect(end.x + end.width).toBeLessThanOrEqual(width);
 });

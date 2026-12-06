@@ -25,15 +25,17 @@
 // its purpose's colour and the rest faint. A click on the background (or Escape) sets the focus to
 // the scope (#219: the purpose or the unclaimed parts; nothing at the PR's fold and in the code
 // view), never changing it; a double-click on a part with nothing inside to open goes to the code
-// view at it (`at=code`). Every open and fold is a history entry (canvas/store.ts); Backspace's
-// fold and the pick it makes are one.
+// view at it (`at=code`). Every open and fold is a history entry (canvas/store.ts). Backspace is
+// up one crumb (#219 §3, Crumb.tsx): from a part to its parent part, the frame round it folded
+// (the fold and the pick one entry); from a top-level part, a group or a line to the scope; from a
+// purpose to its parent purpose, then All purposes.
 //
 // Gestures: a click selects (a block, a frame's body, a line), and on the selected block, if it
 // has parts inside, opens it; a click on a frame's title folds it; a double-click opens a block
 // with parts inside, or glides to a line's far end and selects it; a click on the background
 // sets the focus to the scope; a drag on the background, or Space + drag anywhere, pans; Ctrl/Cmd +
 // scroll zooms round the pointer, and scroll pans. Mid-glide nothing in the drawing takes the
-// pointer. Keys are touchpoints (keys.ts, the `canvas` area): + − 0 Fit, Backspace out one level,
+// pointer. Keys are touchpoints (keys.ts, the `canvas` area): + − 0 Fit, Backspace up one crumb,
 // Escape, the arrows to the nearest part, ] and [ through the selected part's lines. Each block is
 // a button named by its face (kind, change, name) and, if it opens, the key that opens it
 // (`aria-expanded` false; true on an open frame, box or column), `aria-current` while selected; a
@@ -68,6 +70,7 @@ import { colors, fonts, graph } from "../../tokens.stylex";
 import { cx, cxMap, cxTable } from "../../cx";
 import type { P, Rect } from "../layout/types";
 import type { Model } from "../model";
+import { upCrumb } from "../Crumb";
 import { part, useNav } from "../nav";
 import type { Sel } from "../state";
 import { Cards, DrawnAs, Placed, type Hover } from "./Cards";
@@ -78,7 +81,7 @@ import { changeKey, faceOf, fillOf, kindWord, ringsOf, sizeLine, titleOf, CHANGE
 import { arrow, countAt, rounded, tipOf } from "./paths";
 import type { DLine, Item, Scene } from "./scene";
 import { useCanvas } from "./store";
-import { FoldBar, StepBar, Toolbar, ZoomBar } from "./Bars";
+import { StepBar, Toolbar, ZoomBar } from "./Bars";
 import { purposesOf } from "../purposes";
 import { PURPOSE_DOT } from "../PurposeDot";
 import { drawnFolders } from "../Panel";
@@ -1232,21 +1235,14 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
   });
   touch("zoomFit", fit);
   touch("outLevel", () => {
-    // Folds the innermost open frame round the selection, and selects it.
-    const sc = untrack(scene);
-    const [id] = untrack(selItems);
-    if (id === undefined) return;
-    const open = (x: string | undefined) => {
-      const it = x === undefined ? undefined : sc.items.get(x);
-      return it && (it.kind === "frame" || ((it.kind === "box" || it.kind === "column") && !it.folded));
-    };
-    let f: string | undefined = open(id) ? id : sc.items.get(id)?.parent;
-    while (f !== undefined && !open(f)) f = sc.items.get(f)?.parent;
-    if (f === undefined) return;
-    // The fold and the pick, one history entry.
+    // Up one crumb (#219 §3, Crumb.tsx). A part with a parent part: the parent, its frame round
+    // the part folded, the fold and the pick one history entry.
+    const s = untrack(nav.sel);
+    const up = s?.kind === "part" && s.ids.length === 1 ? m().ancestors(s.ids[0]!).find((x) => m().nodes.get(x)?.kind !== "system" && m().nodes.has(x)) : undefined;
+    if (up === undefined) return void upCrumb(nav, c);
     nav.entry();
-    c.fold(f);
-    selectItem(f);
+    for (const it of untrack(scene).items.values()) if (it.kind === "frame" && it.node?.id === up) c.fold(it.id);
+    nav.select(part(up));
   });
   /** What the keyboard acts on: the selection, else the block or line with the focus. */
   const target = (): { kind: "item" | "line"; id: string } | undefined => {
@@ -1419,7 +1415,6 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     <div {...stylex.attrs(s.canvas)} data-perf="canvas" style={{ "--fade": focus() ? 0.2 : 1 }}>
       <Show when={!map}>
         <Toolbar />
-        <FoldBar />
         <StepBar />
       </Show>
       <div

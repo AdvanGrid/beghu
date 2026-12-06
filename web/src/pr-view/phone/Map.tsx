@@ -19,7 +19,8 @@
 // - Over the map: the key strip along its top (the change colours, or under another Colour by its
 //   values, most-used first, as many as fit on the line; the purposes' dots under a purpose's
 //   fold), then "more ▾", which opens the whole key over the map; Fit; and inside a part, "↑ Up
-//   to ‹parent›". The strip counts the parts the lens draws, folded or not, so the map's start,
+//   to ‹parent›" (it stays beside the view's crumb, #219 §3: it's the drawer's own view of a block,
+//   "Inside ‹part›", not the focus). The strip counts the parts the lens draws, folded or not, so the map's start,
 //   every part folded into a group, still says what the colours mean; the whole key lists only
 //   what's drawn, as the legend does.
 import * as stylex from "@stylexjs/stylex";
