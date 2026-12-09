@@ -914,11 +914,13 @@ test("A shared cause's group comes first, its questions each with two rows; a st
   await expect(card.locator('[data-perf="conflict"] > h5 [data-perf="conflict-question"]')).toHaveCount(a.conflicts.length);
   await expect(card.locator('[data-perf="conflict-number"]')).toHaveText(a.conflicts.map((_: Json, i: number) => `Conflict ${i + 1} of ${a.conflicts.length}`));
   expect(await card.locator('[data-perf="conflict"]').first().evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("solid");
-  // A cause's claim opens in place, its cue turning.
+  // A cause's claim opens in place, its leading chevron turning.
   const line = card.locator('[data-perf="cause"] [data-perf="claim"] button').first();
-  await expect(line).toHaveText(/›$/);
+  await expect(line).toHaveText(/^▸/);
+  await expect(line).toHaveAttribute("aria-expanded", "false");
   await line.click();
-  await expect(line).toHaveText(/⌄$/);
+  await expect(line).toHaveText(/^▾/);
+  await expect(line).toHaveAttribute("aria-expanded", "true");
   await line.click();
   await expect(card.locator('[data-perf="conflict-kind"]')).toHaveText(a.conflicts.map(() => "stated vs code"));
   const issueSide = a.conflicts.flatMap((c: Json) => [c.a, c.b]).find((s: Json) => s.who === "issue");
