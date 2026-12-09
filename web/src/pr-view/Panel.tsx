@@ -632,10 +632,10 @@ function PartFacts(props: { n: Node }) {
       <Show when={n.facets.length > 0 || (n.built ?? []).length > 0}>
         <section data-perf="built">
           <H3>How it's built</H3>
-          <ul {...stylex.attrs(ui.list)}>
+          <ul {...stylex.attrs(ui.table)}>
             <For each={n.built ?? []}>
               {(b) => (
-                <li data-perf="built-row" data-kind={b.kind}>
+                <li {...stylex.attrs(ui.tableRow)} data-perf="built-row" data-kind={b.kind}>
                   <Reveal
                     line={
                       <>
@@ -666,7 +666,7 @@ function Responsibilities(props: { n: Node }) {
   const m = () => nav.model();
   const n = props.n;
   return (
-    <ul {...stylex.attrs(ui.list)} data-perf="responsibilities">
+    <ul {...stylex.attrs(ui.table)} data-perf="responsibilities">
       <For each={n.responsibilities}>
         {(r) => {
           const users = () => m().usersOf(n.id, r.id);
@@ -678,6 +678,7 @@ function Responsibilities(props: { n: Node }) {
           };
           return (
             <li
+              {...stylex.attrs(ui.tableRow)}
               data-perf="responsibility"
               onPointerEnter={(e) => users().length && lit.hover(e, users())}
               onPointerLeave={() => lit.off()}
@@ -871,13 +872,13 @@ function QuestionRow(props: { m: Model; q: Question; level: "h3" | "h4" }) {
 /** Facet assignments in words, each value with its claims. */
 function Facets(props: { m: Model; list: FacetAssignment[] }) {
   return (
-    <ul {...stylex.attrs(ui.list)} data-perf="facets">
+    <ul {...stylex.attrs(ui.table)} data-perf="facets">
       <For each={props.list}>
         {(f) => {
           const def = props.m.facets.get(f.facet);
           const label = (v: string) => (v === UNKNOWN ? UNSETTLED.toLowerCase() : (def?.values.find((x) => x.id === v)?.label ?? v));
           return (
-            <li>
+            <li {...stylex.attrs(ui.tableRow)}>
               <Reveal
                 line={
                   <>

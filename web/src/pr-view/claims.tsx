@@ -120,7 +120,7 @@ function Claimed(props: { m: Model; ids: readonly string[] }) {
     return props.ids.map((id) => map.get(id)).filter((c): c is Claim => c !== undefined);
   };
   return (
-    <ul {...stylex.attrs(ui.list)}>
+    <ul {...stylex.attrs(ui.table)}>
       <For each={list()}>{(c) => <ClaimItem m={props.m} c={c} />}</For>
     </ul>
   );
@@ -130,7 +130,7 @@ function Claimed(props: { m: Model; ids: readonly string[] }) {
 function ClaimItem(props: { m: Model; c: Claim }) {
   const undetermined = () => props.c.status === "undetermined";
   return (
-    <li data-perf="claim" data-claim={props.c.id}>
+    <li {...stylex.attrs(ui.tableRow)} data-perf="claim" data-claim={props.c.id}>
       <Reveal
         line={
           <>
