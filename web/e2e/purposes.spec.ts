@@ -305,6 +305,39 @@ test("A purpose's fold: its blocks within 16, how much of each serves it, the do
   await expect(startOver(page)).toBeEnabled();
 });
 
+test("A purpose's Parts and lines: a card per part and per line, each lighting its own on the canvas while hovered", async ({ context }) => {
+  const page = await signIn(context);
+  const at = tops[1];
+  await open(page, `?sel=${at.id}`, { fit: true });
+  await tab(page, "parts");
+  const p = panel(page);
+  const parts = p.locator('[data-perf="serving-part"]');
+  await expect(parts).toHaveCount(at.serves.length);
+  // Each card: its part, its role, and its claims inside it.
+  const first = at.serves[0];
+  await expect(parts.first()).toHaveAttribute("data-id", first.node);
+  await expect(parts.first()).toContainText(bare(first.role));
+  await expect(parts.first().locator('[data-perf="claim"]')).toHaveCount(first.claims.length);
+  // Hovering a part's card lights its part (or the block holding it), and only while hovered.
+  const lit = viewport(page).locator('[data-focus="lit"]');
+  await parts.first().hover();
+  await expect(lit.first()).toBeVisible();
+  const ids = await lit.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.id!));
+  expect(ids.some((l) => first.node === l || first.node.startsWith(`${l}.`))).toBe(true);
+  await p.locator('[data-perf="walk-title"]').hover();
+  await expect(lit).toHaveCount(0);
+  // A line's card lights its line: one the fold draws (a line inside a closed block isn't drawn).
+  const lines = p.locator('[data-perf="carried-line"]');
+  await expect(lines).toHaveCount(at.carries.length);
+  const drawn = new Set(await viewport(page).locator('[data-perf="canvas-line"]').evaluateAll((els) => els.flatMap((e) => (e as HTMLElement).dataset.members!.split(" "))));
+  const edge = at.carries.map((c: Json) => c.edge as string).find((e: string) => drawn.has(e));
+  expect(edge).toBeDefined();
+  await p.locator(`[data-perf="carried-line"][data-id="${attr(edge!)}"]`).hover();
+  await expect(page.locator("[data-line-drawn][data-lit]").first()).toBeAttached();
+  await p.locator('[data-perf="walk-title"]').hover();
+  await expect(page.locator("[data-line-drawn][data-lit]")).toHaveCount(0);
+});
+
 test("Code view at a part and back: layout A opened down to it (`at=code`), then Back to the fold as it was", async ({ context }) => {
   const page = await signIn(context);
   const at = tops[1];

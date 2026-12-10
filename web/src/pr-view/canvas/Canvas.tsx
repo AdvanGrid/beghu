@@ -391,6 +391,8 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     if (h?.kind === "line") return new Set([h.id]);
     // A hovered part's own lines, each lighting its route through the trunks it rides.
     if (h?.kind === "item") return focus()?.lines ?? new Set();
+    // Lines the panel lights (a line's card, a conflict's), each with its route.
+    if (c.lit()?.edges.length) return focus()?.lines ?? new Set();
     return selLines();
   });
   const litTrunks = createMemo((): ReadonlySet<string> => {
