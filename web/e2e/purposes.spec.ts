@@ -326,10 +326,13 @@ test("A purpose's Parts and lines: a card per part and per line, each lighting i
   expect(ids.some((l) => first.node === l || first.node.startsWith(`${l}.`))).toBe(true);
   await p.locator('[data-perf="walk-title"]').hover();
   await expect(lit).toHaveCount(0);
-  // A line's card lights its line.
+  // A line's card lights its line: one the fold draws (a line inside a closed block isn't drawn).
   const lines = p.locator('[data-perf="carried-line"]');
   await expect(lines).toHaveCount(at.carries.length);
-  await lines.first().hover();
+  const drawn = new Set(await viewport(page).locator('[data-perf="canvas-line"]').evaluateAll((els) => els.flatMap((e) => (e as HTMLElement).dataset.members!.split(" "))));
+  const edge = at.carries.map((c: Json) => c.edge as string).find((e: string) => drawn.has(e));
+  expect(edge).toBeDefined();
+  await p.locator(`[data-perf="carried-line"][data-id="${attr(edge!)}"]`).hover();
   await expect(page.locator("[data-line-drawn][data-lit]").first()).toBeAttached();
   await p.locator('[data-perf="walk-title"]').hover();
   await expect(page.locator("[data-line-drawn][data-lit]")).toHaveCount(0);
