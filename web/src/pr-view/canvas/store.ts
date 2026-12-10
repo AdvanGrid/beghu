@@ -570,7 +570,15 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
         draw({ ...d, state: next });
         return true;
       }
-      const need = openings(model(), untrack(scene), sel, d.state.folded, groupsOf(model(), untrack(settings)).groups);
+      // A part with no lines, in the hidden grid (the code view a leaf's double-click went to):
+      // the grid is shown, and the scene laid out with it opens down to the part.
+      const sc = untrack(scene);
+      if (sel?.kind === "part" && !untrack(showLonely) && sel.ids.some((id) => sc.holder(id) === undefined && sc.wouldHold(id) !== undefined)) {
+        setShowLonely(true);
+        settling = "open";
+        return true;
+      }
+      const need = openings(model(), sc, sel, d.state.folded, groupsOf(model(), untrack(settings)).groups);
       if (!need) return false;
       const s = d.state;
       const next = { open: new Set([...s.open, ...need.open]), folded: new Set([...s.folded].filter((x) => !need.unfold.has(x))) };

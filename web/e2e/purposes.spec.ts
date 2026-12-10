@@ -1200,7 +1200,7 @@ test("Outside the diff stays within the budget: 29 parts only a conflict reaches
     for (const id of outside.slice(0, shown)) await expect(item(page, `fold-out:${id}`)).toHaveCount(1);
   }
   // `bench`, last, is in "and N more": a pick of it goes to the code view at it (a part with no
-  // lines, in the grid layout A shows when asked).
+  // lines, in the grid layout A shows when asked, shown for it).
   const cut = outside.at(-1)!;
   expect(cut).toBe("bench");
   await open(page, `?sel=part:${cut}`);
@@ -1209,8 +1209,9 @@ test("Outside the diff stays within the budget: 29 parts only a conflict reaches
   await expect.poll(() => atOf(page)).toBe("code");
   await expect(crumb(page)).toHaveText(/^All purposes › Code view › /);
   await expect(viewport(page).locator("[data-serve]")).toHaveCount(0);
-  await page.locator('[data-perf="show-lonely"]').click();
+  await expect(page.locator('[data-perf="show-lonely"]')).toHaveText(/^Hide \d+ parts? with no lines$/);
   await expect(item(page, cut)).toHaveAttribute("data-selected", "");
+  await expect(item(page, cut)).toBeInViewport();
 });
 
 test("Show it under the fold: the newer analysis's plan for the place, the reader's own opens and pulled-out parts kept", async ({ context }) => {
@@ -1419,6 +1420,24 @@ test("The unclaimed parts: a history step, each with its reason, the canvas fold
   await b.hover();
   const reasons = V2.unclaimed.filter((u: Json) => u.node === id || u.node.startsWith(`${id}.`));
   await expect(page.locator('[data-perf="hover-card"] [data-perf="card-reason"]').first()).toContainText(reasons[0].reason);
+  // A double-click on one with nothing inside and no lines goes to the code view at it, its grid
+  // shown so the part is drawn there, selected and in view; Back returns to the fold.
+  const leaf = item(page, "top-level-files");
+  await expect(leaf).toHaveAttribute("data-perf", "block");
+  await leaf.dblclick();
+  await settled(page);
+  await expect.poll(() => atOf(page)).toBe("code");
+  await expect.poll(() => selOf(page)).toBe("part:top-level-files");
+  await expect(page.locator('[data-perf="show-lonely"]')).toHaveText(/^Hide \d+ parts? with no lines$/);
+  await expect(leaf).toHaveAttribute("data-selected", "");
+  await expect(leaf).toBeInViewport();
+  // Back: the fold again, the part still picked (the double-click's first click), then the unclaimed parts.
+  await page.goBack();
+  await expect.poll(() => atOf(page)).toBe("unclaimed");
+  expect(selOf(page)).toBe("part:top-level-files");
+  await expect(leaf).toHaveAttribute("data-perf", "block");
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe("unclaimed");
   // Back: the PR again.
   await page.goBack();
   await expect.poll(() => selOf(page)).toBeNull();
