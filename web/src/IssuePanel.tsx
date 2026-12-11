@@ -70,6 +70,9 @@ import { at, atString, idAt, isAt, issuePath, parseAt } from "./at";
 import { ChunkFailure } from "./chunks";
 import { Blocks, Linked, LinksRow, ParentCrumb, RelatesTo, SubIssues } from "./Relationships";
 import { Markdown } from "./md/Markdown";
+import { variant } from "./pr-view/prototype/data";
+import { Switcher } from "./pr-view/prototype/bits";
+import { PanelBrief, talkHidden, ViewButton } from "./pr-view/prototype/PanelBrief";
 import { openLightbox } from "./md/media";
 import { md } from "./md/tokens.stylex";
 import { marked } from "./md/walker";
@@ -685,6 +688,8 @@ function Body(props: {
   const focusHref = () => `${issuePath(d())}${withMode(props.search, "focus", atString(d()))}`;
   const focused = () => modeOf(props.search) === "focus" && isAt(d().id, focusOf(props.search));
   const navigate = useNavigate();
+  /** PROTOTYPE: to the PR view, its way back being this panel. */
+  const protoView = () => navigate(`/${props.d.owner}/${props.d.repo}/pull/${props.d.number}/view`, { state: { back: window.location.pathname + window.location.search } });
   touch("focusIssue", () => {
     if (!untrack(focused)) navigate(untrack(focusHref), { scroll: false });
   });
@@ -863,7 +868,11 @@ function Body(props: {
                 </a>
               }
             >
-              <AnalyseButton d={d()} />
+              {/* PROTOTYPE: PR view is always there, for a PR with no analysis too. */}
+              <Show when={variant() !== "off"} fallback={<AnalyseButton d={d()} />}>
+                <ViewButton view={protoView} />
+                <AnalyseButton d={d()} inView />
+              </Show>
               <OpenOnGitHub href={githubUrl(d())} />
             </Show>
             <a href={`/issues${props.search}`} noscroll {...stylex.attrs(s.action)} aria-label={d().kind === "pr" ? "Close the PR panel" : "Close the issue"} title="Close">
@@ -909,6 +918,24 @@ function Body(props: {
         </Show>
         <div ref={titleEnd} />
         <Show when={d().pr}>{(pr) => <PullBranches pr={pr()} />}</Show>
+        {/* PROTOTYPE (pr-view/prototype/README.md) */}
+        <Show when={d().pr}>
+          <Switcher />
+          <Show when={variant() !== "off"}>
+            <PanelBrief
+              number={d().number}
+              head={d().pr?.head ?? "branch"}
+              view={protoView}
+              by={() => <Byline author={d().author}>opened <Ago at={d().created_at} /></Byline>}
+              description={() => (
+                <Show when={d().body.length > 0} fallback={<span {...stylex.attrs(s.muted)}>No description provided.</span>}>
+                  <Markdown md={d().body} links={links(d(), d().refs, d().media, props.search)} terms={terms("body")} />
+                </Show>
+              )}
+            />
+          </Show>
+        </Show>
+        <div {...stylex.attrs(d().pr && talkHidden() && s.protoHidden)}>
         <dl {...stylex.attrs(s.props)}>
           <PropRow prop="assignees" title="Assignees" d={d()} at={at()} open={picking() === "assignees"} setOpen={setOpen("assignees")} unit="assignees" cue={held.unitCue("assignees")} tint={held.unitTint("assignees")}>
             <For each={d().assignees} keyed={(u) => u.login} fallback={<span {...stylex.attrs(s.muted)}>No one</span>}>
@@ -1082,6 +1109,7 @@ function Body(props: {
           </p>
         </Show>
         <StillImporting />
+        </div>
         <Show when={hasImages()}>
           <OfferImage scroller={scroller} />
         </Show>
@@ -1390,7 +1418,7 @@ function RoleLine(props: { d: ShownDetail }) {
  * What the links and media in a post of `d` resolve against: their place, the list's view, `refs`,
  * the `media` map, and the post on GitHub (comment `comment`, or the body).
  */
-function links(
+export function links(
   d: Pick<IssueDetail, "owner" | "repo" | "number" | "kind">,
   refs: IssueDetail["refs"],
   media: IssueDetail["media"],
@@ -1611,6 +1639,7 @@ const rolePulse = stylex.keyframes({
 });
 
 const s = stylex.create({
+  protoHidden: { display: "none" },
   divider: {
     backgroundColor: {
       default: colors.line,

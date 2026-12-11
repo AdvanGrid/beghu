@@ -72,6 +72,9 @@ import { Panel } from "./Panel";
 import { rootOf, trailParam } from "./path/trail";
 import { parseState, sameScope, sameSel, scopeString, selString, writeState, type Replacing, type Scope, type Sel, type Tab, type ViewState } from "./state";
 import { ui } from "./ui";
+import { keepParams, variant } from "./prototype/data";
+import { ProtoView } from "./prototype/ProtoView";
+import { Switcher } from "./prototype/bits";
 
 /** The phone's view (#186): its own chunk, loaded below 720 px. */
 const Phone = lazy(
@@ -180,11 +183,14 @@ export function PrView(props: RouteSectionProps) {
       offPush();
     };
   });
-  return (
-    <div {...stylex.attrs(s.view)} data-perf="pr-view">
+  // PROTOTYPE: today's top bar and body, mounted by the variants or (off) as they were.
+  const location = useLocation<Back>();
+  const topBar = () => (
       <Show when={!phone()}>
         <TopBar where={where()} graph={graph} detail={detail} nav={nav()} />
       </Show>
+  );
+  const explorers = () => (
       <Errored
         fallback={(err, reset) => (
           <>
@@ -211,6 +217,15 @@ export function PrView(props: RouteSectionProps) {
           </Show>
         </Loading>
       </Errored>
+  );
+  return (
+    <div {...stylex.attrs(s.view)} data-perf="pr-view">
+      <Show when={!phone()}>
+        <Switcher />
+      </Show>
+      <Show when={!phone() && variant() !== "off"} fallback={<>{topBar()}{explorers()}</>}>
+        <ProtoView where={where()} detail={detail} graph={graph} nav={nav} back={prHref(where(), location.state?.back)} explorers={explorers} />
+      </Show>
     </div>
   );
 }
@@ -531,7 +546,7 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   const go = (next: ViewState, how: History, stepping?: string) => {
     if (!written) queueMicrotask(() => (written = undefined));
     written = next;
-    const url = location.pathname + writeState({ ...next, at: atParam(next.at, next.sel, untrack(model)) }, untrack(outside));
+    const url = untrack(() => keepParams(location.pathname + writeState({ ...next, at: atParam(next.at, next.sel, untrack(model)) }, untrack(outside))));
     // An entry begun this tick pushes with the URL's change.
     if (pending) {
       const st = pending;
@@ -638,7 +653,7 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
       queueMicrotask(() => {
         if (pending !== st) return;
         pending = undefined;
-        navigate(location.pathname + location.search, { scroll: false, state: st });
+        navigate(untrack(() => keepParams(location.pathname + location.search)), { scroll: false, state: st });
       });
     },
   };
