@@ -956,7 +956,7 @@ function Body(props: {
             />
           </Show>
         </Show>
-        <div {...stylex.attrs(d().pr && (phoneProto() ? phoneTalkHidden() : talkHidden()) && s.protoHidden)}>
+        <div {...stylex.attrs(d().pr && (phoneProto() ? phoneTalkHidden() : talkHidden()) && s.protoHidden, phonePage() && d().pr && s.phoneSwipe)}>
         <dl {...stylex.attrs(s.props)}>
           <PropRow prop="assignees" title="Assignees" d={d()} at={at()} open={picking() === "assignees"} setOpen={setOpen("assignees")} unit="assignees" cue={held.unitCue("assignees")} tint={held.unitTint("assignees")}>
             <For each={d().assignees} keyed={(u) => u.login} fallback={<span {...stylex.attrs(s.muted)}>No one</span>}>
@@ -1663,7 +1663,8 @@ const s = stylex.create({
   protoHidden: { display: "none" },
   // PROTOTYPE (#232): C's page over the list, under the prototype's strip; room for the merge bar.
   phonePage: { position: "fixed", zIndex: 40, bottom: 0, left: 0, right: 0, top: 30 },
-  phoneFoot: { paddingBottom: 72 },
+  phoneFoot: { overflowX: "hidden", paddingBottom: 72 },
+  phoneSwipe: { transform: "translateX(var(--swipe-x, 0px))", transition: "transform var(--swipe-t, 0ms) ease-out" },
   divider: {
     backgroundColor: {
       default: colors.line,

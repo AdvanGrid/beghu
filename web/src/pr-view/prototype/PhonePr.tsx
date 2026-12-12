@@ -11,7 +11,8 @@
 //   that opens into a sheet, a bypass a slider. Files is the PR view's, beside its map: every
 //   diff in one scroll, the file list in a drawer like the map's, wrapping a switch.
 //   Round 2, C picked: the panel itself is the page, an issue's too; tabs swipe sideways; Files is
-//   one file at a time, ending at the file's end with Viewed at its foot.
+//   one file at a time, ending at the file's end, Viewed in the drawer's peek. A swipe drags the
+//   next tab in, and goes back if let go short.
 //
 // Every screen past the panel is a browser history entry, so the phone's Back walks out of it.
 // Checks, rules and merges are made up (data.ts); the diffs are real.
@@ -77,6 +78,7 @@ const back = () => history.back();
 /** The panel's tab, kept from PR to PR. */
 type Tab = "brief" | "files" | "checks" | "commits" | "talk";
 const [tab, setTab] = createSignal<Tab>("brief");
+const tabNow = tab;
 /** The panel's own content (the properties, the body, the comments) is the Discussion tab's, in A. */
 export const phoneTalkHidden = () => phoneProto() && pv() !== "b" && tab() !== "talk";
 /** C: an issue or a PR is a page over the list, opened and left the same way (IssuePanel.tsx). */
@@ -152,7 +154,8 @@ function Strip() {
 type Inner = PhoneProps & { data: PrData; map: () => void };
 
 /** The tab's content, the same in every variant. `files` opens Files at a file. */
-function TabBody(p: Inner & { files: (path: string) => void }) {
+function TabBody(p: Inner & { files: (path: string) => void; tab?: Tab }) {
+  const tab = () => p.tab ?? tabNow();
   const [whole, setWhole] = createSignal(false);
   const [open, setOpen] = createSignal<ReadonlySet<string>>(new Set<string>());
   const groups = () => byFolder(p.data.files);
@@ -215,6 +218,10 @@ function TabBody(p: Inner & { files: (path: string) => void }) {
       </Show>
       <Show when={tab() === "commits"}>
         <CommitList commits={p.data.commits} max={30} />
+      </Show>
+      <Show when={tab() === "talk" && pv() === "c" && p.tab}>
+        <span {...stylex.attrs(b.h3)}>Discussion</span>
+        <p {...stylex.attrs(b.p, b.muted, b.small)}>The properties, the description and the comments.</p>
       </Show>
       <Show when={tab() === "talk" && pv() === "b"}>
         <Description by={p.by()} lines={10} open toggle={undefined}>{p.description()}</Description>
@@ -778,35 +785,87 @@ const sideways = (el: globalThis.Element | null, stop: globalThis.Element) => {
   }
   return false;
 };
-let swipe: { x: number; y: number; t: number } | undefined;
+/** The tab a swipe drags in, while it drags: drawn beside the current one. */
+const [peer, setPeer] = createSignal<{ tab: Tab; side: 1 | -1 }>();
+let swipe: { x: number; y: number; lock?: "x" | "y"; page: HTMLElement; dx: number; vx: number; t: number; lift: number } | undefined;
+const neighbour = (d: 1 | -1) => TABS[TABS.findIndex(([id]) => id === tab()) + d]?.[0];
+const slide = (page: HTMLElement, px: number, ms: number) => {
+  page.style.setProperty("--swipe-t", `${ms}ms`);
+  page.style.setProperty("--swipe-x", `${px}px`);
+};
 document.addEventListener(
   "touchstart",
   (e) => {
     swipe = undefined;
     const t = e.touches[0];
     const el = e.target as globalThis.Element;
-    const page = el.closest?.("[data-swipe-tabs]");
+    const page = el.closest?.<HTMLElement>("[data-swipe-tabs]");
     if (!t || e.touches.length > 1 || !page || !phonePage() || ph().s !== "panel" || el.closest("input, textarea, select") || sideways(el, page)) return;
-    swipe = { x: t.clientX, y: t.clientY, t: performance.now() };
+    swipe = { x: t.clientX, y: t.clientY, page, dx: 0, vx: 0, t: performance.now(), lift: 0 };
   },
   { passive: true },
 );
 document.addEventListener(
-  "touchend",
+  "touchmove",
   (e) => {
     const s = swipe;
-    swipe = undefined;
-    const t = e.changedTouches[0];
-    if (!s || !t) return;
+    const t = e.touches[0];
+    if (!s || !t || s.lock === "y") return;
     const dx = t.clientX - s.x;
     const dy = t.clientY - s.y;
-    if (Math.abs(dx) < 60 || Math.abs(dx) < 2 * Math.abs(dy) || performance.now() - s.t > 800) return;
-    if (getSelection()?.toString()) return;
-    const i = TABS.findIndex(([id]) => id === tab()) + (dx < 0 ? 1 : -1);
-    if (i >= 0 && i < TABS.length) pickTab(TABS[i]![0]);
+    if (!s.lock) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) return void (s.lock = "y");
+      if (Math.abs(dx) < 10 || getSelection()?.toString()) return;
+      s.lock = "x";
+      // The neighbour lines up with the top of what shows, under the stuck tabs.
+      const body = s.page.querySelector<HTMLElement>("[data-swipe-body]");
+      const tabs = s.page.querySelector<HTMLElement>('[data-tabs="pr"]');
+      if (body && tabs) s.lift = Math.max(0, tabs.getBoundingClientRect().bottom - body.getBoundingClientRect().top);
+      s.page.style.setProperty("--peer-top", `${s.lift}px`);
+    }
+    e.preventDefault();
+    const now = performance.now();
+    s.vx = (dx - s.dx) / Math.max(1, now - s.t);
+    s.t = now;
+    s.dx = dx;
+    const side = dx < 0 ? 1 : -1;
+    const next = neighbour(side);
+    if (next) {
+      if (peer()?.tab !== next) setPeer({ tab: next, side });
+      slide(s.page, dx, 0);
+    } else {
+      setPeer(undefined);
+      slide(s.page, dx * 0.25, 0); // the last tab: it gives a little, and comes back
+    }
   },
-  { passive: true },
+  { passive: false },
 );
+const settle = () => {
+  const s = swipe;
+  swipe = undefined;
+  if (!s || s.lock !== "x") return;
+  const w = s.page.clientWidth;
+  const side = s.dx < 0 ? 1 : -1;
+  const next = neighbour(side);
+  const go = next && (Math.abs(s.dx) > w * 0.35 || (Math.abs(s.vx) > 0.4 && Math.sign(s.vx) === -side && Math.abs(s.dx) > 30));
+  if (!go) {
+    slide(s.page, 0, 180);
+    setTimeout(() => setPeer(undefined), 200);
+    return;
+  }
+  slide(s.page, -side * w, 180);
+  setTimeout(() => {
+    setPeer(undefined);
+    setTab(next);
+    slide(s.page, 0, 0);
+    s.page.scrollTop -= s.lift;
+    const list = document.querySelector<HTMLElement>('[data-tabs="pr"]');
+    const on = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (list && on) list.scrollTo({ left: on.offsetLeft - (list.clientWidth - on.offsetWidth) / 2, behavior: "smooth" });
+  }, 190);
+};
+document.addEventListener("touchend", settle, { passive: true });
+document.addEventListener("touchcancel", settle, { passive: true });
 
 /** C's PR: in the panel's own page (IssuePanel.tsx), tabs under the title, the merge bar at the foot. */
 function C(p: Inner & { close: () => void }) {
@@ -815,7 +874,16 @@ function C(p: Inner & { close: () => void }) {
     <>
       <div data-tabs-mark />
       <Tabs />
-      <TabBody {...p} files={(f) => push({ s: "files", f })} />
+      <div data-swipe-body {...stylex.attrs(x.swipe)}>
+        <TabBody {...p} files={(f) => push({ s: "files", f })} />
+        <Show when={peer()} keyed>
+          {(n) => (
+            <div aria-hidden="true" {...stylex.attrs(x.peer, n.side > 0 ? x.peerRight : x.peerLeft)}>
+              <TabBody {...p} tab={n.tab} files={() => {}} />
+            </div>
+          )}
+        </Show>
+      </div>
       <MergeBar onOpen={() => push({ s: "merge" })} />
       <Show when={s() === "merge"}>
         <div {...stylex.attrs(x.scrim)} onClick={back}>
@@ -879,24 +947,16 @@ function FilesC(p: Inner) {
             <Show when={wrap()} keyed>
               {(w) => <PhoneDiff f={file} wrap={w} />}
             </Show>
-            <div {...stylex.attrs(x.fileEnd)}>
-              <span {...stylex.attrs(b.muted, b.small)}>End of {name(file.path)}</span>
-              <label {...stylex.attrs(x.viewedBig, viewed().has(file.path) && x.on)}>
-                <input type="checkbox" checked={viewed().has(file.path)} onChange={() => toggleViewed(file.path)} {...stylex.attrs(x.check)} />
-                Viewed
-              </label>
-              <Show when={i() < fs().length - 1} fallback={<span {...stylex.attrs(b.muted, b.small)}>The last file</span>}>
-                <button type="button" {...stylex.attrs(b.button, x.tall)} onClick={() => to(1)}>
-                  Next: {name(fs()[i() + 1]!.path)} ›
-                </button>
-              </Show>
-            </div>
           </div>
         )}
       </Show>
       <div {...stylex.attrs(x.drawer, up() && x.drawerUp)}>
         <div {...stylex.attrs(x.peek)}>
           <button type="button" {...stylex.attrs(b.button, x.tall)} aria-label="Previous file" disabled={i() === 0} onClick={() => to(-1)}>‹</button>
+          <label {...stylex.attrs(x.viewed)}>
+            <input type="checkbox" checked={viewed().has(f().path)} onChange={() => toggleViewed(f().path)} {...stylex.attrs(x.check)} />
+            <span {...stylex.attrs(x.srOnly)}>Viewed</span>
+          </label>
           <button type="button" {...stylex.attrs(x.peekMain)} aria-expanded={up() ? "true" : "false"} onClick={() => setUp(!up())}>
             <span {...stylex.attrs(x.grabIn)} />
             <span {...stylex.attrs(b.rowTitle)}><b>{name(f().path)}</b> <span {...stylex.attrs(b.muted, b.small)}>{i() + 1} of {fs().length} · {viewed().size} viewed</span></span>
@@ -972,8 +1032,6 @@ const x = stylex.create({
   dangerFrame: { boxShadow: `inset 0 0 0 3px ${colors.danger}` },
   mergeBar: { font: "inherit", borderWidth: 0, gap: 10, paddingBlock: 10, paddingInline: 12, alignItems: "center", backgroundColor: colors.bgRaised, color: colors.fg, cursor: "pointer", display: "flex", flexShrink: 0, textAlign: "start", borderTopColor: colors.line, borderTopStyle: "solid", borderTopWidth: 1, paddingBottom: "calc(10px + env(safe-area-inset-bottom))" },
   mergeBarFixed: { position: "fixed", zIndex: 5, bottom: 0, left: 0, right: 0 },
-  fileEnd: { gap: 12, paddingBlock: 20, paddingInline: 14, alignItems: "center", display: "flex", flexDirection: "column", borderTopColor: colors.line, borderTopStyle: "solid", borderTopWidth: 1 },
-  viewedBig: { borderColor: colors.line, borderRadius: 10, borderStyle: "solid", borderWidth: 1, gap: 10, paddingInline: 18, alignItems: "center", boxSizing: "border-box", cursor: "pointer", display: "flex", fontSize: 15, fontWeight: 650, justifyContent: "center", height: 48, width: "100%" },
   mergePill: { borderRadius: 999, paddingInline: 16, alignItems: "center", backgroundColor: colors.hover, display: "flex", flexShrink: 0, fontWeight: 650, height: 36 },
   mergePillGood: { backgroundColor: colors.openBg, color: colors.accentFg },
 
@@ -1006,7 +1064,11 @@ const x = stylex.create({
   headPath: { alignItems: "baseline", display: "flex", flexBasis: 0, flexGrow: 1, minWidth: 0 },
   headDir: { overflow: "hidden", color: colors.muted, direction: "rtl", flexShrink: 1, fontFamily: fonts.mono, fontSize: 11, textAlign: "start", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 },
   headName: { overflow: "hidden", flexShrink: 0, fontSize: 13.5, fontWeight: 650, textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "75%" },
-  viewed: { alignItems: "center", display: "flex", justifyContent: "center", height: 44, width: 36 },
+  viewed: { alignItems: "center", display: "flex", flexShrink: 0, justifyContent: "center", height: 44, width: 36 },
+  swipe: { position: "relative", transform: "translateX(var(--swipe-x, 0px))", transition: "transform var(--swipe-t, 0ms) ease-out" },
+  peer: { position: "absolute", top: "var(--peer-top, 0px)", width: "100%" },
+  peerRight: { left: "100%" },
+  peerLeft: { right: "100%" },
   check: { height: 20, width: 20 },
   srOnly: { overflow: "hidden", clipPath: "inset(50%)", position: "absolute", height: 1, width: 1 },
   pageHead: { gap: 8, paddingBlock: 8, paddingInline: 10, alignItems: "center", backgroundColor: colors.bgRaised, display: "flex", borderBottomColor: colors.line, borderBottomStyle: "solid", borderBottomWidth: 1 },
