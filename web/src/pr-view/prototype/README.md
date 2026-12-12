@@ -21,3 +21,24 @@ To see it: `./dev-ctl start --scale 1k`, `./dev-ctl login tomsj`, then
 `/AdvanGrid/beghu/pull/191?variant=on&pr=failing` (for the purposes and the canvas, upload its
 analyses first: `./dev-ctl analyse AdvanGrid/beghu#191 --version 1`, then `--version 2`), or
 `/acme/infra/pull/17?variant=on` for a PR with no analysis. Screenshots are in `shots/`.
+
+## The phone (#232)
+
+`PhonePr.tsx`, below 720 px on a PR's panel, in three variants switched by the black strip at the
+top (`?pv=a|b|c`; the strip's select is the PR's state, as on the desktop):
+
+- **A · Under the list.** The panel stays under the list, as a phone has it today: merge line,
+  tabs as a strip. Merge… is a full-screen sheet; a bypass asks again in a dialog. A file opens
+  Files over everything: every diff in one scroll, long lines scrolling sideways, "List" a sheet
+  of the files, "Map" the phone's PR view.
+- **B · Pages.** The PR is a page over the list, its tabs at the foot. The merge line opens a
+  merge page; a bypass is a button held down for 1.5 s. A file is a page of its own, wrapped,
+  with Prev, "Viewed, next" and Next at the foot. "Map" is the phone's PR view.
+- **C · Files in the PR view.** The PR is a page, the merge line a bar at the foot that opens a
+  sheet; a bypass is a slider. Files is the PR view's, a switch beside its Map: every diff in one
+  scroll (Wrap on or off), the file list in a drawer like the map's, its peek the current file
+  with ‹ and ›.
+
+Every screen past the panel (merging, the bypass dialog, Files, A's list) is a history entry, so
+the phone's Back walks out of it. To see it: the steps above, then a phone-sized window (or the
+browser's device mode) at `/AdvanGrid/beghu/pull/191?variant=on&pr=failing&pv=a`.

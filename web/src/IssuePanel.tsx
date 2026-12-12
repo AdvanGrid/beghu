@@ -73,6 +73,7 @@ import { Markdown } from "./md/Markdown";
 import { variant } from "./pr-view/prototype/data";
 import { Switcher } from "./pr-view/prototype/bits";
 import { PanelBrief, talkHidden, ViewButton } from "./pr-view/prototype/PanelBrief";
+import { phoneProto, phoneTalkHidden, PhonePr } from "./pr-view/prototype/PhonePr";
 import { openLightbox } from "./md/media";
 import { md } from "./md/tokens.stylex";
 import { marked } from "./md/walker";
@@ -920,8 +921,23 @@ function Body(props: {
         <Show when={d().pr}>{(pr) => <PullBranches pr={pr()} />}</Show>
         {/* PROTOTYPE (pr-view/prototype/README.md) */}
         <Show when={d().pr}>
-          <Switcher />
-          <Show when={variant() !== "off"}>
+          <Show when={!phoneProto()}><Switcher /></Show>
+          <Show when={phoneProto()}>
+            <PhonePr
+              number={d().number}
+              owner={d().owner}
+              repo={d().repo}
+              title={d().title}
+              head={d().pr?.head ?? "branch"}
+              by={() => <Byline author={d().author}>opened <Ago at={d().created_at} /></Byline>}
+              description={() => (
+                <Show when={d().body.length > 0} fallback={<span {...stylex.attrs(s.muted)}>No description provided.</span>}>
+                  <Markdown md={d().body} links={links(d(), d().refs, d().media, props.search)} terms={terms("body")} />
+                </Show>
+              )}
+            />
+          </Show>
+          <Show when={variant() !== "off" && !phoneProto()}>
             <PanelBrief
               number={d().number}
               head={d().pr?.head ?? "branch"}
@@ -935,7 +951,7 @@ function Body(props: {
             />
           </Show>
         </Show>
-        <div {...stylex.attrs(d().pr && talkHidden() && s.protoHidden)}>
+        <div {...stylex.attrs(d().pr && (phoneProto() ? phoneTalkHidden() : talkHidden()) && s.protoHidden)}>
         <dl {...stylex.attrs(s.props)}>
           <PropRow prop="assignees" title="Assignees" d={d()} at={at()} open={picking() === "assignees"} setOpen={setOpen("assignees")} unit="assignees" cue={held.unitCue("assignees")} tint={held.unitTint("assignees")}>
             <For each={d().assignees} keyed={(u) => u.login} fallback={<span {...stylex.attrs(s.muted)}>No one</span>}>

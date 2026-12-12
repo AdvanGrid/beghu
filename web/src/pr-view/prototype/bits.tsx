@@ -12,11 +12,14 @@ import { commitChecks,
 } from "./data";
 import { offers, show, useKey } from "./keys";
 
+/** PROTOTYPE (phone): no keys on a phone, so no key caps. */
+let noKeys: () => boolean = () => false;
+export const setNoKeys = (f: () => boolean) => (noKeys = f);
 export function Kbd(props: { k: string; on?: "fill" }) {
   return (
-    <kbd aria-hidden="true" {...stylex.attrs(b.kbd, props.on === "fill" && b.kbdFill)}>
+    <Show when={!noKeys()}><kbd aria-hidden="true" {...stylex.attrs(b.kbd, props.on === "fill" && b.kbdFill)}>
       {show(props.k)}
-    </kbd>
+    </kbd></Show>
   );
 }
 
