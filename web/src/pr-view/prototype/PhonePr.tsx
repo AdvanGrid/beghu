@@ -10,6 +10,8 @@
 // - C, "Files in the PR view": the PR is a page over the list, the merge line a bar at the foot
 //   that opens into a sheet, a bypass a slider. Files is the PR view's, beside its map: every
 //   diff in one scroll, the file list in a drawer like the map's, wrapping a switch.
+//   Round 2, C picked: the panel itself is the page, an issue's too; tabs swipe sideways; Files is
+//   one file at a time, ending at the file's end with Viewed at its foot.
 //
 // Every screen past the panel is a browser history entry, so the phone's Back walks out of it.
 // Checks, rules and merges are made up (data.ts); the diffs are real.
@@ -45,8 +47,11 @@ const setPv = (v: Pv) => {
 };
 
 const PHONE = "(max-width: 719.98px)";
-const [phone, setPhone] = createSignal(matchMedia(PHONE).matches);
-matchMedia(PHONE).addEventListener("change", (e) => setPhone(e.matches));
+// `?phone=1` forces the phone layout on a wider screen (an unfolded Fold), `?phone=0` drops it.
+const forced = new URLSearchParams(location.search).get("phone") ?? sessionStorage.getItem("proto.phone");
+if (forced === "1" || forced === "0") sessionStorage.setItem("proto.phone", forced);
+const [phone, setPhone] = createSignal(forced === "1" || matchMedia(PHONE).matches);
+matchMedia(PHONE).addEventListener("change", (e) => setPhone(forced === "1" || e.matches));
 /** On a phone, with the prototype on. */
 export const phoneProto = () => phone() && variant() === "on";
 
@@ -73,7 +78,9 @@ const back = () => history.back();
 type Tab = "brief" | "files" | "checks" | "commits" | "talk";
 const [tab, setTab] = createSignal<Tab>("brief");
 /** The panel's own content (the properties, the body, the comments) is the Discussion tab's, in A. */
-export const phoneTalkHidden = () => phoneProto() && pv() === "a" && tab() !== "talk";
+export const phoneTalkHidden = () => phoneProto() && pv() !== "b" && tab() !== "talk";
+/** C: an issue or a PR is a page over the list, opened and left the same way (IssuePanel.tsx). */
+export const phonePage = () => phoneProto() && pv() === "c";
 const TABS: [Tab, string][] = [["brief", "Brief"], ["files", "Files"], ["checks", "Checks"], ["commits", "Commits"], ["talk", "Discussion"]];
 
 // The controls close with their screen: the bypass is off again the next time they open.
@@ -105,7 +112,9 @@ export function PhonePr(props: PhoneProps) {
     <WithData number={props.number}>
       {(data) => (
         <>
-          <Strip />
+          <Show when={pv() !== "c"}>
+            <Strip />
+          </Show>
           <Show when={pv() === "a"}>
             <A {...props} data={data} map={map} />
           </Show>
@@ -163,7 +172,7 @@ function TabBody(p: Inner & { files: (path: string) => void }) {
         </div>
       </Show>
       <Show when={tab() === "brief"}>
-        <Description by={p.by()} lines={10} open={whole()} toggle={() => setWhole(!whole())}>{p.description()}</Description>
+        <Description by={p.by()} lines={4} open={whole()} toggle={() => setWhole(!whole())}>{p.description()}</Description>
         <div {...stylex.attrs(x.section)}>
           <span {...stylex.attrs(b.h3)}>Most changed</span>
           <For each={areas(p.data.files).slice(0, 5)}>{(a) => <Folder a={a} max={top()} pick={() => (setTab("files"), setOpen((v) => new Set([...v, a.path])))} />}</For>
@@ -207,7 +216,7 @@ function TabBody(p: Inner & { files: (path: string) => void }) {
       <Show when={tab() === "commits"}>
         <CommitList commits={p.data.commits} max={30} />
       </Show>
-      <Show when={tab() === "talk" && pv() !== "a"}>
+      <Show when={tab() === "talk" && pv() === "b"}>
         <Description by={p.by()} lines={10} open toggle={undefined}>{p.description()}</Description>
         <p {...stylex.attrs(b.p, b.muted, b.small)}>The properties and the comments follow here, as the panel shows them today.</p>
       </Show>
@@ -470,7 +479,7 @@ function PhoneDiff(props: { f: PFile; wrap: boolean }) {
 }
 
 /** A file's heading in a scroll of diffs: stuck to the top while its diff is on screen. */
-function FileHeading(props: { f: PFile }) {
+function FileHeading(props: { f: PFile; noCheck?: boolean }) {
   const name = () => props.f.path.slice(props.f.path.lastIndexOf("/") + 1);
   const dir = () => props.f.path.slice(0, -name().length);
   return (
@@ -481,10 +490,12 @@ function FileHeading(props: { f: PFile }) {
         <span {...stylex.attrs(x.headName)}>{name()}</span>
       </span>
       <Lines add={props.f.add} rem={props.f.rem} />
-      <label {...stylex.attrs(x.viewed)}>
-        <input type="checkbox" checked={viewed().has(props.f.path)} onChange={() => toggleViewed(props.f.path)} {...stylex.attrs(x.check)} />
-        <span {...stylex.attrs(x.srOnly)}>Viewed</span>
-      </label>
+      <Show when={!props.noCheck}>
+        <label {...stylex.attrs(x.viewed)}>
+          <input type="checkbox" checked={viewed().has(props.f.path)} onChange={() => toggleViewed(props.f.path)} {...stylex.attrs(x.check)} />
+          <span {...stylex.attrs(x.srOnly)}>Viewed</span>
+        </label>
+      </Show>
     </div>
   );
 }
@@ -616,10 +627,10 @@ function FilesA(p: Inner) {
 
 function Tabs(props: { foot?: boolean }) {
   return (
-    <div role="tablist" aria-label="The PR" {...stylex.attrs(props.foot ? x.footTabs : x.tabs)}>
+    <div role="tablist" aria-label="The PR" data-tabs={props.foot ? undefined : "pr"} {...stylex.attrs(props.foot ? x.footTabs : x.tabs)}>
       <For each={TABS}>
         {([id, name]) => (
-          <button type="button" role="tab" aria-selected={tab() === id ? "true" : "false"} {...stylex.attrs(props.foot ? x.footTab : x.tab, tab() === id && (props.foot ? x.footTabOn : x.tabOn))} onClick={() => setTab(id)}>
+          <button type="button" role="tab" aria-selected={tab() === id ? "true" : "false"} {...stylex.attrs(props.foot ? x.footTab : x.tab, tab() === id && (props.foot ? x.footTabOn : x.tabOn))} onClick={() => pickTab(id)}>
             <Show when={props.foot}>
               <span aria-hidden="true" {...stylex.attrs(x.footIcon)}>{ICON[id]}</span>
             </Show>
@@ -728,17 +739,83 @@ function FilePage(p: Inner) {
   );
 }
 
-// ---- C: Files in the PR view -------------------------------------------------------------------
+// ---- C: pages, Files in the PR view -----------------------------------------------------------
 
+/** C's top: the prototype's strip, then the page's way back to the list. An issue's too. */
+export function PhoneTop(props: { number: number; repo: string; title: string; search: string }) {
+  const navigate = useNavigate();
+  return (
+    <>
+      <Strip />
+      <Top back="Issues" go={() => navigate(`/issues${props.search}`)} title={`${props.repo}#${props.number} ${props.title}`} />
+    </>
+  );
+}
+
+/** A tab, its strip and the page brought to it: the tabs at the top, the tab in view. */
+function pickTab(id: Tab) {
+  setTab(id);
+  requestAnimationFrame(() => {
+    const list = document.querySelector<HTMLElement>('[data-tabs="pr"]');
+    const mark = document.querySelector<HTMLElement>("[data-tabs-mark]");
+    const page = mark?.closest<HTMLElement>("[data-swipe-tabs]");
+    if (list) {
+      const on = list.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (on) list.scrollTo({ left: on.offsetLeft - (list.clientWidth - on.offsetWidth) / 2, behavior: "smooth" });
+    }
+    if (mark && page) {
+      const off = mark.getBoundingClientRect().top - page.getBoundingClientRect().top;
+      if (off < 0) page.scrollTop += off;
+    }
+  });
+}
+
+// A swipe sideways on the page moves to the next or previous tab: not where the swipe starts in
+// something that scrolls sideways itself (a code block, a table, the tab strip).
+const sideways = (el: globalThis.Element | null, stop: globalThis.Element) => {
+  for (let e = el; e && e !== stop; e = e.parentElement) {
+    if (e instanceof HTMLElement && e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(e).overflowX)) return true;
+  }
+  return false;
+};
+let swipe: { x: number; y: number; t: number } | undefined;
+document.addEventListener(
+  "touchstart",
+  (e) => {
+    swipe = undefined;
+    const t = e.touches[0];
+    const el = e.target as globalThis.Element;
+    const page = el.closest?.("[data-swipe-tabs]");
+    if (!t || e.touches.length > 1 || !page || !phonePage() || ph().s !== "panel" || el.closest("input, textarea, select") || sideways(el, page)) return;
+    swipe = { x: t.clientX, y: t.clientY, t: performance.now() };
+  },
+  { passive: true },
+);
+document.addEventListener(
+  "touchend",
+  (e) => {
+    const s = swipe;
+    swipe = undefined;
+    const t = e.changedTouches[0];
+    if (!s || !t) return;
+    const dx = t.clientX - s.x;
+    const dy = t.clientY - s.y;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < 2 * Math.abs(dy) || performance.now() - s.t > 800) return;
+    if (getSelection()?.toString()) return;
+    const i = TABS.findIndex(([id]) => id === tab()) + (dx < 0 ? 1 : -1);
+    if (i >= 0 && i < TABS.length) pickTab(TABS[i]![0]);
+  },
+  { passive: true },
+);
+
+/** C's PR: in the panel's own page (IssuePanel.tsx), tabs under the title, the merge bar at the foot. */
 function C(p: Inner & { close: () => void }) {
   const s = () => ph().s;
   return (
-    <div {...stylex.attrs(x.screen)}>
-      <Top back="Issues" go={p.close} title={`#${p.number} ${p.title}`} />
+    <>
+      <div data-tabs-mark />
       <Tabs />
-      <div {...stylex.attrs(x.scroll)}>
-        <TabBody {...p} files={(f) => push({ s: "files", f })} />
-      </div>
+      <TabBody {...p} files={(f) => push({ s: "files", f })} />
       <MergeBar onOpen={() => push({ s: "merge" })} />
       <Show when={s() === "merge"}>
         <div {...stylex.attrs(x.scrim)} onClick={back}>
@@ -751,13 +828,13 @@ function C(p: Inner & { close: () => void }) {
       <Show when={s() === "files"}>
         <FilesC {...p} />
       </Show>
-    </div>
+    </>
   );
 }
 
 function MergeBar(props: { onOpen: () => void }) {
   return (
-    <button type="button" {...stylex.attrs(x.mergeBar)} onClick={() => props.onOpen()}>
+    <button type="button" {...stylex.attrs(x.mergeBar, x.mergeBarFixed)} onClick={() => props.onOpen()}>
       <VerdictMark />
       <span {...stylex.attrs(b.rowMain)}>
         <b {...stylex.attrs(b.rowTitle)}>{verdict().title}</b>
@@ -768,17 +845,20 @@ function MergeBar(props: { onOpen: () => void }) {
   );
 }
 
-/** C's Files: the PR view's, beside its map; the list a drawer, like the map's. */
+/**
+ * C's Files: the PR view's, beside its map. One file at a time, its scroll ending with the file:
+ * Viewed and the next file at its foot. The list is a drawer, like the map's; the file is this
+ * history entry's (in place), so Back leaves Files.
+ */
 function FilesC(p: Inner) {
-  const [top, setTop] = createSignal(untrack(() => ph().f) ?? "");
   const [wrap, setWrap] = createSignal(true);
   const [up, setUp] = createSignal(false);
-  let scroller: HTMLDivElement | undefined;
   const fs = () => ordered(p.data);
-  const i = () => fs().findIndex((f) => f.path === top());
-  const step = (d: number) => {
+  const i = () => Math.max(0, fs().findIndex((f) => f.path === ph().f));
+  const f = () => fs()[i()]!;
+  const to = (d: number) => {
     const n = fs()[i() + d];
-    if (n) goTo(scroller, n.path);
+    if (n) swap({ s: "files", f: n.path });
   };
   const name = (path: string) => path.slice(path.lastIndexOf("/") + 1);
   return (
@@ -792,21 +872,40 @@ function FilesC(p: Inner) {
         <span {...stylex.attrs(b.grow)} />
         <button type="button" aria-pressed={wrap() ? "true" : "false"} {...stylex.attrs(b.button, x.tall, wrap() && x.on)} onClick={() => setWrap(!wrap())}>Wrap</button>
       </header>
-      <Show when={wrap()} keyed>
-        {(w) => <Stream files={fs()} wrap={w} at={untrack(top)} onTop={setTop} scroller={(el) => (scroller = el)} foot={64} />}
+      <Show when={f()} keyed>
+        {(file) => (
+          <div style={{ "--foot": "64px" }} {...stylex.attrs(x.stream)}>
+            <FileHeading f={file} noCheck />
+            <Show when={wrap()} keyed>
+              {(w) => <PhoneDiff f={file} wrap={w} />}
+            </Show>
+            <div {...stylex.attrs(x.fileEnd)}>
+              <span {...stylex.attrs(b.muted, b.small)}>End of {name(file.path)}</span>
+              <label {...stylex.attrs(x.viewedBig, viewed().has(file.path) && x.on)}>
+                <input type="checkbox" checked={viewed().has(file.path)} onChange={() => toggleViewed(file.path)} {...stylex.attrs(x.check)} />
+                Viewed
+              </label>
+              <Show when={i() < fs().length - 1} fallback={<span {...stylex.attrs(b.muted, b.small)}>The last file</span>}>
+                <button type="button" {...stylex.attrs(b.button, x.tall)} onClick={() => to(1)}>
+                  Next: {name(fs()[i() + 1]!.path)} ›
+                </button>
+              </Show>
+            </div>
+          </div>
+        )}
       </Show>
       <div {...stylex.attrs(x.drawer, up() && x.drawerUp)}>
         <div {...stylex.attrs(x.peek)}>
-          <button type="button" {...stylex.attrs(b.button, x.tall)} aria-label="Previous file" onClick={() => step(-1)}>‹</button>
+          <button type="button" {...stylex.attrs(b.button, x.tall)} aria-label="Previous file" disabled={i() === 0} onClick={() => to(-1)}>‹</button>
           <button type="button" {...stylex.attrs(x.peekMain)} aria-expanded={up() ? "true" : "false"} onClick={() => setUp(!up())}>
             <span {...stylex.attrs(x.grabIn)} />
-            <span {...stylex.attrs(b.rowTitle)}><b>{name(top())}</b> <span {...stylex.attrs(b.muted, b.small)}>{i() + 1} of {fs().length} · {viewed().size} viewed</span></span>
+            <span {...stylex.attrs(b.rowTitle)}><b>{name(f().path)}</b> <span {...stylex.attrs(b.muted, b.small)}>{i() + 1} of {fs().length} · {viewed().size} viewed</span></span>
           </button>
-          <button type="button" {...stylex.attrs(b.button, x.tall)} aria-label="Next file" onClick={() => step(1)}>›</button>
+          <button type="button" {...stylex.attrs(b.button, x.tall)} aria-label="Next file" disabled={i() === fs().length - 1} onClick={() => to(1)}>›</button>
         </div>
         <Show when={up()}>
           <div {...stylex.attrs(x.drawerList)}>
-            <FileList data={p.data} on={top()} pick={(f) => (setUp(false), requestAnimationFrame(() => goTo(scroller, f)))} />
+            <FileList data={p.data} on={f().path} pick={(path) => (setUp(false), swap({ s: "files", f: path }))} />
           </div>
         </Show>
       </div>
@@ -872,6 +971,9 @@ const x = stylex.create({
   danger: { boxShadow: `inset 0 0 0 2px ${colors.danger}` },
   dangerFrame: { boxShadow: `inset 0 0 0 3px ${colors.danger}` },
   mergeBar: { font: "inherit", borderWidth: 0, gap: 10, paddingBlock: 10, paddingInline: 12, alignItems: "center", backgroundColor: colors.bgRaised, color: colors.fg, cursor: "pointer", display: "flex", flexShrink: 0, textAlign: "start", borderTopColor: colors.line, borderTopStyle: "solid", borderTopWidth: 1, paddingBottom: "calc(10px + env(safe-area-inset-bottom))" },
+  mergeBarFixed: { position: "fixed", zIndex: 5, bottom: 0, left: 0, right: 0 },
+  fileEnd: { gap: 12, paddingBlock: 20, paddingInline: 14, alignItems: "center", display: "flex", flexDirection: "column", borderTopColor: colors.line, borderTopStyle: "solid", borderTopWidth: 1 },
+  viewedBig: { borderColor: colors.line, borderRadius: 10, borderStyle: "solid", borderWidth: 1, gap: 10, paddingInline: 18, alignItems: "center", boxSizing: "border-box", cursor: "pointer", display: "flex", fontSize: 15, fontWeight: 650, justifyContent: "center", height: 48, width: "100%" },
   mergePill: { borderRadius: 999, paddingInline: 16, alignItems: "center", backgroundColor: colors.hover, display: "flex", flexShrink: 0, fontWeight: 650, height: 36 },
   mergePillGood: { backgroundColor: colors.openBg, color: colors.accentFg },
 

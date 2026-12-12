@@ -39,6 +39,13 @@ top (`?pv=a|b|c`; the strip's select is the PR's state, as on the desktop):
   scroll (Wrap on or off), the file list in a drawer like the map's, its peek the current file
   with ‹ and ›.
 
+Round 2 (the owner picked C): an issue is the same page as a PR, opened from the list and left by
+"‹ Issues" or Back, its content the panel's own. On a PR the description shows 4 lines, a swipe
+sideways moves between the tabs, and the Discussion tab is the panel's own properties, body and
+comments. Files shows one file at a time, its scroll ending with the file: Viewed (a large
+checkbox) and the next file at its foot, ‹ and › and the drawer's list moving in place, so Back
+leaves Files. `?phone=1` forces the phone layout on a wider screen (an unfolded Fold).
+
 Every screen past the panel (merging, the bypass dialog, Files, A's list) is a history entry, so
 the phone's Back walks out of it. To see it: the steps above, then a phone-sized window (or the
 browser's device mode) at `/AdvanGrid/beghu/pull/191?variant=on&pr=failing&pv=a`.

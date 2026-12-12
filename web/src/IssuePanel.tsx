@@ -73,7 +73,7 @@ import { Markdown } from "./md/Markdown";
 import { variant } from "./pr-view/prototype/data";
 import { Switcher } from "./pr-view/prototype/bits";
 import { PanelBrief, talkHidden, ViewButton } from "./pr-view/prototype/PanelBrief";
-import { phoneProto, phoneTalkHidden, PhonePr } from "./pr-view/prototype/PhonePr";
+import { phonePage, phoneProto, phoneTalkHidden, PhonePr, PhoneTop } from "./pr-view/prototype/PhonePr";
 import { openLightbox } from "./md/media";
 import { md } from "./md/tokens.stylex";
 import { marked } from "./md/walker";
@@ -273,7 +273,7 @@ export function Panel(props: { label: string; perf: string; children: Element })
         aria-label={props.label}
         data-perf={props.perf}
         data-keys="panel"
-        {...stylex.attrs(s.panel, stacked() ? s.stacked : s.side(width()))}
+        {...stylex.attrs(s.panel, stacked() ? s.stacked : s.side(width()), phonePage() && s.phonePage)}
       >
         {props.children}
       </section>
@@ -783,20 +783,25 @@ function Body(props: {
   });
   return (
     <>
+      {/* PROTOTYPE (#232): C's page, an issue's and a PR's alike. */}
+      <Show when={phonePage()}>
+        <PhoneTop number={d().number} repo={d().repo} title={d().title} search={props.search} />
+      </Show>
       <div
         ref={(el) => {
           scroller = el;
           props.scroller(el);
         }}
         tabindex={-1}
-        {...stylex.attrs(s.scroller)}
+        data-swipe-tabs={phonePage() && d().pr ? "" : undefined}
+        {...stylex.attrs(s.scroller, phonePage() && d().pr && s.phoneFoot)}
         data-perf="detail"
         data-id={d().id}
         onScroll={props.onScroll}
       >
         {/* Once the title is scrolled away: a slim bar with the issue's state, number and title,
             over the top of the detail (its slot takes no room); a click goes back to the top. */}
-        <div {...stylex.attrs(s.stickySlot)}>
+        <div {...stylex.attrs(s.stickySlot, phonePage() && s.protoHidden)}>
           <button
             type="button"
             {...stylex.attrs(s.sticky, past() && s.stickyShown)}
@@ -1656,6 +1661,9 @@ const rolePulse = stylex.keyframes({
 
 const s = stylex.create({
   protoHidden: { display: "none" },
+  // PROTOTYPE (#232): C's page over the list, under the prototype's strip; room for the merge bar.
+  phonePage: { position: "fixed", zIndex: 40, bottom: 0, left: 0, right: 0, top: 30 },
+  phoneFoot: { paddingBottom: 72 },
   divider: {
     backgroundColor: {
       default: colors.line,
