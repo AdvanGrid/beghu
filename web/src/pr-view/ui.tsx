@@ -1,8 +1,8 @@
 // The PR view's shared pieces: the panel's styles, the change marks, the fold that mounts its
 // content only once opened (depth is pulled, one level at a time: nothing under a fold renders,
-// or reads the claims, until the reader opens it), and the reveal, a row that opens what's under
-// it in place, flat, for the levels inside a fold: the panel pulls depth one level at a time
-// without nesting a fold in a fold.
+// or reads the claims, until the reader opens it), and the reveal, a row of an expandable table
+// that opens what's under it in place, in a well, for the levels inside a fold: the panel pulls
+// depth one level at a time without nesting a fold in a fold.
 import * as stylex from "@stylexjs/stylex";
 import { createSignal, Show, type Element } from "solid-js";
 import type { Change } from "../bindings/analysis";
@@ -158,37 +158,57 @@ export function Cue(props: { open: boolean }) {
 }
 
 /**
- * A row that opens what's under it in place: its line a button (`aria-expanded`) ending in its
- * `Cue`, what it opens mounted only while open, flat below it. `aside` sits beside the
- * line, outside the button (a control of its own, such as "used by"). A row it opens that opens
- * in turn does so flush under its own line: never a step further in.
+ * A row of an expandable table: its line a button (`aria-expanded`) led by a chevron, what it
+ * opens mounted only while open, in a well under the line's text, so what's open keeps its
+ * place in the hierarchy. `aside` sits beside the line, outside the button (a control of its
+ * own, such as "used by"). A row inside a well that opens in turn opens a well of its own, a
+ * step further in. A list of them is a `ui.table` with each item a `ui.tableRow`.
  */
 export function Reveal(props: { line: Element; children: Element; perf?: string; aside?: Element }) {
   const [open, setOpen] = createSignal(false);
   return (
-    <>
-      <div {...stylex.attrs(ui.row)}>
+    <div {...stylex.attrs(rv.row, open() && rv.open)}>
+      <div {...stylex.attrs(rv.head)}>
         <button type="button" {...stylex.attrs(ui.pick, rv.line)} aria-expanded={open() ? "true" : "false"} data-perf={props.perf} onClick={() => setOpen(!open())}>
-          {props.line}
-          <Cue open={open()} />
+          <span {...stylex.attrs(rv.chevron)} aria-hidden="true">
+            {open() ? "▾" : "▸"}
+          </span>
+          <span {...stylex.attrs(rv.text)}>{props.line}</span>
         </button>
         {props.aside}
       </div>
       <Show when={open()}>
-        <div {...stylex.attrs(rv.body)}>
-          {props.children}
-        </div>
+        <div {...stylex.attrs(rv.body)}>{props.children}</div>
       </Show>
-    </>
+    </div>
   );
 }
 
 // The reveal's own: local, so its uses compile to class names.
 const rv = stylex.create({
-  // A pick that grows to the row's room, its aside after it.
-  line: { flexBasis: 0, flexGrow: 1, lineHeight: 1.4 },
-  // Flat: no box, no rule, no marker; under its line.
-  body: { gap: 6, paddingBlock: 4, display: "flex", flexDirection: "column", marginBottom: 4 },
+  row: { borderRadius: 4 },
+  // Open: the row tinted, its well on the page's own fill, so a row open inside it tints again.
+  open: { backgroundColor: colors.bgRaised },
+  head: { gap: 6, paddingBlock: 5, paddingInline: 4, alignItems: "baseline", display: "flex", flexWrap: "wrap", },
+  // A pick that grows to the row's room, its aside after it; the chevron in a column of its own.
+  line: { gap: 6, alignItems: "baseline", display: "flex", flexBasis: 0, flexGrow: 1, lineHeight: 1.4, textAlign: "start" },
+  chevron: { color: colors.muted, flexShrink: 0, fontSize: 10, textAlign: "center", width: 10 },
+  text: { minWidth: 0 },
+  // Under the line's text (the head's padding, the chevron and its gap), boxed.
+  body: {
+    padding: 8,
+    borderColor: colors.line,
+    borderRadius: 6,
+    borderStyle: "solid",
+    borderWidth: 1,
+    gap: 6,
+    backgroundColor: colors.bg,
+    display: "flex",
+    flexDirection: "column",
+    marginInlineEnd: 4,
+    marginInlineStart: 20,
+    marginBottom: 6,
+  },
 });
 
 export const ui = stylex.create({
@@ -221,6 +241,9 @@ export const ui = stylex.create({
   stack: { gap: 6, display: "flex", flexDirection: "column" },
   row: { gap: 6, alignItems: "baseline", display: "flex", flexWrap: "wrap" },
   list: { margin: 0, padding: 0, gap: 4, listStyle: "none", display: "flex", flexDirection: "column" },
+  // An expandable table: a list of reveals, each item a `tableRow`, ruled between rows.
+  table: { margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column" },
+  tableRow: { borderBottomColor: colors.line, borderBottomStyle: { default: "solid", ":last-child": "none" }, borderBottomWidth: 1 },
   // Top-aligned, so a mark sits by the first line of text that wraps.
   item: { gap: 6, alignItems: "flex-start", display: "flex", lineHeight: 1.4 },
   mark: { flexShrink: 0, fontWeight: 700, textAlign: "center", width: 12 },

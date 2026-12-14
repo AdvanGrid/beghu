@@ -4,9 +4,9 @@
 // lines are rows whose chip opens the line's details and lights its route, and whose Go › moves
 // to the far end; the drawer's heights and tabs; Back through each kind of step, the map's zoom
 // and place restored; a purpose's fold within 8 blocks; the key strip following Colour by, and
-// the whole key; Drawn as at the end of Details; the order of actions with time running across,
-// its bar inside the screen, its key folded behind Key and saying "double-tap", and the map
-// fitted again on leaving it; the map at its fit from its first frame on a load, with no glide;
+// the whole key; Drawn as at the end of Details; the order of actions (View's Map switch, #219:
+// `tab=order`, a history entry) with time running across, its bar inside the screen, its key
+// folded behind Key and saying "double-tap", and the map fitted again on leaving it; the map at its fit from its first frame on a load, with no glide;
 // Start over under View wherever there's something to start over from; a link followed in Details
 // offering one way back; no app header or key-hint
 // bar, and a way out to the PR while the view loads, fails or has no analysis; and at 720 px the
@@ -98,11 +98,28 @@ async function tapMap(page: Page, p: { x: number; y: number }) {
   await page.touchscreen.tap(p.x, p.y);
   await expect(viewport(page)).toHaveAttribute("data-tapped", "touch");
 }
-/** Two quick taps on the same point, both taken as touch. */
+/**
+ * Two quick taps on the same point. In Chromium the four touch events go in one burst, stamped
+ * 120 ms apart: two `touchscreen.tap`s wait on each other, and on a loaded host the second can
+ * lift more than a double tap's 350 ms after the first.
+ */
+async function twoTaps(page: Page, p: { x: number; y: number }) {
+  if (page.context().browser()?.browserType().name() !== "chromium") {
+    await page.touchscreen.tap(p.x, p.y);
+    await page.touchscreen.tap(p.x, p.y);
+    return;
+  }
+  const cdp = await page.context().newCDPSession(page);
+  const at = [{ x: p.x, y: p.y }];
+  const t0 = Date.now() / 1000;
+  const send = (type: "touchStart" | "touchEnd", dt: number) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchStart" ? at : [], timestamp: t0 + dt });
+  await Promise.all([send("touchStart", 0), send("touchEnd", 0.04), send("touchStart", 0.12), send("touchEnd", 0.16)]);
+  await cdp.detach();
+}
+/** A double tap on the map, taken as touch. */
 async function doubleTap(page: Page, p: { x: number; y: number }) {
   await unmark(page);
-  await page.touchscreen.tap(p.x, p.y);
-  await page.touchscreen.tap(p.x, p.y);
+  await twoTaps(page, p);
   await expect(viewport(page)).toHaveAttribute("data-tapped", "touch");
 }
 /** Taps an item where its face is on the map, after it's in view and the map's at rest. */
@@ -601,26 +618,27 @@ test("Back restores each step in turn: opens, picks, Open inside, Up, a jump to 
   await expect(page.locator('[data-perf="phone-back"]')).toHaveCount(0);
 });
 
-test("a link followed in Details: Back alone leads back while the entry before is where it came from; ← too once a step that keeps the selection is between", async ({ page }) => {
+test("a link followed in Details: the top bar's Back is the way back, past a step that keeps the selection too; Details has no ← of its own", async ({ page }) => {
   const at = tops[1]!;
   await open(page, `?sel=purpose:${encodeURIComponent(at.id.replace(/^purpose:/, ""))}`);
   await page.locator('[data-perf="phone-tab-details"]').tap();
+  // The panel's came-from link went with #219: Back is that link, at every width.
   const came = panel(page).locator('[data-perf="came-from"]');
   await panel(page).locator('[data-perf="walk-next"] [data-perf="next-row"]').first().tap();
   await expect.poll(() => selOf(page)).toMatch(/^part:/);
   const landed = selOf(page);
-  // The top bar's Back goes where ← would: one way back, not two.
   await expect(page.locator('[data-perf="phone-back"]')).toBeVisible();
-  await expect(panel(page)).toBeVisible();
   await expect(came).toHaveCount(0);
-  // A jump to Details is a step of its own that keeps the selection: Back now goes to the part's
-  // Elements, so ← offers the purpose, past it.
+  // A jump to Details is a step of its own that keeps the selection: Back twice to the purpose.
   await page.locator('[data-perf="phone-tab-elements"]').tap();
   await elements(page).locator('[data-perf="phone-details"]').tap();
   await expect(page.locator('[data-perf="phone-tab-details"]')).toHaveAttribute("aria-selected", "true");
   expect(selOf(page)).toBe(landed);
-  await expect(came).toHaveText(`← ${at.name}`);
-  await came.tap();
+  await expect(came).toHaveCount(0);
+  await page.locator('[data-perf="phone-back"]').tap();
+  await expect(page.locator('[data-perf="phone-tab-elements"]')).toHaveAttribute("aria-selected", "true");
+  expect(selOf(page)).toBe(landed);
+  await page.locator('[data-perf="phone-back"]').tap();
   await expect.poll(() => selOf(page)).toBe(`purpose:${at.id.replace(/^purpose:/, "")}`);
   await expect(title(page)).toHaveText(at.name);
   await expect(page.locator('[data-perf="phone-back"]')).toHaveCount(0);
@@ -696,12 +714,23 @@ test("Details ends with a folded Drawn as: the hover card's content for the sele
   await expect(page.locator('[data-perf="phone-drawn-as"]')).toBeAttached();
 });
 
-test("the order of actions: time runs across, with no switch, its bar inside the screen; leaving it fits the map again", async ({ page }) => {
-  // The map fitted, then the lens: the drawing that comes back on leaving it is a new one, and
-  // it's fitted too (not drawn at full size from the corner).
+test("View's Map switch: the order of actions (a history entry, `tab=order`), time running across with no switch, its bar inside the screen; Blocks again fits the map", async ({ page }) => {
+  // The map fitted, then the order of actions: the drawing that comes back on leaving it is a new
+  // one, and it's fitted too (not drawn at full size from the corner).
   await open(page);
-  const lens = elements(page).locator('[data-perf="picker-lens"]');
-  await lens.selectOption("order");
+  // The lens picker lists only the lenses: the order of actions is the map's switch.
+  await expect(elements(page).locator('[data-perf="picker-lens"] option[value="order"]')).toHaveCount(0);
+  const blocks = elements(page).locator('[data-perf="phone-map-blocks"]');
+  const order = elements(page).locator('[data-perf="phone-map-order"]');
+  await expect(blocks).toHaveAttribute("aria-pressed", "true");
+  const entries = await page.evaluate(() => history.length);
+  await order.tap();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("order");
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+  await expect(order).toHaveAttribute("aria-pressed", "true");
+  // Under it, View is the switch: the blocks' toolbar and Start over aren't for this drawing.
+  await expect(elements(page).locator('[data-perf="canvas-toolbar"]')).toHaveCount(0);
+  await expect(elements(page).locator('[data-perf="phone-start-over"]')).toHaveCount(0);
   const frame = page.locator('[data-perf="order-drawing"]');
   await expect(frame).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
   await expect(page.locator('[data-perf="time-down"]')).toHaveCount(0);
@@ -718,8 +747,15 @@ test("the order of actions: time runs across, with no switch, its bar inside the
   // Elements offers no blocks to open on a map that draws the scenarios.
   await expect(elements(page).locator('[data-perf="phone-block-heading"]')).toHaveCount(0);
   await expect(elements(page).locator('[data-perf="phone-view"]')).toHaveCount(1);
-  // Back to the blocks: the map is fitted afresh.
-  await lens.selectOption("modules");
+  // Back undoes the switch, the map as it was; Blocks again is a new entry, the map fitted afresh.
+  await page.goBack();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBeNull();
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await page.goForward();
+  await expect(frame).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
+  await blocks.tap();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBeNull();
+  expect(await page.evaluate(() => history.length)).toBe(entries + 2);
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   await settled(page);
   await steadyView(page);
@@ -727,9 +763,28 @@ test("the order of actions: time runs across, with no switch, its bar inside the
   await expect(elements(page).locator(`[data-perf="phone-block-heading"][data-id="${CHANGED}"]`)).toBeVisible();
 });
 
+test("Back from the order of actions to Blocks puts the map's view back as the entry left it, not fitted afresh", async ({ page }) => {
+  await open(page);
+  // An open moves the map off its fit: the column's width fills it.
+  const fitted = await steadyView(page);
+  await tapItem(page, CHANGED);
+  await settled(page);
+  await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "true");
+  const left = await steadyView(page);
+  expect(left).not.toEqual(fitted);
+  await elements(page).locator('[data-perf="phone-map-order"]').tap();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("order");
+  await expect(page.locator('[data-perf="order-drawing"]')).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
+  await page.goBack();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBeNull();
+  await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  await settled(page);
+  expect(await steadyView(page)).toEqual(left);
+});
+
 test("the order of actions' key starts folded behind Key, unremembered, and says double-tap; a double tap on a head splits it", async ({ page }) => {
   await open(page);
-  await elements(page).locator('[data-perf="picker-lens"]').selectOption("order");
+  await elements(page).locator('[data-perf="phone-map-order"]').tap();
   const frame = page.locator('[data-perf="order-drawing"]');
   await expect(frame).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
   // Folded: only its Key button, over the drawing's corner.
@@ -772,8 +827,7 @@ test("the order of actions' key starts folded behind Key, unremembered, and says
     }
   }
   expect(at).toBeDefined();
-  await page.touchscreen.tap(at!.x, at!.y);
-  await page.touchscreen.tap(at!.x, at!.y);
+  await twoTaps(page, at!);
   await expect(page.locator(`[data-perf="split-chip"][data-id="${attr(at!.id)}"]`)).toBeVisible();
 });
 
@@ -843,6 +897,16 @@ test("a block opened on the phone stays open across 720 px and back, as a phone 
   await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "true");
   await expect(item(page, box)).toHaveAttribute("aria-expanded", "true");
   await expect.poll(() => selOf(page)).toBe(`group:${box}`);
+  // Kept under the desktop's key for the PR (the lens's): another lens and back brings it back.
+  const lens = page.locator('[data-perf="picker-lens"]');
+  await lens.selectOption("data");
+  await expect.poll(() => new URL(page.url()).searchParams.get("lens")).toBe("data");
+  await settled(page);
+  await lens.selectOption("modules");
+  await expect.poll(() => new URL(page.url()).searchParams.get("lens")).toBeNull();
+  await settled(page);
+  await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "true");
+  await expect(item(page, box)).toHaveAttribute("aria-expanded", "true");
   // And back: still open, and Back still has its steps.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(drawer(page)).toBeVisible();
@@ -850,4 +914,68 @@ test("a block opened on the phone stays open across 720 px and back, as a phone 
   await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "true");
   await expect(item(page, box)).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator('[data-perf="phone-back"]')).toBeVisible();
+});
+
+test("a purpose's fold keeps its scope (`at`) and its canvas across 720 px, and Back walks the same entries at both widths", async ({ page }) => {
+  const at = tops[1]!;
+  const slug = `purpose:${at.id.replace(/^purpose:/, "")}`;
+  await open(page, `?sel=${encodeURIComponent(slug)}`);
+  await expect(title(page)).toHaveText(at.name);
+  // A part picked on the purpose's fold: the scope stays the purpose, which the URL says.
+  const first = page.locator('[data-perf="block"]:not([hidden] *):not([data-grid])').first();
+  const id = (await first.getAttribute("data-item"))!;
+  await tapItem(page, id);
+  await expect.poll(() => selOf(page)).toBe(`part:${id}`);
+  const picked = selOf(page);
+  const atOf = () => new URL(page.url()).searchParams.get("at");
+  expect(atOf()).toBe(slug);
+  // Turned: the desktop's view, the same scope and focus.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(page.locator('[data-perf="tab-canvas"]')).toBeVisible();
+  await expect(page.locator('[data-perf="crumbs"]')).toContainText(`All purposes › ${at.name} ›`);
+  await expect(page.locator('[data-perf="crumbs"] [aria-current="location"]')).toHaveText(nodeOf(id).name);
+  expect(selOf(page)).toBe(picked);
+  expect(atOf()).toBe(slug);
+  // Back at the desktop's width: the entry the phone made before the pick.
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(slug);
+  await expect(page.locator('[data-perf="crumbs"]')).toHaveText(`All purposes › ${at.name}`);
+  // And Forward, back on the phone.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(drawer(page)).toBeVisible();
+  await page.goForward();
+  await expect.poll(() => selOf(page)).toBe(picked);
+  expect(atOf()).toBe(slug);
+});
+
+test("the crumb (#219 §3) is one line at the top of the drawer, above its tabs: a part's parents pick them; a long one is cut from the left, its last crumb always shown", async ({ page }) => {
+  const crumb = drawer(page).locator('[data-perf="crumbs"]');
+  const n = nodeOf("crates-analysis.src.schema");
+  const src = nodeOf(n.parent);
+  await open(page, `?sel=part:${n.id}`);
+  await expect(crumb).toHaveText(`All purposes › ${nodeOf(src.parent).name} › ${src.name} › ${n.name}`);
+  // The top bar's title stays.
+  await expect(title(page)).toBeVisible();
+  // One line, above the drawer's tabs.
+  const row = (await crumb.boundingBox())!;
+  const tabs = (await drawer(page).locator('[role="tablist"]').boundingBox())!;
+  expect(row.y + row.height).toBeLessThanOrEqual(tabs.y + 1);
+  expect(row.height).toBeLessThanOrEqual(34);
+  // A parent is a part pick, a step of its own.
+  await crumb.locator('button[data-perf="crumb"]', { hasText: src.name }).tap();
+  await expect.poll(() => selOf(page)).toBe(`part:${src.id}`);
+  await expect(crumb).toHaveText(`All purposes › ${nodeOf(src.parent).name} › ${src.name}`);
+  await page.goBack();
+  await expect.poll(() => selOf(page)).toBe(`part:${n.id}`);
+  // A step's crumb, longer than the phone is wide: its start is cut off, its last crumb shown whole.
+  const sc = V2.scenarios.find((x: Json) => x.chapters.length > 1);
+  await open(page, `?sel=step:${sc.id.slice("scenario:".length)}/${sc.chapters[1].from + 1}`);
+  const last = crumb.locator('[aria-current="location"]');
+  await expect(last).toHaveText(`Step ${sc.chapters[1].from + 1}`);
+  const first = (await crumb.locator('[data-perf="crumb"]').first().boundingBox())!;
+  const end = (await last.boundingBox())!;
+  const width = page.viewportSize()!.width;
+  expect(first.x).toBeLessThan(0);
+  expect(end.x).toBeGreaterThanOrEqual(0);
+  expect(end.x + end.width).toBeLessThanOrEqual(width);
 });

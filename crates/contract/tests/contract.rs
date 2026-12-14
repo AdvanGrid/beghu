@@ -537,7 +537,7 @@ fn the_workflow_skips_until_the_secrets_are_set_and_hands_them_only_to_the_runs(
     ));
     assert!(ready.contains("ready=false") && ready.contains("ready=true"));
     for name in [
-        "uses: actions/checkout",
+        "uses: useblacksmith/checkout",
         "uses: dtolnay/rust-toolchain",
         "uses: Swatinem/rust-cache",
         "name: Build",

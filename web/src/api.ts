@@ -6,7 +6,7 @@
 // share one fetch. The wire types come from the server through ts-rs (./bindings).
 import { query, revalidate } from "@solidjs/router";
 import { createSignal } from "solid-js";
-import { noteBuild, whileWriting } from "./build";
+import { noteBuildOf, whileWriting } from "./build";
 import { accountHeaders, cookieAccount, noteActive, noteAnswered, noteSignedOut, noteSwitched, stale, tabAccount } from "./account";
 import { keepPromptsOf } from "./prompts";
 import type { BodyHistory } from "./bindings/BodyHistory";
@@ -361,7 +361,7 @@ async function requestOnce<T>(url: string, init?: RequestInit): Promise<T> {
   } catch (e) {
     throw new Unreachable(`can't reach beghu: ${String(e)}`);
   }
-  noteBuild(res.headers.get("x-beghu-build"));
+  noteBuildOf(res);
   const mine = tabAccount();
   if (preload && res.ok && mine !== undefined && res.headers.get("x-beghu-account") !== String(mine)) return requestOnce(url, init);
   if (res.ok) {
@@ -385,7 +385,7 @@ async function postOp(op_id: string, op: Op, resend: boolean): Promise<OpReply> 
       headers: { "content-type": "application/json", ...accountHeaders() },
       body: JSON.stringify({ op_id, op, ...(resend && { resend }) } satisfies OpRequest),
     });
-    noteBuild(res.headers.get("x-beghu-build"));
+    noteBuildOf(res);
     // A 2xx is GitHub's confirmation; one cut short on the way back is a lost answer, and the
     // resend gets it again.
     if (res.ok) return (await res.json()) as OpReply;

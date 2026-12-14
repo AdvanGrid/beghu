@@ -29,7 +29,7 @@ import type { BuiltKind, Carried, CarriedCause, Edge, FacetAssignment, Node, Que
 import { claimCount, ClaimList, useEvidencePaths } from "./claims";
 import { standing, UNASSIGNED, UNKNOWN, UNSETTLED } from "./facets";
 import type { Model } from "./model";
-import { line, NavContext, part, selOf, useNav, type Nav } from "./nav";
+import { line, part, selOf, STEPS, useNav } from "./nav";
 import { hiddenBy, parseLines, type Sel } from "./state";
 import { ChangeWord, changeText, Cue, Fold, githubBlob, githubTree, Mark, Pick, Reveal, Ticks, ui, unticked } from "./ui";
 import { colors } from "../tokens.stylex";
@@ -39,17 +39,12 @@ import { ConflictWalk, DIRECTION, LineWalk, WHEN, PartWalk, PrWalk, PurposeWalk,
 import { createPanelTab, PanelTabContext } from "./PanelTabs";
 
 export function Panel(props: { note?: string; dismiss: () => void }) {
-  const outer = useNav();
-  // Every pick in the panel follows a link: the place it lands on offers the way back (`CameFrom`).
-  const nav: Nav = { ...outer, select: (to) => outer.select(to, true) };
   // The tab the reader chose, kept as they move from place to place (PanelTabs.tsx).
   const tab = createPanelTab();
   return (
-    <NavContext value={nav}>
-      <PanelTabContext value={tab}>
-        <PanelBody note={props.note} dismiss={props.dismiss} />
-      </PanelTabContext>
-    </NavContext>
+    <PanelTabContext value={tab}>
+      <PanelBody note={props.note} dismiss={props.dismiss} />
+    </PanelTabContext>
   );
 }
 
@@ -637,10 +632,10 @@ function PartFacts(props: { n: Node }) {
       <Show when={n.facets.length > 0 || (n.built ?? []).length > 0}>
         <section data-perf="built">
           <H3>How it's built</H3>
-          <ul {...stylex.attrs(ui.list)}>
+          <ul {...stylex.attrs(ui.table)}>
             <For each={n.built ?? []}>
               {(b) => (
-                <li data-perf="built-row" data-kind={b.kind}>
+                <li {...stylex.attrs(ui.tableRow)} data-perf="built-row" data-kind={b.kind}>
                   <Reveal
                     line={
                       <>
@@ -671,7 +666,7 @@ function Responsibilities(props: { n: Node }) {
   const m = () => nav.model();
   const n = props.n;
   return (
-    <ul {...stylex.attrs(ui.list)} data-perf="responsibilities">
+    <ul {...stylex.attrs(ui.table)} data-perf="responsibilities">
       <For each={n.responsibilities}>
         {(r) => {
           const users = () => m().usersOf(n.id, r.id);
@@ -683,6 +678,7 @@ function Responsibilities(props: { n: Node }) {
           };
           return (
             <li
+              {...stylex.attrs(ui.tableRow)}
               data-perf="responsibility"
               onPointerEnter={(e) => users().length && lit.hover(e, users())}
               onPointerLeave={() => lit.off()}
@@ -697,7 +693,6 @@ function Responsibilities(props: { n: Node }) {
                 }
                 aside={
                   <Show when={users().length > 0}>
-                    {/* Records no came-from on purpose: the stepper offers its own way back. */}
                     <button
                       type="button"
                       {...stylex.attrs(ui.pick, ui.muted, ui.small)}
@@ -877,13 +872,13 @@ function QuestionRow(props: { m: Model; q: Question; level: "h3" | "h4" }) {
 /** Facet assignments in words, each value with its claims. */
 function Facets(props: { m: Model; list: FacetAssignment[] }) {
   return (
-    <ul {...stylex.attrs(ui.list)} data-perf="facets">
+    <ul {...stylex.attrs(ui.table)} data-perf="facets">
       <For each={props.list}>
         {(f) => {
           const def = props.m.facets.get(f.facet);
           const label = (v: string) => (v === UNKNOWN ? UNSETTLED.toLowerCase() : (def?.values.find((x) => x.id === v)?.label ?? v));
           return (
-            <li>
+            <li {...stylex.attrs(ui.tableRow)}>
               <Reveal
                 line={
                   <>
@@ -1036,10 +1031,10 @@ function StepPanel(props: { scenario: string; n: number }) {
         <Ticks text={sc().title} /> · step {props.n} of {sc().steps.length}
       </p>
       <div {...stylex.attrs(ui.row, s.gap)}>
-        <button type="button" {...stylex.attrs(ui.button)} disabled={props.n <= 1} onClick={() => nav.select(step(props.n - 1))}>
+        <button type="button" {...stylex.attrs(ui.button)} disabled={props.n <= 1} onClick={() => nav.select(step(props.n - 1), STEPS)}>
           ← Previous
         </button>
-        <button type="button" {...stylex.attrs(ui.button)} disabled={props.n >= sc().steps.length} onClick={() => nav.select(step(props.n + 1))}>
+        <button type="button" {...stylex.attrs(ui.button)} disabled={props.n >= sc().steps.length} onClick={() => nav.select(step(props.n + 1), STEPS)}>
           Next →
         </button>
       </div>
@@ -1091,6 +1086,9 @@ function StepPanel(props: { scenario: string; n: number }) {
 }
 
 // ---- A purpose's reference: its parts and lines, with their claims -----------------------------
+// Each part that serves it is a card: its name and role, then its claims under a rule, so where
+// one part ends and the next begins reads at a glance. Each line its flow passes along is a card
+// too. Hovering or focusing a card lights its part (or line) on the canvas, as Conflicts' cards do.
 
 function PurposePanel(props: { id: string }) {
   const nav = useNav();
@@ -1099,40 +1097,73 @@ function PurposePanel(props: { id: string }) {
   return (
     <div data-perf="purpose-panel">
       <H3>Parts that serve it ({p().serves.length})</H3>
-      <ul {...stylex.attrs(ui.list)}>
+      <ul {...stylex.attrs(s.cards)}>
         <For each={p().serves}>
           {(x) => (
-            <li {...stylex.attrs(ui.stack)}>
-              <p {...stylex.attrs(ui.p)}>
+            <LitCard what={{ nodes: [x.node], edges: [] }} perf="serving-part" id={x.node}>
+              <div {...stylex.attrs(s.cardHead)}>
                 <Pick to={part(x.node)} accent>
-                  {m().name(x.node)}
+                  <span {...stylex.attrs(s.cardName)}>{m().name(x.node)}</span>
                 </Pick>
-                : <Ticks text={x.role} />
+                <Show when={x.claims.length > 0}>
+                  <span {...stylex.attrs(ui.muted, ui.small, s.cardCount)}>
+                    {x.claims.length} {x.claims.length === 1 ? "claim" : "claims"}
+                  </span>
+                </Show>
+              </div>
+              <p {...stylex.attrs(ui.p)}>
+                <Ticks text={x.role} />
               </p>
-              <ClaimList m={m()} ids={x.claims} />
-            </li>
+              <Show when={x.claims.length > 0}>
+                <div {...stylex.attrs(s.cardClaims)}>
+                  <ClaimList m={m()} ids={x.claims} />
+                </div>
+              </Show>
+            </LitCard>
           )}
         </For>
       </ul>
       <Show when={p().carries.length > 0}>
         <H3>Lines its flow passes along ({p().carries.length})</H3>
-        <ul {...stylex.attrs(ui.list)}>
+        <ul {...stylex.attrs(s.cards)}>
           <For each={p().carries}>
             {(x) => {
               const e = m().edges.get(x.edge);
               return (
-                <li>
-                  <Pick to={line(x.edge)} accent>
-                    {e ? `${m().name(e.from)} → ${m().name(e.to)}` : x.edge}
-                  </Pick>
-                  : <Ticks text={x.why} />
-                </li>
+                <LitCard what={{ nodes: [], edges: [x.edge] }} perf="carried-line" id={x.edge}>
+                  <div {...stylex.attrs(s.cardHead)}>
+                    <Pick to={line(x.edge)} accent>
+                      <span {...stylex.attrs(s.cardName)}>{e ? `${m().name(e.from)} → ${m().name(e.to)}` : x.edge}</span>
+                    </Pick>
+                  </div>
+                  <p {...stylex.attrs(ui.p)}>
+                    <Ticks text={x.why} />
+                  </p>
+                </LitCard>
               );
             }}
           </For>
         </ul>
       </Show>
     </div>
+  );
+}
+
+/** A card of a purpose's reference, lighting `what` on the canvas while hovered or focused. */
+function LitCard(props: { what: { nodes: string[]; edges: string[] }; perf: string; id: string; children: Element }) {
+  const lit = useLight();
+  return (
+    <li
+      {...stylex.attrs(s.card)}
+      data-perf={props.perf}
+      data-id={props.id}
+      onPointerEnter={(e) => lit.hover(e, props.what)}
+      onPointerLeave={() => lit.off()}
+      onFocusIn={() => lit.on(props.what)}
+      onFocusOut={() => lit.off()}
+    >
+      {props.children}
+    </li>
   );
 }
 
@@ -1305,6 +1336,26 @@ function BoundaryPanel(props: { id: string }) {
 
 const s = stylex.create({
   panel: { padding: 16, fontSize: 13 },
+  // A purpose's reference: a card per part or line, its claims under a rule.
+  cards: { margin: 0, padding: 0, gap: 8, listStyle: "none", display: "flex", flexDirection: "column" },
+  card: {
+    borderColor: { default: colors.line, ":focus-within": colors.accent, ":hover": colors.accent, },
+    borderRadius: 6,
+    borderStyle: "solid",
+    borderWidth: 1,
+    gap: 4,
+    paddingBlock: 8,
+    paddingInline: 10,
+    backgroundColor: { default: colors.bg, ":hover": colors.bgRaised },
+    display: "flex",
+    flexDirection: "column",
+    transitionDuration: "120ms",
+    transitionProperty: "border-color, background-color",
+  },
+  cardHead: { gap: 8, alignItems: "baseline", display: "flex", justifyContent: "space-between" },
+  cardName: { fontWeight: 600 },
+  cardCount: { flexShrink: 0, whiteSpace: "nowrap" },
+  cardClaims: { marginInline: -4, borderTopColor: colors.line, borderTopStyle: "solid", borderTopWidth: 1, marginTop: 4, paddingTop: 2, },
   stepper: { borderRadius: 6, paddingBlock: 4, paddingInline: 6, alignItems: "center", backgroundColor: colors.bgRaised, marginBottom: 12 },
   // The "used by" row, kept lit while its users are stepped through.
   stepRow: { borderRadius: 4, paddingInline: 4, backgroundColor: colors.selected, textAlign: "start" },

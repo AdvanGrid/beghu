@@ -116,7 +116,7 @@ RUN set -eu; \
 # bookworm's glibc 2.36, runs on trixie's 2.41. cc-debian12 was still shipping libssl3 3.0.20
 # after Debian's 3.0.22 fixed CVE-2026-84782; beghu never loads libssl (it uses rustls), but
 # deployers' image scans fail on it. Refreshed for libzstd1 1.5.7+dfsg-1+deb13u1 (CVE-2026-124851).
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea
 ARG BEGHU_BUILD_ID
 # The source label links the ghcr.io package to this repo; the revision names the commit.
 LABEL org.opencontainers.image.source=https://github.com/AdvanGrid/beghu \

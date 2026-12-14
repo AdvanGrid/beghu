@@ -13,29 +13,20 @@
 //   those touching it. Cause cards come first, then lone conflicts, each in reading order.
 // - "Outside the diff": a part a shown conflict touches that no purpose names, isn't inside a
 //   member and holds none (so it isn't drawn already): its own frame on the canvas.
+// - A place (state.ts `Place`) is the scope a fold is drawn for (#219): which one the canvas draws
+//   is the URL's `at`, no longer the selection's place; which place a selection names, for `at`'s
+//   default and for a pick that stands on one, is nav.ts's (`placeOf`).
 import type { Conflict, Edge, Node, Purpose, Walk } from "../bindings/analysis";
 import type { Model } from "./model";
-import type { Sel } from "./state";
+import type { Place, Sel } from "./state";
+
+export type { Place };
 
 /** How many purpose colours there are: past it they repeat. */
 export const PURPOSE_COLOURS = 8;
 
-/** Where the purpose view stands: the whole PR, a purpose or sub-purpose, or the unclaimed parts. */
-export type Place = { kind: "pr" } | { kind: "purpose"; id: string } | { kind: "unclaimed" };
-
 export const samePlace = (a: Place | undefined, b: Place | undefined) =>
   a?.kind === b?.kind && (a?.kind !== "purpose" || a.id === (b as { id: string }).id);
-
-/** The place a selection stands on, if it is one: nothing (the PR), one purpose, the unclaimed parts. */
-export function placeOf(sel: Sel | undefined, p: Purposes): Place | undefined {
-  if (!sel) return { kind: "pr" };
-  if (sel.kind === "purpose" && sel.ids.length === 1 && p.byId.has(sel.ids[0]!)) return { kind: "purpose", id: sel.ids[0]! };
-  if (sel.kind === "unclaimed") return { kind: "unclaimed" };
-  return undefined;
-}
-
-/** A place's selection. */
-export const selOfPlace = (pl: Place): Sel | undefined => (pl.kind === "pr" ? undefined : pl.kind === "unclaimed" ? { kind: "unclaimed" } : { kind: "purpose", ids: [pl.id] });
 
 /** A part's or line's role in one purpose: what it does for it, and the part inside it that does (`via`). */
 export interface Role {

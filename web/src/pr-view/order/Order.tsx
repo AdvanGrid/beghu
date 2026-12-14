@@ -1,13 +1,25 @@
-// The order of actions lens (#185, #146): each scenario as a sequence diagram, in the Canvas tab
-// in the drawing's place, under the canvas's toolbar. Its own chunk, loaded when the lens is
-// picked (canvas/Canvas.tsx).
+// The order of actions (#185, #146): each scenario as a sequence diagram. Once a lens drawn in the
+// Canvas tab under the canvas's toolbar; since #219 §5 a tab of its own, Order (`tab=order`), with
+// only its own bar above it; on a phone the map's "Order of actions" (the drawer's Map switch)
+// draws it in the map's place. Its own chunk, loaded the first time it's shown
+// (canvas/Canvas.tsx `OrderTab`), and mounted only while it's shown (its keys are the canvas's
+// area's, so the canvas's drawing isn't mounted under it, and the two never both take a key).
 //
 // - **The bar:** the scenario picker (each by its title, with its trigger; `scenario` in the
 //   URL), how the flow starts and its size, the lifelines' zoom level (top-level parts, one or
 //   two levels in, as written), "Time runs ↓ / Time runs →" (not on a phone, where time runs
 //   across, #186; there the bar wraps, the scenario picker on a line of its own), Open all /
 //   Fold all for the
-//   chapters (`chapter` in the URL), and a chip per split lifeline that joins it back.
+//   chapters (`chapter` in the URL), a chip per split lifeline that joins it back, and the Lines
+//   menu, which follows the scenario's steps (greyed): when each happens, and their kinds. The
+//   menu and the key's samples are this chunk's since #219 (they were the view's while the
+//   canvas's toolbar and legend drew them before the lens loaded).
+// - **History** (#219, nav.ts): Order's opens are depth, as the canvas's are. Opening or folding
+//   a chapter or a pill, Open all and Fold all are each a new entry; a pill's opens are kept in
+//   the entry's snapshot (View.tsx, with the canvas's: `OrderState.snapshot`), the chapters in
+//   its URL. The zoom level, the direction and the split lanes are projection: they make no entry
+//   and nothing resets them. `scenario` and `chapter` written as a setting (the picker, a step
+//   revealed) replace the entry.
 // - **The drawing** (sequence.ts lays it out): a flow opens folded to its chapters, each a band
 //   with its title and step count; opening one shows its steps, numbered as the scenario numbers
 //   them. Lifelines roll up to the zoom level; steps that stay inside one lifeline fold into a
@@ -25,9 +37,10 @@
 //   starts folded behind its Key button (#186). It says "double-tap" for a finger: on a phone
 //   from the start, and wherever the last press on the lens was a finger's (a touch screen at
 //   desktop width); else "double-click".
-// - **A step is a selection** (`sel=step:…`): the panel's step panel. Picking one anywhere (the
-//   panel's flow, a cold URL) shows its scenario, opens its chapter (`chapter`, in place of the
-//   entry) and its pill.
+// - **A step is a selection** (`sel=step:…`): the panel's step panel. Picking one from outside
+//   Order (the panel, a conflict, Path) switches to this tab in the same entry (View.tsx); a cold
+//   link with no `tab` stays on the canvas. Shown, a step's scenario is drawn, its chapter opened
+//   (`chapter`, in place of the entry) and its pill.
 //   Picking another scenario drops a step of the one before from the selection, in the same
 //   entry, so the panel and the drawing always show the same scenario.
 // - **Keys** (the `canvas` area, keys.ts): j / k the next and previous step (opening what holds
@@ -38,7 +51,7 @@
 //   chapter or pill isn't a selection, so the selection clears to the scenario and the focus goes
 //   to what folded. Escape clears the selection.
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, type Element } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack, type Element } from "solid-js";
 import type { Scenario } from "../../bindings/analysis";
 import { keysIn, touch, type Action } from "../../keys";
 import { showBinding } from "../../keyNames";
@@ -53,7 +66,7 @@ import type { Sel } from "../state";
 import type { Ticks, unticked } from "../ui";
 import { chaptersParam, LEVELS, parseChapters, scenarioParam } from "./params";
 import { chaptersOf, CHAR, DOWN, ACROSS, LINE, placeOf, sequence, type Row, type SeqInput, type Sequence } from "./sequence";
-import type { scenarioOf, stepWhen } from "./state";
+import type { scenarioOf, scenarioWhen, stepWhen } from "./state";
 
 /**
  * What the lens takes from the view's chunk, handed over by the canvas (canvas/Canvas.tsx). Its
@@ -71,6 +84,7 @@ export interface Kit {
   kindWord: typeof kindWord;
   sizeLine: typeof sizeLine;
   scenarioOf: typeof scenarioOf;
+  scenarioWhen: typeof scenarioWhen;
   stepWhen: typeof stepWhen;
   Ticks: typeof Ticks;
   unticked: typeof unticked;
@@ -149,24 +163,29 @@ export function Order(props: { kit: Kit }) {
 
   /**
    * Sets the scenario and its open chapters, in place of the current entry; with `sel`, the
-   * selection too (`push`: as a new entry).
+   * selection too. `push`: as a new entry (an open or fold, depth: nav.ts).
    */
   const show = (scenario: string | undefined, chs: ReadonlySet<number>, also: { sel?: Sel | undefined } = {}, push = false) => {
     const first = m().a.scenarios[0]?.id;
     nav.setAll({ scenario: scenario === undefined || scenario === first ? undefined : scenarioParam(scenario), chapter: chaptersParam(chs), ...also }, push);
   };
-  /** The picker: another scenario, folded, dropping a step of another from the selection. */
+  /** The picker: another scenario, folded, a step of another dropped from the focus (back to the scope's). */
   const pick = (id: string) => {
     const now = untrack(nav.sel);
     show(id, new Set(), now?.kind === "step" && now.scenario !== id ? { sel: undefined } : {});
   };
-  const setOpen = (chs: ReadonlySet<number>) => show(untrack(scenarioId), chs);
+  /** A chapter opened or folded, Open all, Fold all: each a new entry. */
+  const setOpen = (chs: ReadonlySet<number>) => show(untrack(scenarioId), chs, {}, true);
   const toggleChapter = (k: number) => {
     const now = new Set(untrack(open));
     if (!now.delete(k)) now.add(k);
     setOpen(now);
   };
-  const togglePill = (key: string) => o.togglePill(`${untrack(scenarioId)} ${key}`);
+  /** A pill opened or folded: a new entry, the pills as they were kept for Back. */
+  const togglePill = (key: string) => {
+    nav.entry();
+    o.togglePill(`${untrack(scenarioId)} ${key}`);
+  };
 
   // A step picked anywhere is shown: its scenario, its chapter open, and its pill.
   createEffect(nav.sel, (s) => {
@@ -227,17 +246,17 @@ export function Order(props: { kit: Kit }) {
     const shown = s.rows.filter((r) => r.shown);
     const steps = shown.filter((r) => r.kind === "step" || r.kind === "inner");
     const colour = "Colour: how the PR changed the step";
-    for (const ch of ["added", "modified", "removed", "unchanged"] as const) add(`change:${ch}`, colour, CHANGE_ROW[ch], { kind: "arrow", change: ch }, new Set(steps.filter((r) => scn.steps[r.steps[0]!]!.change === ch).map((r) => r.key)));
+    for (const ch of ["added", "modified", "removed", "unchanged"] as const) add(`change:${ch}`, colour, CHANGE_ROW[ch], own(() => <ArrowSample change={ch} />), new Set(steps.filter((r) => scn.steps[r.steps[0]!]!.change === ch).map((r) => r.key)));
     const section = "Order of actions";
-    add("lifeline", section, "Lifeline: a part (or a group of parts at this zoom)", { kind: "lifeline" }, new Set(s.lanes.map((l) => laneKey(l.id))));
+    add("lifeline", section, "Lifeline: a part (or a group of parts at this zoom)", own(LifelineSample), new Set(s.lanes.map((l) => laneKey(l.id))));
     add("split", section, `Splits into its parts: ${finger() ? "double-tap" : "double-click"} its head`, { kind: "text", text: "⊞" }, new Set(s.lanes.filter((l) => l.splits).map((l) => laneKey(l.id))));
-    add("arrow", section, "Arrow: a step, coloured by its change", { kind: "arrow" }, new Set(shown.filter((r) => r.kind === "step").map((r) => r.key)));
-    add("loop", section, "Loop: a step within one part", { kind: "arrow", loop: true }, new Set(shown.filter((r) => r.kind === "inner").map((r) => r.key)));
-    add("pill", section, "N steps inside: steps within one part, folded", { kind: "pill" }, new Set(shown.filter((r) => r.kind === "pill").map((r) => r.key)));
+    add("arrow", section, "Arrow: a step, coloured by its change", own(() => <ArrowSample />), new Set(shown.filter((r) => r.kind === "step").map((r) => r.key)));
+    add("loop", section, "Loop: a step within one part", own(() => <ArrowSample loop />), new Set(shown.filter((r) => r.kind === "inner").map((r) => r.key)));
+    add("pill", section, "N steps inside: steps within one part, folded", own(PillSample), new Set(shown.filter((r) => r.kind === "pill").map((r) => r.key)));
     const folded = s.rows.filter((r) => r.kind === "chapter" && !r.open);
     const opened = s.chaptered ? (s.dir === "down" ? s.rows.filter((r) => r.kind === "chapter" && r.open).map((r) => r.key) : s.spans.map((sp) => sp.key)) : [];
-    add("chapter", section, "Chapter: one moment of the flow, folded", { kind: "chapter" }, new Set(folded.map((r) => r.key)));
-    add("chapter:open", section, s.dir === "down" ? "Open chapter: its steps follow" : "Open chapter: its steps under it", { kind: "chapter" }, new Set(opened));
+    add("chapter", section, "Chapter: one moment of the flow, folded", own(ChapterSample), new Set(folded.map((r) => r.key)));
+    add("chapter:open", section, s.dir === "down" ? "Open chapter: its steps follow" : "Open chapter: its steps under it", own(ChapterSample), new Set(opened));
     return out;
   });
   /** What a legend row hovered or pinned keeps unfaded. */
@@ -281,7 +300,7 @@ export function Order(props: { kit: Kit }) {
     if (e.target instanceof window.Element && e.target.closest("[data-chrome]")) return;
     const el = hit(e.target);
     if (!el) {
-      nav.select(undefined);
+      nav.clear();
       return;
     }
     // A double-click's second click is the double-click's.
@@ -321,7 +340,9 @@ export function Order(props: { kit: Kit }) {
     if (!scn || !scn.steps.length) return;
     const i = untrack(selStep);
     const n = i === undefined ? (dir > 0 ? 0 : scn.steps.length - 1) : Math.max(0, Math.min(scn.steps.length - 1, i + dir));
-    if (n !== i) nav.select({ kind: "step", scenario: scn.id, n: n + 1 });
+    // The run of steps the panel's Previous and Next make too (nav.ts `STEPS`, not imported: the
+    // Kit's note): its first a new entry, the rest replace it.
+    if (n !== i) nav.select({ kind: "step", scenario: scn.id, n: n + 1 }, "steps");
   };
   touch("nextStep", () => stepTo(1));
   touch("previousStep", () => stepTo(-1));
@@ -340,15 +361,15 @@ export function Order(props: { kit: Kit }) {
     "outLevel",
     () => {
       // Folds the pill, else the chapter, round the selected step: neither is a selection, so the
-      // selection clears to the scenario (and a reload keeps the chapter folded); the focus goes
-      // to what folded.
+      // focus goes back to the scope's (and a reload keeps the chapter folded); keyboard focus
+      // goes to what folded.
       const s = untrack(seq);
       const i = untrack(selStep);
       if (!s || i === undefined) return;
       const pill = s.rows.find((r) => r.kind === "pill" && r.open && r.shown && r.steps.includes(i));
       if (pill) {
         togglePill(pill.key);
-        nav.select(undefined);
+        nav.clear();
         focusSoon(pill.key);
         return;
       }
@@ -364,7 +385,7 @@ export function Order(props: { kit: Kit }) {
   );
   touch("canvasEscape", () => {
     if (untrack(keyPin) !== undefined) return setKeyPin(undefined);
-    nav.select(undefined);
+    nav.clear();
   });
 
   // The drawing on screen, for the tests: its scenario and direction once the DOM holds them.
@@ -523,6 +544,7 @@ function Bar(props: { kit: Kit; sc: Scenario | undefined; chapters: number; open
           </button>
         )}
       </For>
+      <StepLines kit={props.kit} />
       <Show when={props.sc}>
         {(x) => (
           <span {...stylex.attrs(s.muted)} data-perf="order-trigger">
@@ -534,6 +556,106 @@ function Bar(props: { kit: Kit; sc: Scenario | undefined; chapters: number; open
     </div>
   );
 }
+
+const WHEN_WORD = { runtime: "Run time", build: "Build", test: "Tests" } as const;
+const KIND_WORD = { call: "Calls", data: "Data", event: "Events" } as const;
+
+/**
+ * The Lines menu (#185): it follows the shown scenario's steps, greyed. When: each step's line's
+ * (a step with no line, the scenario's: `build` for a flow a deploy starts, else run time), with
+ * the steps at each; Kind: the steps' lines' kinds.
+ */
+function StepLines(props: { kit: Kit }) {
+  const nav = props.kit.nav;
+  const [open, setOpen] = createSignal(false);
+  let root!: HTMLDivElement;
+  const counts = createMemo(() => {
+    const m = nav.model();
+    const id = props.kit.scenarioOf(m, nav.state().scenario);
+    const sc = id === undefined ? undefined : m.scenarios.get(id);
+    const when = new Map<string, number>(), kind = new Map<string, number>();
+    sc?.steps.forEach((st, i) => {
+      const w = props.kit.stepWhen(m, sc.id, i);
+      when.set(w, (when.get(w) ?? 0) + 1);
+      const e = st.edge === undefined || st.edge === null ? undefined : m.edges.get(st.edge);
+      if (e) kind.set(e.kind, (kind.get(e.kind) ?? 0) + 1);
+    });
+    return { when, kind, of: id === undefined ? "runtime" : props.kit.scenarioWhen(m, id) };
+  });
+  const close = (e: PointerEvent) => {
+    if (!root.contains(e.target as Node)) setOpen(false);
+  };
+  onSettled(() => {
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  });
+  const row = (words: Record<string, string>, n: Map<string, number>) => (
+    <For each={Object.keys(words)}>
+      {(k) => (
+        <label {...stylex.attrs(s.check)} data-perf="lines-option" data-value={k} aria-disabled="true">
+          <input type="checkbox" checked={(n.get(k) ?? 0) > 0} disabled />
+          <span {...stylex.attrs(s.grow)}>{words[k]}</span>
+          <span {...stylex.attrs(s.count)} data-perf="lines-count">{n.get(k) ?? 0}</span>
+        </label>
+      )}
+    </For>
+  );
+  return (
+    <div ref={root} {...stylex.attrs(s.menuRoot)}>
+      <button type="button" {...stylex.attrs(s.button)} aria-expanded={open() ? "true" : "false"} aria-haspopup="true" data-perf="lines-menu" onClick={() => setOpen(!open())}>
+        Lines ▾
+      </button>
+      <Show when={open()}>
+        <div {...stylex.attrs(s.menu)} role="group" aria-label="Lines shown" data-perf="lines-when" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+          <p {...stylex.attrs(s.fixed)} data-perf="lines-fixed">
+            {counts().of === "build" ? "A deploy starts this flow: the order of actions draws its every step, at build time and after." : "The order of actions draws every step of the flow, at run time."}
+          </p>
+          <div {...stylex.attrs(s.menuHead)}>When</div>
+          {row(WHEN_WORD, counts().when)}
+          <div {...stylex.attrs(s.menuHead)}>Kind</div>
+          {row(KIND_WORD, counts().kind)}
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+// ---- The key's samples ----------------------------------------------------------------------------
+
+/** A legend row's sample, drawn here (canvas/key.ts `Sample`'s `own`). */
+const own = (view: () => Element): KeyRow["sample"] => ({ kind: "own", view });
+
+/** A lifeline's head and its line. */
+const LifelineSample = () => (
+  <svg width="36" height="16" viewBox="0 0 36 16" {...stylex.attrs(sm.svg)} aria-hidden="true">
+    <rect x="6" y="1" width="24" height="7" rx="2" {...stylex.attrs(sm.lifeHead)} />
+    <path d="M18,8 L18,16" {...stylex.attrs(sm.lifeLine)} />
+  </svg>
+);
+
+/** A step's arrow in its change's colour, or a loop: a step within one part. */
+function ArrowSample(props: { change?: keyof typeof arrowStroke; loop?: boolean }) {
+  const ch = props.change ?? "unchanged";
+  return (
+    <svg width="36" height="16" viewBox="0 0 36 16" {...stylex.attrs(sm.svg)} aria-hidden="true">
+      <Show
+        when={props.loop}
+        fallback={
+          <>
+            <path d="M2,8 L27,8" {...stylex.attrs(sm.arrow, arrowStroke[ch])} />
+            <path d="M34,8 L25,3.5 L25,12.5 Z" {...stylex.attrs(arrowFill[ch])} />
+          </>
+        }
+      >
+        <path d="M12,3 h14 v10 h-8" {...stylex.attrs(sm.arrow, arrowStroke[ch])} />
+        <path d="M12,13 L19,9 L19,17 Z" {...stylex.attrs(arrowFill[ch])} />
+      </Show>
+    </svg>
+  );
+}
+
+const PillSample = () => <span {...stylex.attrs(sm.pill)} aria-hidden="true" />;
+const ChapterSample = () => <span {...stylex.attrs(sm.chapter)} aria-hidden="true" />;
 
 // ---- Time runs down -------------------------------------------------------------------------------
 
@@ -1044,7 +1166,41 @@ const headTone = stylex.create({
   none: { fill: colors.muted },
 });
 
+/** The key's samples, as the drawing draws them (canvas/Legend.tsx's own, for the canvas). */
+const sm = stylex.create({
+  svg: { flexShrink: 0 },
+  lifeHead: { fill: graph.part, stroke: graph.partEdge, strokeWidth: 1.2 },
+  lifeLine: { stroke: graph.partEdge, strokeDasharray: "2 2", strokeWidth: 1.2 },
+  arrow: { fill: "none", strokeWidth: 1.8 },
+  pill: { borderColor: graph.partEdge, borderRadius: 999, borderStyle: "dashed", borderWidth: 1.4, backgroundColor: graph.part, boxSizing: "border-box", display: "inline-block", flexShrink: 0, height: 14, width: 36 },
+  chapter: { borderColor: colors.line, borderRadius: 4, borderStyle: "solid", borderWidth: 1, backgroundColor: graph.outsideFill, boxSizing: "border-box", display: "inline-block", flexShrink: 0, height: 14, width: 36 },
+});
+
 const s = stylex.create({
+  menuRoot: { position: "relative" },
+  menu: {
+    borderColor: colors.line,
+    borderRadius: 8,
+    borderStyle: "solid",
+    borderWidth: 1,
+    gap: 2,
+    paddingBlock: 8,
+    paddingInline: 10,
+    backgroundColor: colors.pop,
+    boxShadow: `0 6px 20px ${colors.popShadow}`,
+    display: "flex",
+    flexDirection: "column",
+    position: "absolute",
+    zIndex: 30,
+    left: 0,
+    minWidth: 220,
+    top: 30,
+  },
+  menuHead: { color: colors.muted, fontSize: 11, fontWeight: 650, letterSpacing: "0.04em", textTransform: "uppercase", marginTop: 4 },
+  check: { gap: 6, paddingBlock: 2, alignItems: "center", color: colors.muted, cursor: "default", display: "flex", fontSize: 12.5, opacity: 0.6 },
+  grow: { flexGrow: 1 },
+  count: { color: colors.muted, fontSize: 11.5, fontVariantNumeric: "tabular-nums" },
+  fixed: { margin: 0, color: colors.muted, fontSize: 11.5 },
   root: { backgroundColor: graph.canvas, display: "flex", flexDirection: "column", flexGrow: 1, fontFamily: fonts.ui, position: "relative", minHeight: 0 },
   bar: {
     paddingBlock: 6,
