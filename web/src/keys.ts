@@ -65,18 +65,19 @@
 // The PR view's canvas (pr-view/canvas/) is an area of its own, `canvas`, marked on the drawing's
 // viewport (its one tab stop is the selection, or the changed column): it offers `zoomIn`,
 // `zoomOut`, `zoomReset` and `zoomFit`, `openFold` (Enter: opens the selected block, folds an open
-// one, or glides along a selected line), `outLevel` (Backspace: folds the innermost open frame
-// round the selection and selects it), `canvasEscape` (unpins a legend row or closes a trunk card,
+// one, or glides along a selected line), `outLevel` (Backspace: up one crumb, #219 §3: a part to its
+// parent part, folding the frame round it; a top-level part, a group or a line to the scope; a
+// purpose to its parent purpose, then All purposes), `canvasEscape` (unpins a legend row or closes a trunk card,
 // else clears the selection), and `partLeft`, `partRight`, `partUp` and `partDown` (the arrow
 // keys, fixed there, as the list's are: the nearest block that way is selected), and `nextLine`
 // and `previousLine` (] and [: the selected part's lines one by one, round it clockwise from
 // twelve o'clock, so a line is reached without a pointer). Space + drag pans, fixed: it's the
-// canvas's own pointer gesture, not a key. Under the order of actions lens (pr-view/order/) the
-// drawing is the same area: it offers `nextStep` and `previousStep` (j and k: the scenario's
+// canvas's own pointer gesture, not a key. The order of actions' drawing (the Order tab,
+// pr-view/order/, mounted in place of the canvas's) is the same area: it offers `nextStep` and `previousStep` (j and k: the scenario's
 // steps one by one, opening the chapter or pill a step is folded into), `openFold` (opens what has
 // the focus: a chapter or pill opens or folds, a lifeline splits into its children; what can't
 // open, a step or a lifeline that doesn't split, is selected; Space does the same on them, as on a
-// button), `outLevel` (folds the pill or chapter round the selected step, the selection cleared)
+// button), `outLevel` (up one crumb there: folds the pill or chapter round the selected step, the selection cleared)
 // and `canvasEscape`.
 //
 // `diff` (`d`) is offered by the issue panel, an issue's or a PR's: it turns Diff mode on and off

@@ -18,25 +18,28 @@
 //   weight ("Shared cause · 3 conflicts below"), with its claims, as context rather than another
 //   conflict; then each question's card, a level under it (h5 under the cause's h4). Cause
 //   groups come first, then lone conflicts, each in reading order (purposes.ts `cards`).
+// - Each question ends in "Copy agent prompt": the conflict written out whole for a coding agent
+//   to investigate (conflictPrompt.ts, a lazy chunk), claims and evidence included, so it waits
+//   on the claims file; "Copied", or "Couldn't copy" when the claims or the clipboard fail,
+//   shows for a moment.
 // - Under a panel tab named Conflicts, without a heading of its own (`heading={false}`).
 import * as stylex from "@stylexjs/stylex";
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { Dynamic } from "@solidjs/web";
-import type { Conflict, ConflictKind, Side } from "../bindings/analysis";
+import type { Conflict, Side } from "../bindings/analysis";
+import { copy } from "../clipboard";
 import { colors, fonts } from "../tokens.stylex";
 import { useLight } from "./canvas/store";
-import { ClaimList, SourceBox } from "./claims";
+import { ClaimList, SourceBox, useClaimsLoad } from "./claims";
+import { CONFLICT_KIND, issueOf } from "./conflictWords";
 import type { Model } from "./model";
 import { useNav } from "./nav";
 import { issueLabel, purposesOf, type Card } from "./purposes";
 import { PurposeDot } from "./PurposeDot";
 import { Ticks, ui } from "./ui";
 
-export const CONFLICT_KIND: Record<ConflictKind, string> = {
-  "stated-code": "stated vs code",
-  "purpose-purpose": "purpose vs purpose",
-  "purpose-outside": "purpose vs code outside the diff",
-};
+/** How long "Copied" or "Couldn't copy" shows in the button's place. */
+const COPIED_MS = 1500;
 
 /** "Conflicts (n)" with its groups, or nothing when there are none. */
 export function Conflicts(props: { list: readonly Conflict[]; heading?: boolean }) {
@@ -120,12 +123,41 @@ function Question(props: { k: Conflict; sub: boolean; n: number; of: number }) {
         <Row k={props.k} side={props.k.a} named open={open() === "a"} toggle={() => toggle("a")} />
         <Row k={props.k} side={props.k.b} named={!same()} open={open() === "b"} toggle={() => toggle("b")} />
       </div>
+      <CopyPrompt k={props.k} />
     </div>
   );
 }
 
-/** The issue an issue's side quotes, `owner/repo#N`, if the graph says. */
-const issueOf = (m: Model, side: Side) => side.claims.flatMap((id) => m.stubs.get(id)?.issues ?? [])[0];
+/** "Copy agent prompt": the conflict for an agent to investigate, once the claims are in. */
+function CopyPrompt(props: { k: Conflict }) {
+  const nav = useNav();
+  const load = useClaimsLoad();
+  const [shown, setShown] = createSignal<"copied" | "failed">();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(timer));
+  const show = (x: "copied" | "failed") => {
+    setShown(x);
+    clearTimeout(timer);
+    timer = setTimeout(() => setShown(undefined), COPIED_MS);
+  };
+  const run = async () => {
+    const m = nav.model();
+    const k = props.k;
+    try {
+      // Handed to the clipboard in the click's own gesture, still on its way (Safari needs it).
+      // The prompt's builder is a chunk of its own, fetched alongside the claims.
+      await copy(Promise.all([import("./conflictPrompt"), load()]).then(([p, claims]) => p.conflictPrompt(m, k, claims)));
+      show("copied");
+    } catch {
+      show("failed");
+    }
+  };
+  return (
+    <button type="button" {...stylex.attrs(ui.pick, ui.pickAccent, ui.small, s.go)} data-perf="conflict-prompt" onClick={() => void run()}>
+      {shown() === "copied" ? "Copied" : shown() === "failed" ? "Couldn't copy" : "Copy agent prompt"}
+    </button>
+  );
+}
 
 /** Which source says it: its kind, and which purpose or issue. */
 const source = (m: Model, side: Side) => `${side.who} ${side.who === "purpose" ? side.purpose : side.who === "issue" ? issueOf(m, side) : ""}`;

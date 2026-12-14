@@ -28,6 +28,7 @@ import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack, type Accessor } from "solid-js";
 import { useLocation } from "@solidjs/router";
 import { tabAccount } from "./account";
+import { copy } from "./clipboard";
 import { viewPath } from "./analysis";
 import { PrTooLarge, readAt } from "./api";
 import type { PullDetail } from "./bindings/PullDetail";
@@ -59,22 +60,6 @@ const since = (t: number) => {
   const a = ago(t);
   return a === "now" ? "just now" : `${a} ago`;
 };
-
-/**
- * Copies `text`, or what `text` resolves to, in the click's own gesture: a prompt the server is
- * still making is handed to the clipboard as a promise (`ClipboardItem`), which Safari needs; a
- * browser without that copies once it's made. Rejects when the clipboard refuses.
- */
-async function copy(text: string | Promise<string>): Promise<void> {
-  if (typeof text !== "string" && typeof ClipboardItem !== "undefined" && "supports" in ClipboardItem && ClipboardItem.supports("text/plain")) {
-    const blob = text.then((t) => new Blob([t], { type: "text/plain" }));
-    // The prompt's own failure is the caller's to report; the clipboard's is this one.
-    blob.catch(() => {});
-    await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
-    return;
-  }
-  await navigator.clipboard.writeText(await text);
-}
 
 /** The PR the button is for: where it is, and its own fields from its detail. */
 export interface AnalysedPr {

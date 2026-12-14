@@ -34,7 +34,7 @@ import { query } from "@solidjs/router";
 import { createSignal } from "solid-js";
 import { forgetPull, forgetRemembered, prefsChanged, rolesChanged } from "./api";
 import { accountHeaders, cookieAccount, noteActive, noteSignInAgain, noteSwitched, stale, tabAccount } from "./account";
-import { noteBuild } from "./build";
+import { noteBuild, noteBuildOf } from "./build";
 import type { ImportStatus } from "./bindings/ImportStatus";
 import type { StreamAnalysis } from "./bindings/StreamAnalysis";
 import type { StreamGitHub } from "./bindings/StreamGitHub";
@@ -261,7 +261,7 @@ async function refused(): Promise<(() => void) | undefined> {
   } catch {
     return undefined;
   }
-  noteBuild(res.headers.get("x-beghu-build"));
+  noteBuildOf(res);
   if (res.status === 409) return noteSwitched;
   if (res.status !== 401) return undefined;
   const now = cookieAccount();

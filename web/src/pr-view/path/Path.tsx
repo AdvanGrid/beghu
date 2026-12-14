@@ -4,6 +4,8 @@
 // - The first column is the trail's root (columns.ts); a pick adds the next column beside it,
 //   holding what the picked card connects to, and selects what it names (the panel follows). A
 //   pick in an earlier column, or a crumb of the trail above the columns, cuts back to there.
+//   Those crumbs are Path's trail (traversal), not the way up: the view's crumb (#219 §3,
+//   Crumb.tsx, Scope › Focus) is its own row above Path, as above every tab.
 //   Columns stay where they are; each new one starts level with the card it came from, so the
 //   path reads as a staircase of short lines. Cards picked before keep a ✓ (while Path is
 //   mounted; the trail's own picks always do).
@@ -17,11 +19,16 @@
 //   the same toolbar sits above Path (Boxes greyed), and "N lines hidden by Lines ›" opens its
 //   Lines menu. Hovering a responsibility in the panel (or anything the panel lights) lights its
 //   parts in the current column, fading the rest.
-// - Switching to Path with a selection it doesn't show restarts it there (the URL drops its
-//   `path`, and the trail starts at the selection), as does picking one in the panel while Path
-//   is on. A setting's change (the lens, Show, Lines) never does: the URL keeps the trail, and
-//   the columns show it as far as the setting lets them, so changing it back brings it back.
-//   Back and Forward restore the trail with the selection, both in the URL.
+// - Path keeps its trail unless asked (#219): a focus set elsewhere (the panel, the canvas, Back)
+//   that the trail doesn't show leaves it as it is, and a bar over the columns says "‹focus›
+//   isn't on this path · Start Path here", which starts the trail at the focus as one entry, the
+//   scope kept (with no focus, at the PR's fold or in the code view, its whole system). Once
+//   Path has been shown, a pick outside it writes the trail's root as `path=` (View.tsx), so a
+//   trail with no picks doesn't re-root at the new focus. Switching to Path with no trail starts
+//   it at the focus. A pick inside Path sets the focus, and a purpose's the scope too (nav.ts).
+//   A setting's change (the lens, Show, Lines) never touches the trail: the columns show it as
+//   far as the setting lets them, so changing it back brings it back. Back and Forward restore
+//   the trail with the focus, both in the URL.
 // - Each column is a group named by its headings and what it hangs off; after a pick, focus
 //   moves to the new column's first card.
 // - The legend is the canvas's key, listing only the styles Path draws (key.ts).
@@ -42,6 +49,7 @@ import { sceneOf, type Item } from "../canvas/scene";
 import { START, useCanvas } from "../canvas/store";
 import { PART_H, PART_W } from "../layout/graph";
 import type { P } from "../layout/types";
+import type { Model } from "../model";
 import { useNav } from "../nav";
 import { drawnFolders } from "../Panel";
 import { Ticks, unticked } from "../ui";
@@ -145,16 +153,10 @@ export function Path(props: { shown: () => boolean }) {
   );
   const picks = () => out().trail.picks;
 
-  // Switching to Path with a selection it doesn't show (or picking one in the panel while it's
-  // on): Path restarts there, in place of the entry the switch or the pick made. Only then: a
-  // setting's change re-reads the columns but keeps the URL's trail.
-  createEffect(
-    () => [shown(), nav.sel()] as const,
-    ([on, sel]) => {
-      if (!on || untrack(() => nav.state().path) === undefined) return;
-      if (!shows(untrack(out), sel)) nav.walk(undefined, sel, true);
-    },
-  );
+  // A focus set elsewhere (the panel, the canvas, Back) that the trail doesn't show leaves the
+  // trail as it is (#219): the bar over the columns offers to start Path there, as one entry.
+  const off = createMemo(() => shown() && !shows(out(), nav.sel()));
+  const startHere = () => nav.startPath();
 
   // ✓: every card picked while Path is mounted, and the trail's own picks.
   const [seen, setSeen] = createSignal<ReadonlySet<string>>(new Set());
@@ -322,22 +324,22 @@ export function Path(props: { shown: () => boolean }) {
 
   /** Each row's focusable element (a card's face, a note), by row key, while it's mounted. */
   const els = new Map<string, HTMLElement>();
-  /** Picks `pk` in column `k`: the trail cut there, the pick added, and what it names selected, as a followed link (`Nav.came`). */
+  /** Picks `pk` in column `k`: the trail cut there, the pick added, and what it names selected (a purpose's scope too). */
   const pick = (k: number, pk: Pick) => {
     const t = untrack(out).trail;
     const next = { root: t.root, picks: [...t.picks.slice(0, k), pk] };
     const sel = selOfPick(pk);
     setSeen((s) => (s.has(seenId(pk)) ? s : new Set([...s, seenId(pk)])));
-    nav.walk(trailParam(next, sel), sel, false, true);
+    nav.walk(trailParam(next, sel), sel);
     // The new column comes into view, and focus moves to its first card.
     queueMicrotask(() => requestAnimationFrame(() => revealColumn(k + 1, true)));
   };
-  /** Back to crumb `i` (0: the root): the trail cut there, and what it names selected, as a followed link. */
+  /** Back to crumb `i` (0: the root): the trail cut there, and what it names selected. */
   const cut = (i: number) => {
     const t = untrack(out).trail;
     const kept = t.picks.slice(0, i);
     const sel = i === 0 ? selOfRoot(t.root) : selOfPick(kept[i - 1]!);
-    nav.walk(trailParam({ root: t.root, picks: kept }, sel), sel, false, true);
+    nav.walk(trailParam({ root: t.root, picks: kept }, sel), sel);
     queueMicrotask(() => requestAnimationFrame(() => revealColumn(i)));
   };
   /** Column `k`'s first card into view; `focus`, focus on it too. */
@@ -367,6 +369,17 @@ export function Path(props: { shown: () => boolean }) {
     <div {...stylex.attrs(s.path)} data-perf="path" style={{ "--fade": focus() ? 0.2 : 1 }}>
       <Toolbar path lines={{ open: linesOpen, setOpen: setLinesOpen }} counted={counted} />
       <Trail root={out().trail.root} picks={picks()} cut={cut} label={label} />
+      <Show when={off()}>
+        <div {...stylex.attrs(s.off)} role="status" data-perf="path-off">
+          <span>{focusName(m(), nav.sel(), nav.scope().kind === "code")} isn't on this path</span>{" "}
+          <span {...stylex.attrs(s.muted)} aria-hidden="true">
+            ·
+          </span>{" "}
+          <button type="button" {...stylex.attrs(s.crumb)} data-perf="path-start-here" onClick={startHere}>
+            Start Path here
+          </button>
+        </div>
+      </Show>
       <div {...stylex.attrs(s.room)}>
         <div {...stylex.attrs(s.scroller)} data-perf="path-scroller">
           <div {...stylex.attrs(s.stage)} style={{ "--w": `${geo().width}px`, "--h": `${geo().height}px` }} data-perf="path-stage" data-columns={out().columns.length}>
@@ -783,6 +796,31 @@ function PathLinePath(props: { l: PlacedLine; lit: boolean; dim: boolean; hover:
   );
 }
 
+/** The focus, as the "isn't on this path" bar names it: with none, the scope's (`code`: the code view's whole system). */
+function focusName(m: Model, sel: Sel | undefined, code: boolean): string {
+  if (!sel) return code ? "The whole system" : "The whole PR";
+  switch (sel.kind) {
+    case "part":
+      return sel.ids.length === 1 ? m.name(sel.ids[0]!) : `${sel.ids.length} parts`;
+    case "line": {
+      const e = m.edges.get(sel.ids[0]!);
+      return sel.ids.length > 1 ? `${sel.ids.length} connections` : e ? `${m.name(e.from)} → ${m.name(e.to)}` : "The connection";
+    }
+    case "purpose":
+      return sel.ids.length === 1 ? (m.purposes.get(sel.ids[0]!)?.name ?? "The purpose") : `${sel.ids.length} purposes`;
+    case "unclaimed":
+      return "The unclaimed parts";
+    case "conflict":
+      return "The conflict";
+    case "step":
+      return `Step ${sel.n} of ${m.scenarios.get(sel.scenario)?.title ?? "the scenario"}`;
+    case "group":
+      return "The group";
+    case "boundary":
+      return "The boundary";
+  }
+}
+
 const slideIn = stylex.keyframes({ from: { opacity: 0, translate: "-18px 0" }, to: { opacity: 1, translate: "0 0" } });
 
 const s = stylex.create({
@@ -804,6 +842,20 @@ const s = stylex.create({
     minHeight: 32,
   },
   muted: { color: colors.muted },
+  off: {
+    paddingBlock: 4,
+    paddingInline: 12,
+    alignItems: "center",
+    backgroundColor: colors.bgRaised,
+    columnGap: 6,
+    display: "flex",
+    flexShrink: 0,
+    flexWrap: "wrap",
+    fontSize: 12.5,
+    borderBottomColor: colors.line,
+    borderBottomStyle: "solid",
+    borderBottomWidth: 1,
+  },
   hint: { fontSize: 12, marginInlineStart: 6 },
   crumb: {
     font: "inherit",

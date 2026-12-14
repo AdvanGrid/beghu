@@ -2,7 +2,10 @@
 // screen. The canvas fills the area under the top bar as a map (Map.tsx), starting folded to
 // groups, with a drawer over it holding two tabs: Elements (Path's column for whatever is picked,
 // Elements.tsx) and Details (the desktop panel for the selection, ending with a folded "Drawn as":
-// the hover card's content). There are no Canvas and Path tabs.
+// the hover card's content). There are no Canvas, Path and Order tabs: the drawer's View section
+// switches the map between Blocks and the order of actions (#219 §5, Elements.tsx), setting
+// `tab=order` as the desktop's Order tab does, a new history entry; a step picked anywhere shows
+// it, as on desktop.
 //
 // - The top bar: "← Back" while there's a step to go back to; the PR's number, always, leading to
 //   its panel (as the desktop's top bar's ← does; "← #‹n›" while there's no Back); and a title
@@ -14,12 +17,18 @@
 // - What the drawer shows: the selection, and the block it's about. An open part shown as a block
 //   ("Inside ‹part›", from Open inside or a tap on its frame) is the phone's own; while a line is
 //   picked (its chip), Elements keeps showing what it showed, the chip lit.
-// - Every step is a browser history entry (View.tsx `PhoneSteps`): a pick (map or list), opening
-//   or folding a block, Open inside, Up, a jump to Details (a line's chip, a part's Details
-//   button), and a purpose fold. Each entry keeps the map's view, the tab and what the drawer was
-//   about, so Back (the phone's or the top bar's) restores them with the canvas. The settings
-//   (lens, Show, Colour by, Lines) aren't steps, nor is switching tabs by hand. A double tap that
+// - Every step is a browser history entry (View.tsx `PhoneSteps`; nav.ts's rules, the desktop's
+//   too since #219): a pick (map or list), opening or folding a block, Open inside, Up, a jump to
+//   Details (a line's chip, a part's Details button), and a purpose fold (`at=`, as on desktop).
+//   Each entry keeps the map's view, the tab and what the drawer was about, so Back (the phone's
+//   or the top bar's) restores them with the canvas (and Order's pills). The settings (lens,
+//   Show, Colour by, Lines)
+//   aren't steps, nor is switching tabs by hand. A double tap that
 //   opens inside a part is one step with the pick its first tap made: Back goes to before both.
+// - The crumb (#219 §3, Crumb.tsx): one line at the top of the drawer, above its tabs, the view's
+//   one way up (Scope › Focus) as on desktop, truncated from the left, its last crumb always shown.
+//   The top bar's title stays, naming what the drawer is about; the map's "↑ Up to ‹parent›" for
+//   "Inside ‹part›" stays too (Map.tsx): it's the drawer's own view of a block, not the focus.
 // - The drawer's tabs are ARIA tabs (one tab stop, the arrow keys, Home and End switch), over one
 //   tab panel; its handle says whether the drawer is up past its peek (`aria-expanded`). Its
 //   foot keeps clear of a phone's home indicator (`env(safe-area-inset-bottom)`).
@@ -31,6 +40,7 @@ import type { Graph } from "../../analysis";
 import { parseAt } from "../../at";
 import { colors, fonts } from "../../tokens.stylex";
 import { Canvas, DOUBLE_MS, type View } from "../canvas/Canvas";
+import { CrumbRow } from "../Crumb";
 import { useCanvas } from "../canvas/store";
 import { part, useNav } from "../nav";
 import { Panel } from "../Panel";
@@ -163,6 +173,8 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
     const frame = it.parent === undefined ? undefined : sc().items.get(it.parent);
     return frame?.node ? part(frame.node.id) : undefined;
   };
+  /** Focuses `s`; nothing (an item that stands for no part or group) is the focus back to the scope, never the PR. */
+  const focusOn = (s: Sel | undefined) => (s ? nav.select(s) : nav.clear());
   /** Whether the selection is drawn inside item `id` (not the item itself). */
   const selInside = (id: string) => {
     const s = nav.sel();
@@ -195,8 +207,7 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
       step();
       setInside(undefined);
       c.open(id, id);
-      const s = selOfItem(id);
-      nav.select(s);
+      focusOn(selOfItem(id));
       map.want({ kind: "fit", id });
     },
     foldBlock(id) {
@@ -206,7 +217,7 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
       if (it?.node && untrack(inside) === it.node.id) setInside(undefined);
       else if (untrack(inside) !== undefined && it?.node && m().within(untrack(inside)!, it.node.id)) setInside(undefined);
       c.fold(id);
-      if (dropping) nav.select(selOfItem(id));
+      if (dropping) focusOn(selOfItem(id));
       map.want({ kind: "centre" });
     },
     showBlock(id) {
@@ -222,7 +233,7 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
       if (sameSel(s, untrack(nav.sel))) return atLeastHalf();
       step();
       setInside(undefined);
-      nav.select(s);
+      focusOn(s);
     },
     openInside(id, double = false) {
       // The double tap's first tap picked the part, a step of its own just now: this is that
@@ -230,7 +241,8 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
       const joins = double && picked?.id === id && performance.now() - picked.at < 2 * DOUBLE_MS;
       if (joins) atLeastHalf();
       else step();
-      c.open(id, id);
+      if (joins) c.inEntry(() => c.open(id, id));
+      else c.open(id, id);
       setInside(id);
       nav.select(part(id));
       map.want({ kind: "fit", id });
@@ -400,6 +412,7 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
           >
             <span {...stylex.attrs(s.gripBar)} />
           </button>
+          <CrumbRow phone />
           <div {...stylex.attrs(s.tabs)} {...grip} role="tablist" aria-label="What the drawer shows" onKeyDown={roam}>
             <For each={TABS}>
               {(t) => (

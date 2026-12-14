@@ -12,7 +12,10 @@
 //   part whose ID is `system`, `unclaimed`, `purpose:…` or `uses:…` is still a part.
 //
 // No `path` at all: Path starts at the selection, with nothing picked, and a trail that says only
-// that (its root the selection's, nothing picked) is written as none (`trailParam`). An entry
+// that (its root the selection's, nothing picked) is written as none (`trailParam`). Once Path
+// has been shown, a focus set outside it writes such a trail's root out (`pr`, or the focus it
+// was rooted at, with no picks: View.tsx `keepTrail`, #219 §6), so the trail stays where it was
+// rather than re-rooting at the new focus; Start Path here drops it again. An entry
 // that isn't one of these ends the trail there; so does a pick its column doesn't hold
 // (columns.ts). This is the view's chunk's only Path code: the columns and their drawing load
 // with Path (Path.tsx).
