@@ -134,7 +134,9 @@ jobs:
     # a paid licence for an organisation's repos.
     runs-on: blacksmith-4vcpu-ubuntu-2604
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      # Not useblacksmith/checkout: its clone borrows objects from a host mirror through git
+      # alternates, a path the gitleaks container doesn't mount.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 0
