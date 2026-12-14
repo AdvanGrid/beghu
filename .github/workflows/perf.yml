@@ -24,7 +24,7 @@ jobs:
     outputs:
       perf: ${{ steps.filter.outputs.perf }}
     steps:
-      - uses: useblacksmith/checkout@v1 # v4.4.0
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -61,7 +61,7 @@ jobs:
       matrix:
         suite: [server, load, browser, layout]
     steps:
-      - uses: useblacksmith/checkout@v1 # v4.4.0
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
@@ -149,7 +149,7 @@ jobs:
         if: needs.suite.result == 'skipped' && needs.changes.result == 'success'
         run: echo "No change here can move a perf gate."
 
-      - uses: useblacksmith/checkout@v1 # v4.4.0
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         if: needs.suite.result != 'skipped' || needs.changes.result != 'success'
         with:
           persist-credentials: false

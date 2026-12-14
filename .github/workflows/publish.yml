@@ -36,17 +36,17 @@ jobs:
       IMAGE: ghcr.io/advangrid/beghu
       LOCAL: beghu:publish
     steps:
-      - uses: useblacksmith/checkout@v1 # v4.4.0
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
       - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@v1
+        uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1.15.0
 
       # No cache-from or cache-to. Loaded into the runner's Docker only: nothing leaves the runner
       # before the smoke test passes. BuildKit's own attestations are off (they don't survive
       # `load`); the ones that count are made below, on the pushed digest.
       - name: Build
-        uses: useblacksmith/build-push-action@v2 # v6.19.2
+        uses: useblacksmith/build-push-action@9b0579bbec7a6cad2f171596c57e7ac1e7658850 # v2.3.0
         with:
           context: .
           platforms: linux/amd64

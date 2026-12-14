@@ -109,7 +109,7 @@ jobs:
           done
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
-      - uses: useblacksmith/checkout@v1 # v4.4.0
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         if: steps.ready.outputs.ready == 'true'
         with:
           persist-credentials: false
