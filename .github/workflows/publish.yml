@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 60
     permissions:
       contents: read
@@ -36,16 +36,17 @@ jobs:
       IMAGE: ghcr.io/advangrid/beghu
       LOCAL: beghu:publish
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: useblacksmith/checkout@v1 # v4.4.0
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Setup Blacksmith Builder
+        uses: useblacksmith/setup-docker-builder@v1
 
       # No cache-from or cache-to. Loaded into the runner's Docker only: nothing leaves the runner
       # before the smoke test passes. BuildKit's own attestations are off (they don't survive
       # `load`); the ones that count are made below, on the pushed digest.
       - name: Build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        uses: useblacksmith/build-push-action@v2 # v6.19.2
         with:
           context: .
           platforms: linux/amd64
