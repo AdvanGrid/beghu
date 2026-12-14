@@ -51,7 +51,7 @@ concurrency:
 
 jobs:
   plan:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     outputs:
       read: ${{ steps.which.outputs.read }}
       write: ${{ steps.which.outputs.write }}
@@ -80,7 +80,7 @@ jobs:
   check:
     needs: plan
     if: needs.plan.outputs.read == 'true' || needs.plan.outputs.write == 'true'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     environment: contract
     timeout-minutes: 45
     env:
@@ -109,7 +109,7 @@ jobs:
           done
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         if: steps.ready.outputs.ready == 'true'
         with:
           persist-credentials: false
@@ -162,7 +162,7 @@ jobs:
     # GitHub turns a public repo's scheduled workflows off after 60 days without activity:
     # enabling this one again each week keeps the nightly check from going quiet.
     if: github.event_name == 'schedule' && github.event.schedule == '41 4 * * 1'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     permissions:
       actions: write
     steps:
