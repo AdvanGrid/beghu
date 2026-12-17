@@ -12,7 +12,7 @@ import { b, Chevron, FileStatus, Kbd, Lines } from "../bits";
 import { areas, setFile, setSplit, split, toggleViewed, totals, viewed, type PFile } from "../data";
 import { useKey } from "../keys";
 import { FileRow, FilterBox, sorted, type PurposeFiles, type VP } from "../shell";
-import { createPainter, CUT, drawing, KINDS, paged, wraps, loadPr, pairsOf, plainBecause, type DFile, type Painter, type Pr, type Rows } from "./model";
+import { createPainter, cutFor, drawing, KINDS, paged, setWrapOn, wrapOn, loadPr, pairsOf, plainBecause, type DFile, type Painter, type Pr, type Rows } from "./model";
 
 const ROW = 20;
 const HEAD = 40;
@@ -77,7 +77,17 @@ function Files(p: { pr: Pr; by: () => "purpose" | "folder"; setBy: (v: "purpose"
   const painter = createPainter(pr, dir, () => setPaint((n) => n + 1));
   const [q, setQ] = createSignal("");
   const [folded, setFolded] = createSignal<ReadonlySet<string>>(new Set<string>());
-  const groups = createMemo(() => p.groupsOf(pr.files, q()));
+  const allGroups = createMemo(() => p.groupsOf(pr.files, q()));
+  const allOrder = createMemo(() => allGroups().flatMap((g) => g.list.map((f) => f.i)));
+  // Find searches every file, and while it's open the list shows only the files that match.
+  const find = useFind(pr, allOrder);
+  const finding = () => find.open() && find.pattern() instanceof RegExp;
+  const groups = createMemo(() => {
+    const gs = allGroups();
+    if (!finding()) return gs;
+    const pf = find.perFile();
+    return gs.map((g) => ({ ...g, list: g.list.filter((f) => pf.has(f.i)) })).filter((g) => g.list.length);
+  });
   const order = createMemo(() => groups().flatMap((g) => g.list.map((f) => f.i)));
   const fold = (name: string) => setFolded((v) => { const n = new Set(v); if (!n.delete(name)) n.add(name); return n; });
   const [cur, setCur] = createSignal(untrack(() => order()[0] ?? 0));
@@ -100,6 +110,20 @@ function Files(p: { pr: Pr; by: () => "purpose" | "folder"; setBy: (v: "purpose"
     if (!was) step(1);
   });
   useKey("Files", "\\", "Side by side / one column", () => setSplit(!split()));
+  // Wrap redraws the window; the row at the top stays at the top.
+  const place: Place = {};
+  const toggleWrap = () => ((place.start = place.get?.()), setWrapOn(!wrapOn()));
+  useKey("Files", "z", "Wrap long lines", toggleWrap, () => drawing() !== "c");
+  const onFindKey = (e: KeyboardEvent) => {
+    if (drawing() === "c" || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "f") return;
+    if (find.open() && document.activeElement?.getAttribute("aria-label") === "Find in the diffs") return;
+    e.preventDefault();
+    e.stopPropagation();
+    find.setOpen(true);
+  };
+  window.addEventListener("keydown", onFindKey, true);
+  onCleanup(() => window.removeEventListener("keydown", onFindKey, true));
+  const pane = (wrap: boolean) => <Windowed pr={pr} order={shown} all={order} step={step} painter={painter} paint={paint} cur={cur} setCur={(i) => (setCur(i), showInList(i))} setGo={setGo} find={find} wrap={wrap} toggleWrap={toggleWrap} place={place} />;
   useKey("Files", "/", "Filter files", () => box.focus());
   useKey("Files", "f", "Group by purpose / folder", () => p.setBy(p.by() === "purpose" ? "folder" : "purpose"), () => p.purposes);
   useKey("Files", "c", "Fold / unfold this group", () => { const g = groups().find((x) => x.list.some((f) => f.i === cur())); if (g) fold(g.name); });
@@ -126,6 +150,12 @@ function Files(p: { pr: Pr; by: () => "purpose" | "folder"; setBy: (v: "purpose"
             {split() ? "One column" : "Side by side"} <Kbd k={"\\"} />
           </button>
         </div>
+        <Show when={finding()}>
+          <div {...stylex.attrs(s.listNote)}>
+            {order().length ? `${order().length} of ${allOrder().length} files match “${find.q()}”` : `No file matches “${find.q()}”`}
+            {find.searched() < allOrder().length ? ` · ${find.searched()} searched so far` : ""}
+          </div>
+        </Show>
         <div ref={side} {...stylex.attrs(s.list)}>
           <For each={groups()}>
             {(g) => (
@@ -136,19 +166,32 @@ function Files(p: { pr: Pr; by: () => "purpose" | "folder"; setBy: (v: "purpose"
                   <Lines add={totals(g.list as unknown as PFile[]).add} rem={totals(g.list as unknown as PFile[]).rem} />
                 </button>
                 <Show when={!folded().has(g.name)}>
-                  <For each={g.list}>{(f) => <FileRow f={f as unknown as PFile} under={g.under} on={cur() === f.i} pick={() => pick(f.i)} />}</For>
+                  <For each={g.list}>
+                    {(f) => (
+                      <div {...stylex.attrs(s.hitRow)}>
+                        <FileRow f={f as unknown as PFile} under={g.under} on={cur() === f.i} pick={() => pick(f.i)} />
+                        <Show when={finding() && find.perFile().get(f.i)}>{(n) => <span {...stylex.attrs(s.hitN)} title="Matches in this file">{n().n.toLocaleString("en")}</span>}</Show>
+                      </div>
+                    )}
+                  </For>
                 </Show>
               </>
             )}
           </For>
         </div>
       </div>
-      <Show when={drawing() === "c"} fallback={<Windowed pr={pr} order={shown} all={order} step={step} painter={painter} paint={paint} cur={cur} setCur={(i) => (setCur(i), showInList(i))} setGo={setGo} />}>
+      <Show when={drawing() === "c"} fallback={<Show when={wrapOn()} fallback={pane(false)}>{pane(true)}</Show>}>
         <Whole pr={pr} order={order} all={order} step={step} painter={painter} paint={paint} cur={cur} setCur={(i) => (setCur(i), showInList(i))} setGo={setGo} />
       </Show>
       <Hud pr={pr} painter={painter} paint={paint} />
     </div>
   );
+}
+
+/** Where the reader is, kept across a redraw. */
+interface Place {
+  get?: () => { fi: number; r: number } | undefined;
+  start?: { fi: number; r: number };
 }
 
 interface PaneProps {
@@ -158,6 +201,10 @@ interface PaneProps {
   /** Every file, in the list's order. */
   all: () => number[];
   step: (d: 1 | -1) => void;
+  find?: Find;
+  wrap?: boolean;
+  toggleWrap?: () => void;
+  place?: Place;
   painter: Painter;
   paint: () => number;
   cur: () => number;
@@ -168,20 +215,22 @@ interface PaneProps {
 // ---- Painting a row's text ---------------------------------------------------------------------
 
 
-/** Fills `el` with `text`, coloured by line `line` of `c`, cut at CUT, with `hits` marked. */
-function fill(el: HTMLElement, text: string, c: { start: Int32Array; runs: Int32Array } | undefined, line: number, hits: number[], q: number, more: (full: string) => void) {
+/** Fills `el` with `text`, coloured by line `line` of `c`, cut at `cut`, with `hits` ([col, len]…) marked and the one at `on` outlined. */
+function fill(el: HTMLElement, text: string, c: { start: Int32Array; runs: Int32Array } | undefined, line: number, hits: number[], on: number, more: (full: string) => void, cut: number) {
   el.textContent = "";
-  const shown = text.length > CUT ? text.slice(0, CUT) : text;
+  const shown = text.length > cut ? text.slice(0, cut) : text;
   if (hits.length) {
     let at = 0;
-    for (const h of hits) {
+    for (let k = 0; k < hits.length; k += 2) {
+      const h = hits[k]!, len = hits[k + 1]!;
       if (h >= shown.length) break;
+      if (h < at) continue;
       if (h > at) el.append(shown.slice(at, h));
       const m = document.createElement("mark");
-      m.className = MARK;
-      m.textContent = shown.slice(h, h + q);
+      m.className = h === on ? MARK_ON : MARK;
+      m.textContent = shown.slice(h, h + len);
       el.append(m);
-      at = h + q;
+      at = h + len;
     }
     if (at < shown.length) el.append(shown.slice(at));
   } else if (c && line >= 0 && line + 1 < c.start.length) {
@@ -200,11 +249,11 @@ function fill(el: HTMLElement, text: string, c: { start: Int32Array; runs: Int32
     }
     if (at < shown.length) el.append(shown.slice(at));
   } else el.textContent = shown;
-  if (text.length > CUT) {
+  if (text.length > cut) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = MORE;
-    btn.textContent = `⋯ ${(text.length - CUT).toLocaleString("en")} more characters`;
+    btn.textContent = `⋯ ${(text.length - cut).toLocaleString("en")} more characters`;
     btn.onclick = () => more(text);
     el.append(btn);
   }
@@ -219,73 +268,162 @@ function colourOf(painter: Painter, fi: number, rows: Rows, r: number) {
 
 // ---- Find --------------------------------------------------------------------------------------
 
-interface Hit { fi: number; r: number; col: number }
+interface Hit { fi: number; r: number; col: number; len: number }
+const FIND_CAP = 20000;
 function useFind(pr: Pr, order: () => number[]) {
   const [q, setQ] = createSignal("");
   const [open, setOpen] = createSignal(false);
-  const [at, setAt] = createSignal(0);
+  const [at, setAt] = createSignal(-1);
+  const [caseOn, setCase] = createSignal(false);
+  const [word, setWord] = createSignal(false);
+  const [re, setRe] = createSignal(false);
+  /** The pattern, or the regular expression's error. */
+  const pattern = createMemo((): RegExp | string | undefined => {
+    const s = q();
+    if (s.length < (re() ? 1 : 2)) return undefined;
+    let src = re() ? s : s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (word()) src = `\\b(?:${src})\\b`;
+    try { return new RegExp(src, caseOn() ? "g" : "gi"); } catch (e) { return (e as Error).message; }
+  });
   const hits = createMemo(() => {
     pr.tick();
-    const n = q().toLowerCase();
-    if (n.length < 2) return [] as Hit[];
+    const rx = pattern();
+    if (!(rx instanceof RegExp)) return [] as Hit[];
     const out: Hit[] = [];
     for (const fi of order()) {
       const rows = pr.rows[fi];
       if (!rows) continue;
-      for (let r = 0; r < rows.text.length && out.length < 20000; r++) {
+      for (let r = 0; r < rows.text.length && out.length < FIND_CAP; r++) {
         if (rows.kind[r] === 3) continue;
-        const t = rows.text[r]!.toLowerCase();
-        for (let c = t.indexOf(n); c >= 0; c = t.indexOf(n, c + n.length)) out.push({ fi, r, col: c });
+        const t = rows.text[r]!;
+        rx.lastIndex = 0;
+        for (let m = rx.exec(t); m; m = rx.exec(t)) {
+          if (!m[0].length) { rx.lastIndex++; continue; }
+          out.push({ fi, r, col: m.index, len: m[0].length });
+        }
       }
     }
     return out;
   });
-  /** Where each row's matches start, for the rows drawn. */
+  /** Each row's matches, as [col, len] pairs. */
   const byRow = createMemo(() => {
     const m = new Map<number, number[]>();
     for (const h of hits()) {
       const k = h.fi * 1e7 + h.r;
       const l = m.get(k);
-      if (l) l.push(h.col);
-      else m.set(k, [h.col]);
+      if (l) l.push(h.col, h.len);
+      else m.set(k, [h.col, h.len]);
     }
     return m;
   });
+  /** Each matching file's first match and count, in the list's order. */
+  const perFile = createMemo(() => {
+    const m = new Map<number, { first: number; n: number }>();
+    hits().forEach((h, i) => {
+      const e = m.get(h.fi);
+      if (e) e.n++;
+      else m.set(h.fi, { first: i, n: 1 });
+    });
+    return m;
+  });
+  const current = createMemo(() => hits()[at()]);
   const searched = () => (pr.tick(), order().filter((i) => pr.rows[i]).length);
-  return { q, setQ, open, setOpen, at, setAt, hits, byRow, searched };
+  return { order, q, setQ, open, setOpen, at, setAt, caseOn, setCase, word, setWord, re, setRe, pattern, hits, byRow, perFile, current, searched };
 }
+type Find = ReturnType<typeof useFind>;
 
-function FindBar(p: { f: ReturnType<typeof useFind>; total: number; jump: (h: Hit) => void }) {
+function FindBar(p: { f: Find; cur: () => number; all: () => number[]; jump: (h: Hit) => void }) {
   let input!: HTMLInputElement;
   createEffect(p.f.open, (o) => { if (o) requestAnimationFrame(() => (input.focus(), input.select())); });
-  const step = (d: number) => {
+  const go = (i: number) => {
+    const h = p.f.hits()[i];
+    if (!h) return;
+    p.f.setAt(i);
+    p.jump(h);
+  };
+  /** The first match in the current file or after it, for the first Enter after typing. */
+  const fromHere = () => {
+    const o = p.f.hits(), pf = p.f.perFile();
+    const here = pf.get(p.cur());
+    if (here) return here.first;
+    const all = p.f.order(), from = all.indexOf(p.cur());
+    for (let k = from + 1; k < all.length; k++) { const e = pf.get(all[k]!); if (e) return e.first; }
+    return o.length ? 0 : -1;
+  };
+  const match = (d: 1 | -1) => {
     const n = p.f.hits().length;
     if (!n) return;
-    const a = (p.f.at() + d + n) % n;
-    p.f.setAt(a);
-    p.jump(p.f.hits()[a]!);
+    if (p.f.at() < 0) return go(d > 0 ? fromHere() : (fromHere() - 1 + n) % n);
+    go((p.f.at() + d + n) % n);
   };
+  const file = (d: 1 | -1) => {
+    const files = [...p.f.perFile().entries()];
+    if (!files.length) return;
+    const fi = p.f.current()?.fi ?? p.cur();
+    let k = files.findIndex(([i]) => i === fi);
+    if (k < 0) {
+      const o = p.f.order(), from = o.indexOf(p.cur());
+      k = files.findIndex(([i]) => o.indexOf(i) > from) - (d > 0 ? 1 : 0);
+      if (k < -1) k = files.length - 1;
+    }
+    go(files[(k + d + files.length) % files.length]![1].first);
+  };
+  const close = () => (p.f.setOpen(false), p.f.setQ(""), p.f.setAt(-1));
+  const status = () => {
+    const pat = p.f.pattern();
+    if (typeof pat === "string") return pat;
+    if (!pat) return "";
+    const n = p.f.hits().length, files = p.f.perFile().size;
+    if (!n) return "No matches";
+    const all = `${n.toLocaleString("en")}${n >= FIND_CAP ? "+" : ""} in ${files} file${files === 1 ? "" : "s"}`;
+    const h = p.f.current();
+    if (!h) return all;
+    const e = p.f.perFile().get(h.fi)!;
+    return `${p.f.at() - e.first + 1} of ${e.n} in this file · ${all}`;
+  };
+  const opt = (label: string, title: string, on: () => boolean, set: (v: boolean) => void) => (
+    <button type="button" title={title} aria-pressed={on() ? "true" : "false"} {...stylex.attrs(s.tog, on() && s.togOn)} onClick={() => (set(!on()), p.f.setAt(-1), input.focus())}>{label}</button>
+  );
+  const tool = (label: string, title: string, run: () => void) => (
+    <button type="button" title={title} aria-label={title} {...stylex.attrs(s.tool)} onClick={() => (run(), input.focus())}>{label}</button>
+  );
   return (
     <Show when={p.f.open()}>
       <div {...stylex.attrs(s.find)} role="search">
-        <input
-          ref={input}
-          type="search"
-          aria-label="Find in the diffs"
-          placeholder="Find in the diffs"
-          value={p.f.q()}
-          {...stylex.attrs(s.findInput)}
-          onInput={(e) => (p.f.setQ(e.currentTarget.value), p.f.setAt(-1))}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") (e.preventDefault(), step(e.shiftKey ? -1 : 1));
-            if (e.key === "Escape") (p.f.setOpen(false), p.f.setQ(""));
-          }}
-        />
-        <span {...stylex.attrs(b.muted, b.small)}>
-          {p.f.hits().length ? `${p.f.at() + 1 > 0 ? p.f.at() + 1 : "–"} of ${p.f.hits().length.toLocaleString("en")}${p.f.hits().length >= 20000 ? "+" : ""}` : p.f.q().length > 1 ? "No matches" : ""}
-          {p.f.searched() < p.total ? ` · in ${p.f.searched()} of ${p.total} files so far` : ""}
-        </span>
-        <span {...stylex.attrs(b.muted, b.small)}>Enter next · Ctrl+F again: the browser's</span>
+        <div {...stylex.attrs(s.findLine)}>
+          <input
+            ref={input}
+            type="search"
+            aria-label="Find in the diffs"
+            placeholder="Find in the diffs"
+            value={p.f.q()}
+            {...stylex.attrs(s.findInput)}
+            onInput={(e) => (p.f.setQ(e.currentTarget.value), p.f.setAt(-1))}
+            onKeyDown={(e) => {
+              const k = e.key;
+              if (k === "Enter") (e.preventDefault(), e.ctrlKey || e.metaKey ? file(e.shiftKey ? -1 : 1) : match(e.shiftKey ? -1 : 1));
+              else if (e.altKey && k === "ArrowDown") (e.preventDefault(), file(1));
+              else if (e.altKey && k === "ArrowUp") (e.preventDefault(), file(-1));
+              else if (e.altKey && e.code === "KeyC") (e.preventDefault(), p.f.setCase(!p.f.caseOn()), p.f.setAt(-1));
+              else if (e.altKey && e.code === "KeyW") (e.preventDefault(), p.f.setWord(!p.f.word()), p.f.setAt(-1));
+              else if (e.altKey && e.code === "KeyR") (e.preventDefault(), p.f.setRe(!p.f.re()), p.f.setAt(-1));
+              else if (k === "Escape") (e.preventDefault(), close());
+            }}
+          />
+          {opt("Aa", "Match case (Alt+C)", p.f.caseOn, p.f.setCase)}
+          {opt("ab", "Whole words (Alt+W)", p.f.word, p.f.setWord)}
+          {opt(".*", "Regular expression (Alt+R)", p.f.re, p.f.setRe)}
+          <span {...stylex.attrs(s.findGap)} />
+          {tool("↑", "Previous match (Shift+Enter)", () => match(-1))}
+          {tool("↓", "Next match (Enter)", () => match(1))}
+          {tool("⇞", "Previous file with a match (Alt+↑)", () => file(-1))}
+          {tool("⇟", "Next file with a match (Alt+↓)", () => file(1))}
+          {tool("×", "Close (Escape)", close)}
+        </div>
+        <div {...stylex.attrs(s.findLine, b.muted, b.small)}>
+          <span {...stylex.attrs(b.grow, typeof p.f.pattern() === "string" && b.bad)}>{status()}</span>
+          <span>{p.f.searched() < p.f.order().length ? `searched ${p.f.searched()} of ${p.f.order().length} files so far · ` : ""}Ctrl+F again: the browser's</span>
+        </div>
       </div>
     </Show>
   );
@@ -305,7 +443,8 @@ interface Items {
 }
 
 function Windowed(p: PaneProps) {
-  const wrap = wraps();
+  const wrap = !!p.wrap;
+  const cut = cutFor(wrap);
   const pages = paged();
   const pr = p.pr;
   const pairCache = new Map<number, Int32Array>();
@@ -340,9 +479,9 @@ function Windowed(p: PaneProps) {
     const f = it.fi[i]!, r = it.r[i]!;
     const rows = pr.rows[f]!;
     const pp = it.pairs.get(f);
-    if (!pp) return Math.min(CUT + 30, rows.text[r]!.length);
+    if (!pp) return Math.min(cut + 30, rows.text[r]!.length);
     const l = pp[2 * r]!, rr = pp[2 * r + 1]!;
-    return Math.min(CUT + 30, Math.max(l >= 0 ? rows.text[l]!.length : 0, rr >= 0 ? rows.text[rr]!.length : 0)) * 2;
+    return Math.min(cut + 30, Math.max(l >= 0 ? rows.text[l]!.length : 0, rr >= 0 ? rows.text[rr]!.length : 0)) * 2;
   };
   const sizeOf = (it: Items, i: number, w: number, cw: number) => {
     const r = it.r[i]!;
@@ -530,7 +669,7 @@ function Windowed(p: PaneProps) {
   useKey("Files", "Shift+n", "Previous change", () => change(-1));
 
   // Find: beghu's own over the rows' data, on Ctrl+F; a second Ctrl+F is the browser's.
-  const find = useFind(pr, p.all);
+  const find = p.find!;
   const jumpTo = (h: Hit) => {
     const it = items();
     const fs = it.start.get(h.fi);
@@ -544,16 +683,23 @@ function Windowed(p: PaneProps) {
     jumped = Date.now();
     v.scrollToIndex(idx, { align: "center" });
   };
-  const onKey = (e: KeyboardEvent) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-      if (find.open() && document.activeElement?.getAttribute("aria-label") === "Find in the diffs") return;
-      e.preventDefault();
-      e.stopPropagation();
-      find.setOpen(true);
-    }
+  // The row at the top, for a redraw (Wrap) to come back to.
+  if (p.place) p.place.get = () => {
+    const it = items();
+    const top = v.scrollOffset ?? 0;
+    const at = v.getVirtualItems().find((m) => m.end > top + 4);
+    return at ? { fi: it.fi[at.index]!, r: it.r[at.index]! } : undefined;
   };
-  window.addEventListener("keydown", onKey, true);
-  onCleanup(() => window.removeEventListener("keydown", onKey, true));
+  onSettled(() => {
+    const st = p.place?.start;
+    if (!st || !p.place) return;
+    p.place.start = undefined;
+    requestAnimationFrame(() => {
+      const it = items();
+      for (let k = it.start.get(st.fi) ?? 0; k < it.count && it.fi[k] === st.fi; k++)
+        if (it.r[k] === st.r) return void ((jumped = Date.now()), v.scrollToIndex(k, { align: "start" }));
+    });
+  });
 
   // Selection: pin the anchor row, and copy whole lines from the data.
   const rowOf = (n: Node | null) => (n instanceof HTMLElement ? n : n?.parentElement)?.closest<HTMLElement>("[data-index]");
@@ -593,12 +739,12 @@ function Windowed(p: PaneProps) {
   const [full, setFull] = createSignal<string>();
   const top = createMemo(() => p.cur());
   window.__files = { go: goTo, items: () => items().count, anchors: () => anchors, scroller: () => scroller, v };
-  const widest = createMemo(() => p.order().reduce((m, i) => Math.max(m, Math.min(CUT + 30, pr.files[i]!.widest)), 0));
+  const widest = createMemo(() => p.order().reduce((m, i) => Math.max(m, Math.min(cut + 30, pr.files[i]!.widest)), 0));
 
   return (
     <div {...stylex.attrs(s.paneBox)}>
-      <div {...stylex.attrs(s.over)}><FileBar f={pr.files[top()]!} pr={pr} painter={p.painter} paint={p.paint} page={pages ? { at: p.all().indexOf(top()) + 1, n: p.all().length, step: p.step } : undefined} /></div>
-      <FindBar f={find} total={p.all().length} jump={jumpTo} />
+      <div {...stylex.attrs(s.over)}><FileBar f={pr.files[top()]!} pr={pr} painter={p.painter} paint={p.paint} page={pages ? { at: p.all().indexOf(top()) + 1, n: p.all().length, step: p.step } : undefined} wrap={{ on: wrap, toggle: p.toggleWrap! }} /></div>
+      <FindBar f={find} cur={p.cur} all={p.all} jump={jumpTo} />
       <Show when={copied()}><div {...stylex.attrs(s.toast)}>{copied()}</div></Show>
       <div
         ref={scroller}
@@ -610,7 +756,7 @@ function Windowed(p: PaneProps) {
       >
         <div style={{ "--h": `${total()}px`, "--w": `calc(${widest()}ch + ${GUTTER + 40}px)` }} {...stylex.attrs(s.inner, !wrap && s.innerWide)}>
           <For each={vis()} keyed={(x) => x.key}>
-            {(x) => <Item x={x()} it={items()} pr={pr} painter={p.painter} paint={p.paint} find={find} wrap={wrap} measure={(el) => { if (wrap && Math.abs(el.getBoundingClientRect().height - x().size) > 0.5) v.measureElement(el); }} more={setFull} end={(fi) => <PageEnd fi={fi} all={p.all} step={p.step} pr={pr} />} />}
+            {(x) => <Item x={x()} it={items()} pr={pr} painter={p.painter} paint={p.paint} find={find} wrap={wrap} cut={cut} measure={(el) => { if (wrap && Math.abs(el.getBoundingClientRect().height - x().size) > 0.5) v.measureElement(el); }} more={setFull} end={(fi) => <PageEnd fi={fi} all={p.all} step={p.step} pr={pr} />} />}
           </For>
         </div>
       </div>
@@ -627,7 +773,7 @@ function Windowed(p: PaneProps) {
 }
 
 
-function Item(p: { x: VirtualItem; it: Items; pr: Pr; painter: Painter; paint: () => number; find: ReturnType<typeof useFind>; wrap: boolean; measure: (el: HTMLElement) => void; more: (t: string) => void; end: (fi: number) => Element }) {
+function Item(p: { x: VirtualItem; it: Items; pr: Pr; painter: Painter; paint: () => number; find: Find; wrap: boolean; cut: number; measure: (el: HTMLElement) => void; more: (t: string) => void; end: (fi: number) => Element }) {
   // An item's file and row never change for its key: read once.
   const { fi, r, f, rows, pp } = untrack(() => {
     const fi = p.it.fi[p.x.index]!;
@@ -652,11 +798,14 @@ function Item(p: { x: VirtualItem; it: Items; pr: Pr; painter: Painter; paint: (
   const cell = (row: number) => {
     let el: HTMLElement | undefined;
     createEffect(
-      () => [p.paint(), p.find.byRow().get(fi * 1e7 + row), p.find.q().length] as const,
-      ([, hits, ql]) => {
+      () => {
+        const h = p.find.current();
+        return [p.paint(), p.find.byRow().get(fi * 1e7 + row), h && h.fi === fi && h.r === row ? h.col : -1] as const;
+      },
+      ([, hits, on]) => {
         if (!el) return;
         const { c, line } = colourOf(p.painter, fi, rows, row);
-        fill(el, rows.text[row]!, c, line, hits ?? [], ql, p.more);
+        fill(el, rows.text[row]!, c, line, hits ?? [], on, p.more, p.cut);
       },
     );
     return (e: HTMLElement) => (el = e);
@@ -721,7 +870,7 @@ function Blank(p: { x: VirtualItem; f: DFile; pr: Pr }) {
   );
 }
 
-function FileBar(p: { f: DFile; pr: Pr; painter: Painter; paint: () => number; sticky?: boolean; page?: { at: number; n: number; step: (d: 1 | -1) => void } }) {
+function FileBar(p: { f: DFile; pr: Pr; painter: Painter; paint: () => number; sticky?: boolean; page?: { at: number; n: number; step: (d: 1 | -1) => void }; wrap?: { on: boolean; toggle: () => void } }) {
   const plain = () => plainBecause(p.f);
   const coloured = () => (p.paint(), !!p.painter.get(p.f.i, p.f.status === "removed" ? "old" : "new"));
   return (
@@ -731,11 +880,18 @@ function FileBar(p: { f: DFile; pr: Pr; painter: Painter; paint: () => number; s
       <Lines add={p.f.add} rem={p.f.rem} />
       <span {...stylex.attrs(b.muted, b.small)}>{plain() ?? (coloured() ? "" : "colouring…")}</span>
       <span {...stylex.attrs(b.grow)} />
+      <Show when={p.wrap}>
+        {(w) => (
+          <button type="button" aria-pressed={w().on ? "true" : "false"} title="Wrap long lines: your choice, kept in this browser" {...stylex.attrs(b.button, x.wrapBtn, w().on && x.wrapOn)} onClick={() => w().toggle()}>
+            Wrap <Kbd k="z" />
+          </button>
+        )}
+      </Show>
       <Show when={p.page}>
         {(g) => (
           <span {...stylex.attrs(x.pager)}>
             <button type="button" aria-label="Previous file" disabled={g().at <= 1} {...stylex.attrs(b.button)} onClick={() => g().step(-1)}>‹</button>
-            <span {...stylex.attrs(b.muted, b.small)}>{g().at} of {g().n}</span>
+            <span {...stylex.attrs(b.muted, b.small)} title={g().at ? undefined : "This file isn't in the list as it's filtered"}>{g().at || "–"} of {g().n}</span>
             <button type="button" aria-label="Next file" disabled={g().at >= g().n} {...stylex.attrs(b.button)} onClick={() => g().step(1)}>›</button>
           </span>
         )}
@@ -838,7 +994,7 @@ function WholeRows(p: { f: DFile; pr: Pr; painter: Painter; paint: () => number 
           const t = document.createElement("span");
           t.className = TEXT;
           const { c, line } = colourOf(p.painter, p.f.i, rows, r);
-          fill(t, rows.text[r]!, c, line, [], 0, () => {});
+          fill(t, rows.text[r]!, c, line, [], -1, () => {}, cutFor(false));
           row.append(a, bb, sg, t);
         }
         frag.append(row);
@@ -865,7 +1021,7 @@ function Hud(p: { pr: Pr; painter: Painter; paint: () => number }) {
   window.__files = { ...window.__files, stats: () => ({ firstRows: firstRows(), long: long.filter((l) => l.at >= since()).map((l) => l.ms), elements: document.body.getElementsByTagName("*").length, heap: heap(), ready: ready(), coloured: p.painter.done(), workerMs: p.painter.busyMs() }), reset: () => setSince(performance.now()) };
   return (
     <div {...stylex.attrs(s.hud)}>
-      <span>Files {drawing().length === 1 ? drawing().toUpperCase() : "Pw"} · first rows {firstRows() ? `${Math.round(firstRows()!.load)} ms` : "…"}</span>
+      <span>Files {drawing().toUpperCase()}{wrapOn() && drawing() !== "c" ? " wrapped" : ""} · first rows {firstRows() ? `${Math.round(firstRows()!.load)} ms` : "…"}</span>
       <span>· {els().toLocaleString("en")} elements</span>
       <span>· long tasks {lt().length}{lt().length ? ` (max ${Math.round(Math.max(...lt().map((l) => l.ms)))} ms)` : ""}</span>
       <button type="button" {...stylex.attrs(s.hudBtn)} onClick={() => setSince(performance.now())}>reset</button>
@@ -902,6 +1058,9 @@ const x = stylex.create({
   half: { overflow: "hidden", display: "flex", minWidth: 0, },
   more: { borderRadius: 4, borderWidth: 0, paddingInline: 6, backgroundColor: colors.bgRaised, color: colors.accent, cursor: "pointer", fontFamily: fonts.ui, fontSize: 11, marginInlineStart: 8, },
   mark: { backgroundColor: colors.mark, color: "inherit" },
+  markOn: { outline: `2px solid ${colors.accent}`, backgroundColor: colors.mark, color: "inherit" },
+  wrapBtn: { marginInlineEnd: 10 },
+  wrapOn: { backgroundColor: colors.selected },
   blank: { alignItems: "center", display: "flex", justifyContent: "center", height: "var(--h)", },
   blankText: { color: colors.muted, fontFamily: fonts.ui, fontSize: 12, position: "sticky", top: 60 },
   head: { gap: 8, paddingInline: 12, alignItems: "center", backgroundColor: colors.bgRaised, boxSizing: "border-box", display: "flex", fontFamily: fonts.ui, fontSize: 12.5, borderBottomColor: colors.line, borderBottomStyle: "solid", borderBottomWidth: 1, borderTopColor: colors.line, borderTopStyle: "solid", borderTopWidth: 1, height: HEAD },
@@ -931,7 +1090,15 @@ const s = stylex.create({
   paneWrap: { overflowX: "hidden" },
   inner: { fontFamily: fonts.mono, fontSize: 12, position: "relative", height: "var(--h)", },
   innerWide: { minWidth: "100%", width: "var(--w)" },
-  find: { padding: 6, borderColor: colors.line, borderRadius: 8, borderStyle: "solid", borderWidth: 1, gap: 10, alignItems: "center", backgroundColor: colors.pop, boxShadow: colors.popShadow, display: "flex", position: "absolute", zIndex: 5, right: 16, top: 48, },
+  find: { padding: 6, borderColor: colors.line, borderRadius: 8, borderStyle: "solid", borderWidth: 1, gap: 4, backgroundColor: colors.pop, boxShadow: colors.popShadow, display: "flex", flexDirection: "column", position: "absolute", zIndex: 5, right: 16, top: 48, width: 520, },
+  findLine: { gap: 4, alignItems: "center", display: "flex" },
+  findGap: { width: 6 },
+  tog: { borderColor: "transparent", borderRadius: 4, borderStyle: "solid", borderWidth: 1, paddingBlock: 2, paddingInline: 5, backgroundColor: "transparent", color: colors.muted, cursor: "pointer", fontFamily: fonts.mono, fontSize: 11.5 },
+  togOn: { borderColor: colors.accent, backgroundColor: colors.selected, color: colors.fg },
+  tool: { borderRadius: 4, borderWidth: 0, paddingBlock: 2, paddingInline: 6, backgroundColor: { default: "transparent", ":hover": colors.hover }, color: colors.fg, cursor: "pointer", fontSize: 13 },
+  hitRow: { alignItems: "center", display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto" },
+  hitN: { borderRadius: 999, paddingInline: 6, backgroundColor: colors.mark, fontSize: 11, fontVariantNumeric: "tabular-nums", marginInlineEnd: 6 },
+  listNote: { paddingBlock: 4, paddingInline: 10, color: colors.muted, fontSize: 12 },
   findInput: { borderColor: colors.line, borderRadius: 6, borderStyle: "solid", borderWidth: 1, paddingBlock: 4, paddingInline: 8, backgroundColor: colors.bg, color: colors.fg, width: 220, },
   toast: { borderRadius: 6, paddingBlock: 6, paddingInline: 12, backgroundColor: colors.pop, boxShadow: colors.popShadow, fontSize: 12.5, position: "absolute", transform: "translateX(-50%)", zIndex: 6, left: "50%", top: 50, },
   scrim: { inset: 0, alignItems: "center", backgroundColor: colors.popShadow, display: "flex", justifyContent: "center", position: "fixed", zIndex: 20, },
@@ -943,6 +1110,7 @@ const s = stylex.create({
 
 const TOK = KINDS.map((k) => cx(tok[k]));
 const MARK = cx(x.mark);
+const MARK_ON = cx(x.markOn);
 const ROW_CLASS = [0, 1, 2, 3].map((k) => cx(x.row, k === 1 && x.add, k === 2 && x.del, k === 3 && x.hunk));
 const ROW_WRAP = [0, 1, 2, 3].map((k) => cx(x.row, x.rowWrap, k === 1 && x.add, k === 2 && x.del, k === 3 && x.hunk));
 const NO = cx(x.no);

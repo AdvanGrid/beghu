@@ -3,25 +3,30 @@
 // selection in batches, a jump fetched at once. Plus the colours from the highlight workers.
 import { createRoot, createSignal } from "solid-js";
 
-export type Drawing = "a" | "b" | "c" | "p" | "pw";
+export type Drawing = "p" | "a" | "c";
 export const DRAWINGS: Record<Drawing, string> = {
-  a: "Windowed, one line a row, one sideways scroll",
-  b: "Windowed, wrapped, rows measured",
-  c: "Everything drawn, content-visibility per file",
-  p: "Pages: one file at a time, one line a row",
-  pw: "Pages: one file at a time, wrapped",
+  p: "Pages: one file at a time",
+  a: "One scroll of every file, windowed",
+  c: "One scroll of every file, everything drawn",
 };
 const param = (k: string) => new URLSearchParams(location.search).get(k);
-export const drawing = (): Drawing => (Object.keys(DRAWINGS).includes(param("files") ?? "") ? (param("files") as Drawing) : "a");
-/** Rows wrap to the pane in B and in wrapped pages. */
-export const wraps = () => drawing() === "b" || drawing() === "pw";
-/** One file at a time, as the phone does (#232), instead of one scroll of every file. */
-export const paged = () => drawing() === "p" || drawing() === "pw";
+const OLD: Record<string, Drawing> = { b: "a", pw: "p" };
+export const drawing = (): Drawing => {
+  const d = param("files") ?? "";
+  return d in DRAWINGS ? (d as Drawing) : (OLD[d] ?? "p");
+};
+/** One file at a time, as the phone does (#232); the owner picked it for the desktop too. */
+export const paged = () => drawing() === "p";
 /** How the diffs arrive: kept (first screen ahead, #239), select (nothing kept), slow (retries). */
 export type Arrive = "kept" | "select" | "slow";
 export const arrive = (): Arrive => (["kept", "select", "slow"].includes(param("arrive") ?? "") ? (param("arrive") as Arrive) : "kept");
 /** A line past this many characters is cut, with the rest a click away. */
-export const CUT = Number(param("cut") ?? (wraps() ? 2000 : 500));
+export const cutFor = (wrap: boolean) => Number(param("cut") ?? (wrap ? 2000 : 500));
+/** Wrapping is the reader's own choice, kept in this browser. */
+const WRAP_KEY = "beghu-proto-files-wrap";
+const [wrapOn, setWrap] = createSignal(param("files") === "b" || param("files") === "pw" || localStorage.getItem(WRAP_KEY) === "1");
+export { wrapOn };
+export const setWrapOn = (v: boolean) => (localStorage.setItem(WRAP_KEY, v ? "1" : "0"), setWrap(v));
 /** A file past this many bytes, or with a line past LINE_CAP, stays plain. */
 export const HL_CAP = Number(param("hlcap") ?? 256) * 1024;
 export const LINE_CAP = 2000;
