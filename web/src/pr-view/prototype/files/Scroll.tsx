@@ -12,10 +12,11 @@ import { b, Chevron, FileStatus, Kbd, Lines } from "../bits";
 import { areas, setFile, setSplit, split, toggleViewed, totals, viewed, type PFile } from "../data";
 import { useKey } from "../keys";
 import { FileRow, FilterBox, sorted, type PurposeFiles, type VP } from "../shell";
-import { createPainter, CUT, drawing, KINDS, loadPr, pairsOf, plainBecause, type DFile, type Painter, type Pr, type Rows } from "./model";
+import { createPainter, CUT, drawing, KINDS, paged, wraps, loadPr, pairsOf, plainBecause, type DFile, type Painter, type Pr, type Rows } from "./model";
 
 const ROW = 20;
 const HEAD = 40;
+const PAGE_END = 64;
 const GUTTER = 46 * 2 + 14;
 
 // ---- Live numbers ------------------------------------------------------------------------------
@@ -86,14 +87,17 @@ function Files(p: { pr: Pr; by: () => "purpose" | "folder"; setBy: (v: "purpose"
   let go: (i: number) => void = () => {};
   const setGo = (f: (i: number) => void) => (go = f);
   const pick = (i: number) => (go(i), setCur(i), showInList(i));
+  const step = (d: 1 | -1) => { const o = order(); const n = o[o.indexOf(cur()) + d]; if (n !== undefined) pick(n); };
+  // Pages: only the current file is drawn; the scroll ends where it ends.
+  const shown = createMemo(() => (paged() ? [cur()] : order()));
 
-  useKey("Files", "j", "Next file", () => { const o = order(); const n = o[o.indexOf(cur()) + 1]; if (n !== undefined) pick(n); });
-  useKey("Files", "k", "Previous file", () => { const o = order(); const n = o[o.indexOf(cur()) - 1]; if (n !== undefined) pick(n); });
+  useKey("Files", "j", "Next file", () => step(1));
+  useKey("Files", "k", "Previous file", () => step(-1));
   useKey("Files", "w", "Viewed, and the next file", () => {
     const f = pr.files[cur()]!;
     const was = viewed().has(f.path);
     toggleViewed(f.path);
-    if (!was) { const o = order(); const n = o[o.indexOf(cur()) + 1]; if (n !== undefined) pick(n); }
+    if (!was) step(1);
   });
   useKey("Files", "\\", "Side by side / one column", () => setSplit(!split()));
   useKey("Files", "/", "Filter files", () => box.focus());
@@ -139,8 +143,8 @@ function Files(p: { pr: Pr; by: () => "purpose" | "folder"; setBy: (v: "purpose"
           </For>
         </div>
       </div>
-      <Show when={drawing() === "c"} fallback={<Windowed pr={pr} order={order} painter={painter} paint={paint} cur={cur} setCur={(i) => (setCur(i), showInList(i))} setGo={setGo} />}>
-        <Whole pr={pr} order={order} painter={painter} paint={paint} cur={cur} setCur={(i) => (setCur(i), showInList(i))} setGo={setGo} />
+      <Show when={drawing() === "c"} fallback={<Windowed pr={pr} order={shown} all={order} step={step} painter={painter} paint={paint} cur={cur} setCur={(i) => (setCur(i), showInList(i))} setGo={setGo} />}>
+        <Whole pr={pr} order={order} all={order} step={step} painter={painter} paint={paint} cur={cur} setCur={(i) => (setCur(i), showInList(i))} setGo={setGo} />
       </Show>
       <Hud pr={pr} painter={painter} paint={paint} />
     </div>
@@ -149,7 +153,11 @@ function Files(p: { pr: Pr; by: () => "purpose" | "folder"; setBy: (v: "purpose"
 
 interface PaneProps {
   pr: Pr;
+  /** The files drawn: every file, or in pages only the current one. */
   order: () => number[];
+  /** Every file, in the list's order. */
+  all: () => number[];
+  step: (d: 1 | -1) => void;
   painter: Painter;
   paint: () => number;
   cur: () => number;
@@ -288,7 +296,7 @@ function FindBar(p: { f: ReturnType<typeof useFind>; total: number; jump: (h: Hi
 /** The window's items: a file's header, then its rows (or pairs), or one blank block while it comes. */
 interface Items {
   fi: Int32Array;
-  /** -1 header, -2 blank block (waiting, retrying, failed, binary), else the row or pair. */
+  /** -1 header, -2 blank block (waiting, retrying, failed, binary), -3 a page's end, else the row or pair. */
   r: Int32Array;
   count: number;
   /** Each file's header's index. */
@@ -297,7 +305,8 @@ interface Items {
 }
 
 function Windowed(p: PaneProps) {
-  const wrap = drawing() === "b";
+  const wrap = wraps();
+  const pages = paged();
   const pr = p.pr;
   const pairCache = new Map<number, Int32Array>();
   let scroller!: HTMLDivElement;
@@ -313,7 +322,7 @@ function Windowed(p: PaneProps) {
       start.set(i, fi.length);
       fi.push(i), r.push(-1);
       const f = pr.files[i]!;
-      if (seen.has(f.path)) continue;
+      if (!pages && seen.has(f.path)) continue;
       const rows = pr.rows[i];
       if (!rows || f.binary) { fi.push(i), r.push(-2); continue; }
       if (sp && f.add && f.rem) {
@@ -323,6 +332,7 @@ function Windowed(p: PaneProps) {
         for (let k = 0; k < pp.length / 2; k++) fi.push(i), r.push(k);
       } else for (let k = 0; k < rows.kind.length; k++) fi.push(i), r.push(k);
     }
+    if (pages && o.length) fi.push(o[0]!), r.push(-3);
     return { fi: Int32Array.from(fi), r: Int32Array.from(r), count: fi.length, start, pairs };
   });
   const keyOf = (it: Items, i: number) => it.fi[i]! * 1e7 + it.r[i]! + 3;
@@ -337,6 +347,7 @@ function Windowed(p: PaneProps) {
   const sizeOf = (it: Items, i: number, w: number, cw: number) => {
     const r = it.r[i]!;
     if (r === -1) return HEAD;
+    if (r === -3) return PAGE_END;
     if (r === -2) { const f = pr.files[it.fi[i]!]!; return f.binary ? 2 * ROW : Math.max(2, f.add + f.rem) * ROW; }
     if (!wrap) return ROW;
     const cols = Math.max(20, Math.floor((w - GUTTER - 24) / cw));
@@ -354,7 +365,12 @@ function Windowed(p: PaneProps) {
     scrollToFn: elementScroll,
     onChange: () => publish(),
   });
-  const [vis, setVis] = createSignal<VirtualItem[]>([]);
+  const [rawVis, setVis] = createSignal<VirtualItem[]>([]);
+  // The window is published a frame late: drop the items that belong to the list before this one.
+  const vis = createMemo(() => {
+    const it = items();
+    return rawVis().filter((x) => x.index < it.count && keyOf(it, x.index) === x.key);
+  });
   const [total, setTotal] = createSignal(0);
   const publishNow = () => {
     setVis(v.getVirtualItems());
@@ -370,6 +386,7 @@ function Windowed(p: PaneProps) {
     requestAnimationFrame(() => ((queued = false), publishNow()));
   };
   let anchors = 0;
+  let pendingHit: Hit | undefined;
   let last: Items | undefined;
   createEffect(
     () => [items(), width(), pin(), chW()] as const,
@@ -394,7 +411,13 @@ function Windowed(p: PaneProps) {
         },
       });
       v._willUpdate();
-      if (keep && last !== it) {
+      if (pages && last && last.fi[0] !== it.fi[0]) {
+        // A new page opens at its top, or at the match find went to.
+        const h = pendingHit;
+        pendingHit = undefined;
+        if (h && h.fi === it.fi[0]) requestAnimationFrame(() => jumpTo(h));
+        else v.scrollToOffset(0);
+      } else if (keep && last !== it) {
         let idx = -1;
         const fs = it.start.get(keep.fi);
         if (fs !== undefined) {
@@ -443,9 +466,11 @@ function Windowed(p: PaneProps) {
     const set = new Set<number>();
     for (const x of vis()) set.add(it.fi[x.index]!);
     const list = [...set];
-    const o = p.order();
+    const o = p.all();
+    const first = o.indexOf(list[0] ?? o[0]!);
     const last = o.indexOf(list.at(-1) ?? o[0]!);
     for (let k = 1; k <= 3; k++) if (o[last + k] !== undefined) list.push(o[last + k]!);
+    if (pages && o[first - 1] !== undefined) list.push(o[first - 1]!);
     return list;
   });
   let jumped = 0;
@@ -469,6 +494,7 @@ function Windowed(p: PaneProps) {
     requestAnimationFrame(() => setFirstRows({ load: performance.now() - pr.t0, nav: performance.now() }));
   });
   const goTo = (i: number) => {
+    if (pages) return void (i !== untrack(p.cur) && p.setCur(i));
     const at = items().start.get(i);
     if (at === undefined) return;
     jumped = Date.now();
@@ -497,16 +523,21 @@ function Windowed(p: PaneProps) {
         return;
       }
     }
+    // Past a page's last change, N goes on to the next page.
+    if (pages) p.step(d);
   };
   useKey("Files", "n", "Next change", () => change(1));
   useKey("Files", "Shift+n", "Previous change", () => change(-1));
 
   // Find: beghu's own over the rows' data, on Ctrl+F; a second Ctrl+F is the browser's.
-  const find = useFind(pr, p.order);
+  const find = useFind(pr, p.all);
   const jumpTo = (h: Hit) => {
     const it = items();
     const fs = it.start.get(h.fi);
-    if (fs === undefined) return;
+    if (fs === undefined) {
+      if (pages) (pendingHit = h), p.setCur(h.fi);
+      return;
+    }
     let idx = fs + 1 + h.r;
     const pp = it.pairs.get(h.fi);
     if (pp) for (let k = 0; k < pp.length / 2; k++) if (pp[2 * k] === h.r || pp[2 * k + 1] === h.r) { idx = fs + 1 + k; break; }
@@ -566,8 +597,8 @@ function Windowed(p: PaneProps) {
 
   return (
     <div {...stylex.attrs(s.paneBox)}>
-      <div {...stylex.attrs(s.over)}><FileBar f={pr.files[top()]!} pr={pr} painter={p.painter} paint={p.paint} /></div>
-      <FindBar f={find} total={p.order().length} jump={jumpTo} />
+      <div {...stylex.attrs(s.over)}><FileBar f={pr.files[top()]!} pr={pr} painter={p.painter} paint={p.paint} page={pages ? { at: p.all().indexOf(top()) + 1, n: p.all().length, step: p.step } : undefined} /></div>
+      <FindBar f={find} total={p.all().length} jump={jumpTo} />
       <Show when={copied()}><div {...stylex.attrs(s.toast)}>{copied()}</div></Show>
       <div
         ref={scroller}
@@ -579,7 +610,7 @@ function Windowed(p: PaneProps) {
       >
         <div style={{ "--h": `${total()}px`, "--w": `calc(${widest()}ch + ${GUTTER + 40}px)` }} {...stylex.attrs(s.inner, !wrap && s.innerWide)}>
           <For each={vis()} keyed={(x) => x.key}>
-            {(x) => <Item x={x()} it={items()} pr={pr} painter={p.painter} paint={p.paint} find={find} wrap={wrap} measure={(el) => { if (wrap && Math.abs(el.getBoundingClientRect().height - x().size) > 0.5) v.measureElement(el); }} more={setFull} />}
+            {(x) => <Item x={x()} it={items()} pr={pr} painter={p.painter} paint={p.paint} find={find} wrap={wrap} measure={(el) => { if (wrap && Math.abs(el.getBoundingClientRect().height - x().size) > 0.5) v.measureElement(el); }} more={setFull} end={(fi) => <PageEnd fi={fi} all={p.all} step={p.step} pr={pr} />} />}
           </For>
         </div>
       </div>
@@ -596,7 +627,7 @@ function Windowed(p: PaneProps) {
 }
 
 
-function Item(p: { x: VirtualItem; it: Items; pr: Pr; painter: Painter; paint: () => number; find: ReturnType<typeof useFind>; wrap: boolean; measure: (el: HTMLElement) => void; more: (t: string) => void }) {
+function Item(p: { x: VirtualItem; it: Items; pr: Pr; painter: Painter; paint: () => number; find: ReturnType<typeof useFind>; wrap: boolean; measure: (el: HTMLElement) => void; more: (t: string) => void; end: (fi: number) => Element }) {
   // An item's file and row never change for its key: read once.
   const { fi, r, f, rows, pp } = untrack(() => {
     const fi = p.it.fi[p.x.index]!;
@@ -610,6 +641,12 @@ function Item(p: { x: VirtualItem; it: Items; pr: Pr; painter: Painter; paint: (
       </div>
     );
   if (r === -2) return <Blank x={p.x} f={f} pr={p.pr} />;
+  if (r === -3)
+    return (
+      <div data-index={p.x.index} role="row" aria-rowindex={p.x.index + 1} style={pos()} {...stylex.attrs(x.abs)}>
+        {p.end(fi)}
+      </div>
+    );
   if (!rows) return null;
   // Each text cell is filled by an effect the row owns, again when its colours or matches change.
   const cell = (row: number) => {
@@ -684,7 +721,7 @@ function Blank(p: { x: VirtualItem; f: DFile; pr: Pr }) {
   );
 }
 
-function FileBar(p: { f: DFile; pr: Pr; painter: Painter; paint: () => number; sticky?: boolean }) {
+function FileBar(p: { f: DFile; pr: Pr; painter: Painter; paint: () => number; sticky?: boolean; page?: { at: number; n: number; step: (d: 1 | -1) => void } }) {
   const plain = () => plainBecause(p.f);
   const coloured = () => (p.paint(), !!p.painter.get(p.f.i, p.f.status === "removed" ? "old" : "new"));
   return (
@@ -694,9 +731,41 @@ function FileBar(p: { f: DFile; pr: Pr; painter: Painter; paint: () => number; s
       <Lines add={p.f.add} rem={p.f.rem} />
       <span {...stylex.attrs(b.muted, b.small)}>{plain() ?? (coloured() ? "" : "colouring…")}</span>
       <span {...stylex.attrs(b.grow)} />
+      <Show when={p.page}>
+        {(g) => (
+          <span {...stylex.attrs(x.pager)}>
+            <button type="button" aria-label="Previous file" disabled={g().at <= 1} {...stylex.attrs(b.button)} onClick={() => g().step(-1)}>‹</button>
+            <span {...stylex.attrs(b.muted, b.small)}>{g().at} of {g().n}</span>
+            <button type="button" aria-label="Next file" disabled={g().at >= g().n} {...stylex.attrs(b.button)} onClick={() => g().step(1)}>›</button>
+          </span>
+        )}
+      </Show>
       <label {...stylex.attrs(x.viewed)}>
         <input type="checkbox" checked={viewed().has(p.f.path)} onChange={() => toggleViewed(p.f.path)} /> Viewed
       </label>
+    </div>
+  );
+}
+
+/** A page's end: the way on, and back. */
+function PageEnd(p: { fi: number; all: () => number[]; step: (d: 1 | -1) => void; pr: Pr }) {
+  const at = () => p.all().indexOf(p.fi);
+  const name = (i: number | undefined) => (i === undefined ? "" : p.pr.files[i]!.path.split("/").pop());
+  const prev = () => p.all()[at() - 1];
+  const next = () => p.all()[at() + 1];
+  const path = () => p.pr.files[p.fi]!.path;
+  return (
+    <div {...stylex.attrs(x.pageEnd)}>
+      <Show when={prev() !== undefined} fallback={<span />}>
+        <button type="button" {...stylex.attrs(b.button)} onClick={() => p.step(-1)}>‹ {name(prev())} <Kbd k="k" /></button>
+      </Show>
+      <span {...stylex.attrs(b.grow)} />
+      <span {...stylex.attrs(b.muted, b.small)}>End of file {at() + 1} of {p.all().length}</span>
+      <span {...stylex.attrs(b.grow)} />
+      <Show when={next() !== undefined}>
+        <button type="button" {...stylex.attrs(b.button)} onClick={() => { if (!viewed().has(path())) toggleViewed(path()); p.step(1); }}>Viewed, next <Kbd k="w" /></button>
+        <button type="button" {...stylex.attrs(b.button)} onClick={() => p.step(1)}>{name(next())} › <Kbd k="j" /></button>
+      </Show>
     </div>
   );
 }
@@ -796,7 +865,7 @@ function Hud(p: { pr: Pr; painter: Painter; paint: () => number }) {
   window.__files = { ...window.__files, stats: () => ({ firstRows: firstRows(), long: long.filter((l) => l.at >= since()).map((l) => l.ms), elements: document.body.getElementsByTagName("*").length, heap: heap(), ready: ready(), coloured: p.painter.done(), workerMs: p.painter.busyMs() }), reset: () => setSince(performance.now()) };
   return (
     <div {...stylex.attrs(s.hud)}>
-      <span>Files {drawing().toUpperCase()} · first rows {firstRows() ? `${Math.round(firstRows()!.load)} ms` : "…"}</span>
+      <span>Files {drawing().length === 1 ? drawing().toUpperCase() : "Pw"} · first rows {firstRows() ? `${Math.round(firstRows()!.load)} ms` : "…"}</span>
       <span>· {els().toLocaleString("en")} elements</span>
       <span>· long tasks {lt().length}{lt().length ? ` (max ${Math.round(Math.max(...lt().map((l) => l.ms)))} ms)` : ""}</span>
       <button type="button" {...stylex.attrs(s.hudBtn)} onClick={() => setSince(performance.now())}>reset</button>
@@ -837,6 +906,8 @@ const x = stylex.create({
   blankText: { color: colors.muted, fontFamily: fonts.ui, fontSize: 12, position: "sticky", top: 60 },
   head: { gap: 8, paddingInline: 12, alignItems: "center", backgroundColor: colors.bgRaised, boxSizing: "border-box", display: "flex", fontFamily: fonts.ui, fontSize: 12.5, borderBottomColor: colors.line, borderBottomStyle: "solid", borderBottomWidth: 1, borderTopColor: colors.line, borderTopStyle: "solid", borderTopWidth: 1, height: HEAD },
   headSticky: { position: "sticky", zIndex: 2, top: 0 },
+  pager: { gap: 6, alignItems: "center", display: "inline-flex", marginInlineEnd: 12 },
+  pageEnd: { gap: 8, paddingInline: 12, alignItems: "center", backgroundColor: colors.bgRaised, boxSizing: "border-box", display: "flex", fontFamily: fonts.ui, fontSize: 12.5, borderTopColor: colors.line, borderTopStyle: "solid", borderTopWidth: 1, height: PAGE_END },
   path: { overflow: "hidden", fontFamily: fonts.mono, fontWeight: 600, textOverflow: "ellipsis", whiteSpace: "nowrap" },
   viewed: { gap: 5, alignItems: "center", color: colors.muted, cursor: "pointer", display: "flex", flexShrink: 0, fontSize: 12 },
   section: { containIntrinsicHeight: "auto var(--h)", contentVisibility: "auto" },
@@ -866,7 +937,7 @@ const s = stylex.create({
   scrim: { inset: 0, alignItems: "center", backgroundColor: colors.popShadow, display: "flex", justifyContent: "center", position: "fixed", zIndex: 20, },
   dialog: { padding: 14, borderRadius: 10, overflow: "auto", backgroundColor: colors.bg, maxHeight: "80vh", width: "min(1000px, 90vw)", },
   whole: { fontFamily: fonts.mono, fontSize: 12, overflowWrap: "anywhere", whiteSpace: "pre-wrap" },
-  hud: { borderRadius: 999, gap: 6, paddingBlock: 5, paddingInline: 10, alignItems: "center", backgroundColor: colors.pop, boxShadow: colors.popShadow, color: colors.fg, display: "flex", flexWrap: "wrap", fontFamily: fonts.ui, fontSize: 11.5, position: "fixed", transform: "translateX(-50%)", zIndex: 30, bottom: 92, left: "50%", maxWidth: "94vw", },
+  hud: { borderRadius: 10, gap: 6, paddingBlock: 5, paddingInline: 10, alignItems: "center", backgroundColor: colors.pop, boxShadow: colors.popShadow, color: colors.fg, display: "flex", flexWrap: "wrap", fontFamily: fonts.ui, fontSize: 11.5, position: "fixed", zIndex: 30, bottom: 92, left: 8, maxWidth: 270, },
   hudBtn: { borderRadius: 999, borderWidth: 0, paddingBlock: 1, paddingInline: 7, textDecoration: "none", backgroundColor: colors.hover, color: "inherit", cursor: "pointer", fontSize: 11.5, },
 });
 

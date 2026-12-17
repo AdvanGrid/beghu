@@ -12,7 +12,7 @@ import { commitChecks,
 } from "./data";
 import { arrive, DRAWINGS, drawing } from "./files/model";
 
-const SHORT = { a: "one line a row", b: "wrapped", c: "everything drawn" } as const;
+const SHORT = { a: "one scroll, one line a row", b: "one scroll, wrapped", c: "one scroll, everything drawn", p: "pages, one line a row", pw: "pages, wrapped" } as const;
 import { offers, show, useKey } from "./keys";
 
 /** PROTOTYPE (phone): no keys on a phone, so no key caps. */
@@ -633,7 +633,7 @@ export function Switcher() {
         <span {...stylex.attrs(p.barRule)} />
         <select aria-label="How Files draws the diff" {...stylex.attrs(p.barSelect)} onChange={(e) => goParam("files", e.currentTarget.value)}>
           <option value="" selected={!hasFiles()}>Files: as before</option>
-          <For each={["a", "b", "c"] as const}>{(d) => <option value={d} title={DRAWINGS[d]} selected={hasFiles() && drawing() === d}>Files {d.toUpperCase()}: {SHORT[d]}</option>}</For>
+          <For each={["a", "b", "c", "p", "pw"] as const}>{(d) => <option value={d} title={DRAWINGS[d]} selected={hasFiles() && drawing() === d}>Files {d.length === 1 ? d.toUpperCase() : "Pw"}: {SHORT[d]}</option>}</For>
         </select>
         <Show when={hasFiles()}>
           <select aria-label="How the diffs arrive" {...stylex.attrs(p.barSelect)} onChange={(e) => goParam("arrive", e.currentTarget.value)}>

@@ -15,7 +15,7 @@ the 14 files GitHub sends no patch for included), coloured whole-file by highlig
 3. Open `/AdvanGrid/beghu/pull/191/view?variant=on&place=files&files=a`. Any other PR shows
    #220's 35 files, for a small PR.
 
-## The three drawings (`?files=`, or the Prototype bar at the top)
+## The drawings (`?files=`, or the Prototype bar at the top)
 
 - **A, windowed, one line a row:** rows windowed with virtual-core at a fixed 20 px. Nothing
   wraps; the whole pane scrolls sideways as one, as wide as the PR's widest line up to the cut.
@@ -23,8 +23,13 @@ the 14 files GitHub sends no patch for included), coloured whole-file by highlig
   from character counts, then rows whose height differs are measured.
 - **C, everything drawn:** every file in the DOM with `content-visibility: auto`, the small-PR
   path #230 left open. The browser's own find, selection and screen reader view work.
+- **P and Pw, pages:** one file at a time, as the phone's Files does (#232), against A, B and C's
+  one scroll of every file. The page is A's window (P) or B's (Pw) over that file alone; its
+  scroll ends with the file, which ends with ‹ previous, "Viewed, next" and next › (also in the
+  file's bar, with "i of N"). `J`/`K`, `W` and the list change the page; `N` past a page's last
+  change goes on to the next page; find searches every file and opens the page of its match.
 
-A line longer than the cut (`?cut=`, 500 characters in A, 2,000 in B and C) shows its start and
+A line longer than the cut (`?cut=`, 500 characters in A, C and P, 2,000 in B and Pw) shows its start and
 "⋯ N more characters", which opens the whole line.
 
 ## What else to try

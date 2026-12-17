@@ -3,19 +3,25 @@
 // selection in batches, a jump fetched at once. Plus the colours from the highlight workers.
 import { createRoot, createSignal } from "solid-js";
 
-export type Drawing = "a" | "b" | "c";
+export type Drawing = "a" | "b" | "c" | "p" | "pw";
 export const DRAWINGS: Record<Drawing, string> = {
   a: "Windowed, one line a row, one sideways scroll",
   b: "Windowed, wrapped, rows measured",
   c: "Everything drawn, content-visibility per file",
+  p: "Pages: one file at a time, one line a row",
+  pw: "Pages: one file at a time, wrapped",
 };
 const param = (k: string) => new URLSearchParams(location.search).get(k);
-export const drawing = (): Drawing => (["a", "b", "c"].includes(param("files") ?? "") ? (param("files") as Drawing) : "a");
+export const drawing = (): Drawing => (Object.keys(DRAWINGS).includes(param("files") ?? "") ? (param("files") as Drawing) : "a");
+/** Rows wrap to the pane in B and in wrapped pages. */
+export const wraps = () => drawing() === "b" || drawing() === "pw";
+/** One file at a time, as the phone does (#232), instead of one scroll of every file. */
+export const paged = () => drawing() === "p" || drawing() === "pw";
 /** How the diffs arrive: kept (first screen ahead, #239), select (nothing kept), slow (retries). */
 export type Arrive = "kept" | "select" | "slow";
 export const arrive = (): Arrive => (["kept", "select", "slow"].includes(param("arrive") ?? "") ? (param("arrive") as Arrive) : "kept");
 /** A line past this many characters is cut, with the rest a click away. */
-export const CUT = Number(param("cut") ?? (drawing() === "b" ? 2000 : 500));
+export const CUT = Number(param("cut") ?? (wraps() ? 2000 : 500));
 /** A file past this many bytes, or with a line past LINE_CAP, stays plain. */
 export const HL_CAP = Number(param("hlcap") ?? 256) * 1024;
 export const LINE_CAP = 2000;
