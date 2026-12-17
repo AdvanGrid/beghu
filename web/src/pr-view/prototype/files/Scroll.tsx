@@ -12,7 +12,7 @@ import { b, Chevron, FileStatus, Kbd, Lines } from "../bits";
 import { areas, setFile, setSplit, split, toggleViewed, totals, viewed, type PFile } from "../data";
 import { useKey } from "../keys";
 import { FileRow, FilterBox, sorted, type PurposeFiles, type VP } from "../shell";
-import { arrive, createPainter, CUT, drawing, DRAWINGS, KINDS, loadPr, pairsOf, plainBecause, type DFile, type Painter, type Pr, type Rows } from "./model";
+import { createPainter, CUT, drawing, KINDS, loadPr, pairsOf, plainBecause, type DFile, type Painter, type Pr, type Rows } from "./model";
 
 const ROW = 20;
 const HEAD = 40;
@@ -410,8 +410,17 @@ function Windowed(p: PaneProps) {
       }
       last = it;
       publish();
+      if (wrap) requestAnimationFrame(recheck);
     },
   );
+  // A new width or font changes every guess, so the rows already drawn are measured again.
+  const recheck = () => {
+    const at = new Map(v.getVirtualItems().map((m) => [m.index, m.size]));
+    for (const el of scroller.querySelectorAll<HTMLElement>("[data-index]")) {
+      const size = at.get(Number(el.dataset.index));
+      if (size !== undefined && Math.abs(el.getBoundingClientRect().height - size) > 0.5) v.measureElement(el);
+    }
+  };
   onSettled(() => {
     const cleanup = v._didMount();
     const probe = document.createElement("span");
@@ -784,28 +793,10 @@ function Hud(p: { pr: Pr; painter: Painter; paint: () => number }) {
   const lt = () => (now(), long.filter((l) => l.at >= since()));
   const heap = () => (now(), (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize);
   const ready = () => (p.pr.tick(), p.pr.state.reduce((n, s) => n + (s === 1 ? 1 : 0), 0));
-  const link = (k: string, v: string) => {
-    const u = new URL(location.href);
-    u.searchParams.set(k, v);
-    return u.pathname + u.search;
-  };
   window.__files = { ...window.__files, stats: () => ({ firstRows: firstRows(), long: long.filter((l) => l.at >= since()).map((l) => l.ms), elements: document.body.getElementsByTagName("*").length, heap: heap(), ready: ready(), coloured: p.painter.done(), workerMs: p.painter.busyMs() }), reset: () => setSince(performance.now()) };
   return (
     <div {...stylex.attrs(s.hud)}>
-      <For each={["a", "b", "c"] as const}>
-        {(d) => (
-          <a href={link("files", d)} title={DRAWINGS[d]} {...stylex.attrs(s.hudBtn, drawing() === d && s.hudOn)}>
-            {d.toUpperCase()}
-          </a>
-        )}
-      </For>
-      <span {...stylex.attrs(s.hudName)}>{DRAWINGS[drawing()]}</span>
-      <span {...stylex.attrs(s.hudSep)}>arrive</span>
-      <For each={["kept", "select", "slow"] as const}>
-        {(a) => <a href={link("arrive", a)} {...stylex.attrs(s.hudBtn, arrive() === a && s.hudOn)}>{a}</a>}
-      </For>
-      <span {...stylex.attrs(s.hudSep)} />
-      <span>first rows {firstRows() ? `${Math.round(firstRows()!.load)} ms` : "…"}</span>
+      <span>Files {drawing().toUpperCase()} · first rows {firstRows() ? `${Math.round(firstRows()!.load)} ms` : "…"}</span>
       <span>· {els().toLocaleString("en")} elements</span>
       <span>· long tasks {lt().length}{lt().length ? ` (max ${Math.round(Math.max(...lt().map((l) => l.ms)))} ms)` : ""}</span>
       <button type="button" {...stylex.attrs(s.hudBtn)} onClick={() => setSince(performance.now())}>reset</button>
@@ -865,7 +856,7 @@ const s = stylex.create({
   gName: { borderWidth: 0, gap: 6, paddingBlock: 6, paddingInline: 8, alignItems: "center", backgroundColor: "transparent", color: colors.fg, cursor: "pointer", display: "flex", fontSize: 12.5, fontWeight: 600, textAlign: "start", width: "100%", },
   paneBox: { display: "flex", flexDirection: "column", position: "relative", minHeight: 0, minWidth: 0, },
   pane: { overflow: "auto", backgroundColor: colors.bg, flexGrow: 1, overflowAnchor: "none", position: "relative", minHeight: 0, paddingBottom: 40, },
-  over: { left: 0, position: "absolute", right: 14, top: 0, zIndex: 3 },
+  over: { position: "absolute", zIndex: 3, left: 0, right: 14, top: 0 },
   paneWrap: { overflowX: "hidden" },
   inner: { fontFamily: fonts.mono, fontSize: 12, position: "relative", height: "var(--h)", },
   innerWide: { minWidth: "100%", width: "var(--w)" },
@@ -877,9 +868,6 @@ const s = stylex.create({
   whole: { fontFamily: fonts.mono, fontSize: 12, overflowWrap: "anywhere", whiteSpace: "pre-wrap" },
   hud: { borderRadius: 999, gap: 6, paddingBlock: 5, paddingInline: 10, alignItems: "center", backgroundColor: colors.pop, boxShadow: colors.popShadow, color: colors.fg, display: "flex", flexWrap: "wrap", fontFamily: fonts.ui, fontSize: 11.5, position: "fixed", transform: "translateX(-50%)", zIndex: 30, bottom: 92, left: "50%", maxWidth: "94vw", },
   hudBtn: { borderRadius: 999, borderWidth: 0, paddingBlock: 1, paddingInline: 7, textDecoration: "none", backgroundColor: colors.hover, color: "inherit", cursor: "pointer", fontSize: 11.5, },
-  hudOn: { backgroundColor: colors.accent, color: colors.accentFg },
-  hudName: { opacity: 0.8 },
-  hudSep: { marginInlineStart: 6, opacity: 0.6 },
 });
 
 const TOK = KINDS.map((k) => cx(tok[k]));

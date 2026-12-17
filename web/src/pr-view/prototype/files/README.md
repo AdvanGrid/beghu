@@ -15,7 +15,7 @@ the 14 files GitHub sends no patch for included), coloured whole-file by highlig
 3. Open `/AdvanGrid/beghu/pull/191/view?variant=on&place=files&files=a`. Any other PR shows
    #220's 35 files, for a small PR.
 
-## The three drawings (`?files=`, or the bar at the foot)
+## The three drawings (`?files=`, or the Prototype bar at the top)
 
 - **A, windowed, one line a row:** rows windowed with virtual-core at a fixed 20 px. Nothing
   wraps; the whole pane scrolls sideways as one, as wide as the PR's widest line up to the cut.
@@ -43,5 +43,5 @@ A line longer than the cut (`?cut=`, 500 characters in A, 2,000 in B and C) show
 - Keys: `J`/`K` file, `N`/`Shift+N` change, `W` viewed, `\` side by side, `F` grouping, `/`
   filter, `C` fold the group.
 
-The bar at the foot shows the time to the first rows, the elements on the page, long tasks since
+The Prototype bar at the top switches the drawing and how the diffs arrive. The bar at the foot shows the time to the first rows, the elements on the page, long tasks since
 "reset", the JS heap (Chromium), and how many files have arrived and been coloured.

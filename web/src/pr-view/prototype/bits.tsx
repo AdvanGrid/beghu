@@ -10,6 +10,9 @@ import { commitChecks,
   SCENARIOS, scenario, setAuto, setBypass, setMethod, setScenario, setVariant, split, toast, toastText, toggleViewed, variant, VARIANTS, verdict, viewed,
   type Area, type Check, type CheckState, type Commit, type PFile, type Scenario, type Totals,
 } from "./data";
+import { arrive, DRAWINGS, drawing } from "./files/model";
+
+const SHORT = { a: "one line a row", b: "wrapped", c: "everything drawn" } as const;
 import { offers, show, useKey } from "./keys";
 
 /** PROTOTYPE (phone): no keys on a phone, so no key caps. */
@@ -605,6 +608,16 @@ export function KeySheet() {
   );
 }
 
+// PROTOTYPE (#241): the Files scroll's drawings read their URL once, so a change reloads.
+const hasFiles = () => new URLSearchParams(location.search).has("files");
+function goParam(k: string, v: string) {
+  const u = new URL(location.href);
+  if (v) u.searchParams.set(k, v);
+  else u.searchParams.delete(k);
+  if (k === "files" && v) u.searchParams.set("place", "files");
+  location.assign(u.pathname + u.search);
+}
+
 export function Switcher() {
   const ss = Object.keys(SCENARIOS) as Scenario[];
   return (
@@ -617,6 +630,18 @@ export function Switcher() {
         <select aria-label="The PR's state" {...stylex.attrs(p.barSelect)} value={scenario()} onChange={(e) => (setScenario(e.currentTarget.value as Scenario), e.currentTarget.blur())}>
           <For each={ss}>{(x) => <option value={x} selected={x === scenario()}>PR: {SCENARIOS[x]}</option>}</For>
         </select>
+        <span {...stylex.attrs(p.barRule)} />
+        <select aria-label="How Files draws the diff" {...stylex.attrs(p.barSelect)} onChange={(e) => goParam("files", e.currentTarget.value)}>
+          <option value="" selected={!hasFiles()}>Files: as before</option>
+          <For each={["a", "b", "c"] as const}>{(d) => <option value={d} title={DRAWINGS[d]} selected={hasFiles() && drawing() === d}>Files {d.toUpperCase()}: {SHORT[d]}</option>}</For>
+        </select>
+        <Show when={hasFiles()}>
+          <select aria-label="How the diffs arrive" {...stylex.attrs(p.barSelect)} onChange={(e) => goParam("arrive", e.currentTarget.value)}>
+            <option value="kept" selected={arrive() === "kept"}>Arrive: kept ahead</option>
+            <option value="select" selected={arrive() === "select"}>Arrive: nothing kept</option>
+            <option value="slow" selected={arrive() === "slow"}>Arrive: GitHub slow</option>
+          </select>
+        </Show>
       </Show>
     </div>
   );
@@ -767,7 +792,7 @@ const p = stylex.create({
   sheet: { padding: 20, borderRadius: 10, gap: 20, backgroundColor: colors.pop, boxShadow: `0 8px 30px ${colors.popShadow}`, columnWidth: 240, fontSize: 13, maxHeight: "76vh", overflowY: "auto", width: "min(760px, 92vw)" },
   keyRow: { paddingBlock: 3, display: "flex", justifyContent: "space-between" },
   bar: { borderRadius: 999, gap: 8, paddingBlock: 4, paddingInline: 12, alignItems: "center", backgroundColor: colors.fg, boxShadow: `0 6px 24px ${colors.popShadow}`, color: colors.bg, display: "flex", fontFamily: fonts.ui, fontSize: 12.5, position: "fixed", transform: "translateX(-50%)", zIndex: 70, left: "50%", top: 5, },
-  barButton: { font: "inherit", borderRadius: 999, borderWidth: 0, paddingInline: 8, backgroundColor: "transparent", color: "inherit", cursor: "pointer", fontSize: 15 },
+  barButton: { font: "inherit", borderRadius: 999, borderWidth: 0, paddingInline: 8, backgroundColor: "transparent", color: "inherit", cursor: "pointer", fontSize: 15, whiteSpace: "nowrap" },
   barRule: { backgroundColor: colors.muted, height: 16, width: 1 },
   barSelect: { font: "inherit", borderRadius: 6, borderWidth: 0, paddingBlock: 2, backgroundColor: colors.fg, color: colors.bg, cursor: "pointer" },
 });
