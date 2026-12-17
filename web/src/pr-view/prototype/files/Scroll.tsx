@@ -855,7 +855,7 @@ const x = stylex.create({
 
 const s = stylex.create({
   loading: { padding: 24, color: colors.muted },
-  code: { display: "grid", gridTemplateColumns: "300px minmax(0, 1fr)", height: "100%", minHeight: 0 },
+  code: { display: "grid", flexGrow: 1, gridTemplateColumns: "300px minmax(0, 1fr)", height: "100%", minHeight: 0, minWidth: 0, width: "100%" },
   side: { display: "flex", flexDirection: "column", borderRightColor: colors.line, borderRightStyle: "solid", borderRightWidth: 1, minHeight: 0, },
   sideBar: { gap: 6, paddingBlock: 6, paddingInline: 8, alignItems: "center", display: "flex" },
   by: { borderColor: colors.line, borderRadius: 6, borderStyle: "solid", borderWidth: 1, overflow: "hidden", display: "flex", },
