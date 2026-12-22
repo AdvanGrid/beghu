@@ -24,7 +24,7 @@ file with a small change; and whether another way of splitting a change reads be
 
 ## Rows against GitHub's patches
 
-414 PRs, 7,972 patches (2,824 with two sides), 2026-12-22. Same rows as GitHub:
+359 PRs, 7,972 patches (2,824 with two sides), 2026-12-22. Same rows as GitHub:
 
 | | beghu (2,199) | private (4,530) | private, PHP (1,243) |
 |---|---|---|---|
