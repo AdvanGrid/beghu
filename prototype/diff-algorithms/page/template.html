@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Three ways to split a diff</title>
+<meta name="claude:search" content="Side-by-side comparison of three diff algorithms for beghu's Files tab. Pick one of eleven changes and read the same diff drawn as GitHub's rows, Histogram, and GitHub's rows with short gaps joined. Code columns with line numbers, red and green rows, light and dark. A diff viewer prototype.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* Layout: changes listed at the left, one column per candidate, regions lined up across columns. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #09090b); --raised: light-dark(#f8f8fa, #111114); --fg: light-dark(#18181b, #f4f4f5);
+  --muted: light-dark(#63636c, #a1a1aa); --line: light-dark(#e4e4e7, #27272a); --selected: light-dark(#eef2ff, #1e2235);
+  --accent: light-dark(#2563eb, #3b82f6);
+  --add: light-dark(rgb(26 127 55 / .10), rgb(63 185 80 / .14)); --del: light-dark(rgb(207 34 46 / .08), rgb(248 81 73 / .12));
+  --plus: light-dark(#1a7f37, #3fb950); --minus: light-dark(#cf222e, #f85149);
+  --k0: light-dark(#0550ae, #79c0ff); --k1: light-dark(#6e7781, #8b949e); --k2: light-dark(#cf222e, #ff7b72);
+  --k3: light-dark(#0550ae, #79c0ff); --k4: light-dark(#0a3069, #a5d6ff); --k5: light-dark(#8250df, #d2a8ff); --k6: light-dark(#953800, #ffa657);
+  --ui: system-ui, -apple-system, 'Segoe UI', sans-serif; --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--ui); }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: left; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.app { display: grid; grid-template-columns: 220px minmax(0, 1fr); }
+nav { border-right: 1px solid var(--line); padding: 12px 8px; }
+nav > div { position: sticky; top: 12px; display: grid; gap: 1px; }
+nav button { padding: 6px 10px; border-radius: 6px; display: grid; }
+nav button small { color: var(--muted); font-size: 12px; }
+nav button[aria-current="true"] { background: var(--selected); }
+main { min-width: 0; padding: 14px 16px 60px; }
+h1 { font-size: 18px; margin: 0; text-wrap: balance; }
+.what { margin: 2px 0 0; max-width: 72ch; }
+.file { color: var(--muted); font: 12px var(--mono); overflow-wrap: anywhere; margin: 4px 0 10px; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+.tools button { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; font-size: 13px; }
+.tools button[aria-pressed="true"] { border-color: var(--accent); background: var(--selected); }
+.tools span { color: var(--muted); font-size: 12px; margin-left: auto; }
+.heads { position: sticky; top: 0; z-index: 1; background: var(--bg); padding-block: 6px; }
+.grid { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 12px; }
+.head b { display: block; } .head small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.head i { font-style: normal; color: var(--plus); } .head u { text-decoration: none; color: var(--minus); }
+.region { margin-bottom: 14px; }
+.cell { border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; align-self: start; font: 12px/20px var(--mono); }
+.row { display: flex; }
+.row > span { flex-shrink: 0; color: var(--muted); user-select: none; text-align: right; width: var(--w); padding-right: 6px; opacity: .8; }
+.row > em { flex-shrink: 0; width: 14px; font-style: normal; color: var(--muted); user-select: none; }
+.row > code { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; padding-right: 8px; }
+.nowrap .row { width: max-content; min-width: 100%; } .nowrap .row > code { white-space: pre; }
+.r1 { background: var(--add); } .r2 { background: var(--del); }
+.k0 { color: var(--k0); } .k1 { color: var(--k1); } .k2 { color: var(--k2); } .k3 { color: var(--k3); } .k4 { color: var(--k4); } .k5 { color: var(--k5); } .k6 { color: var(--k6); }
+.fold { width: 100%; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; color: var(--muted); padding: 5px 12px; font-size: 13px; margin-bottom: 14px; }
+@media (max-width: 1099px) {
+  .app { display: block; }
+  nav { border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
+  nav > div { position: static; display: flex; overflow-x: auto; }
+  nav button { flex-shrink: 0; } .tools span { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav aria-label="Changes"><div id="list"></div></nav>
+  <main>
+    <h1 id="title"></h1><p class="what" id="what"></p><p class="file" id="file"></p>
+    <div class="tools" id="tools"></div>
+    <div class="grid heads" id="heads"></div>
+    <div id="body"></div>
+  </main>
+</div>
+<script>
+const DATA = /*DATA*/;
+const NAMES = [["A", "GitHub's rows", "Myers, what git diff shows"], ["B", "Histogram", "anchors on rare lines"], ["C", "GitHub's, gaps joined", "a lone } or blank line joins the change around it"]];
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; };
+const wide = matchMedia("(min-width: 1100px)");
+let at = 0, show = wide.matches ? "all" : 0, wrap = true, open = new Set();
+const cols = () => (show === "all" ? [0, 1, 2] : [show]);
+function rowsOf(c, rows) {
+  const cell = el("div", "cell");
+  for (const [k, o, n] of rows) {
+    const code = el("code"); const r = k === 2 ? c.o[o] : c.n[n];
+    for (let i = 0; i < r.length; i += 2) code.append(r[i] < 0 ? r[i + 1] : el("span", "k" + r[i], r[i + 1]));
+    cell.append(el("div", "row r" + k, el("span", "", o < 0 ? "" : String(o + 1)), el("span", "", n < 0 ? "" : String(n + 1)), el("em", "", k === 1 ? "+" : k === 2 ? "−" : ""), code));
+  }
+  cell.style.setProperty("--w", c.lines > 99999 ? "58px" : "36px");
+  return cell;
+}
+function draw() {
+  const c = DATA[at];
+  $("list").replaceChildren(...DATA.map((d, i) => { const b = el("button", "", d.title, el("small", "", d.pr ? "PR " + d.pr : "Made up")); b.setAttribute("aria-current", i === at); b.onclick = () => { at = i; open.clear(); draw(); scrollTo(0, 0); }; return b; }));
+  $("title").textContent = c.title; $("what").textContent = c.what;
+  $("file").textContent = `${c.file} · ${c.lines.toLocaleString("en")} lines${c.pr ? " · PR " + c.pr : ""}`;
+  const press = (label, on, act) => { const b = el("button", "", label); b.setAttribute("aria-pressed", on); b.onclick = act; return b; };
+  $("tools").replaceChildren(...(wide.matches ? [press("All three", show === "all", () => { show = "all"; draw(); })] : []),
+    ...NAMES.map((n, i) => press(`${n[0]}  ${n[1]}`, show === i, () => { show = i; draw(); })),
+    press("Wrap", wrap, () => { wrap = !wrap; draw(); }), el("span", "", "0 all · 1 2 3 one candidate, in place · J K next change · Z wrap"));
+  document.body.classList.toggle("nowrap", !wrap);
+  for (const id of ["heads", "body"]) $(id).style.setProperty("--n", cols().length);
+  $("heads").replaceChildren(...cols().map((i) => { const [n, d, a] = c.sums[i]; return el("div", "head", el("b", "", `${NAMES[i][0]}  ${NAMES[i][1]}`), el("small", "", `${NAMES[i][2]} · ${n} ${n === 1 ? "change" : "changes"} `, el("i", "", "+" + a), " ", el("u", "", "−" + d))); }));
+  const out = []; let run = [];
+  // Neighbouring regions every candidate draws alike fold into one line, unless they all do.
+  const every = c.regions.every((r) => r.same);
+  const flush = () => { if (!run.length) return; const key = run[0], n = run.length; const b = el("button", "fold", `${n} ${n === 1 ? "part" : "parts"} the same in all three · Show`); b.onclick = () => { open.add(key); draw(); }; out.push(b); run = []; };
+  let hidden = false;
+  c.regions.forEach((r, i) => {
+    const first = i === 0 || !c.regions[i - 1].same; if (first) hidden = r.same && !every && !open.has(i);
+    if (r.same && hidden) return void run.push(i);
+    flush(); out.push(el("div", "grid region", ...cols().map((k) => rowsOf(c, r.same ? r.cols[0] : r.cols[k]))));
+  });
+  flush();
+  $("body").replaceChildren(...(every ? [el("p", "file", "All three draw this one alike.")] : []), ...out);
+}
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "0" && wide.matches) show = "all"; else if ("123".includes(k)) show = +k - 1;
+  else if (k === "j") { at = Math.min(DATA.length - 1, at + 1); open.clear(); scrollTo(0, 0); }
+  else if (k === "k") { at = Math.max(0, at - 1); open.clear(); scrollTo(0, 0); }
+  else if (k === "z") wrap = !wrap; else return;
+  draw();
+});
+wide.addEventListener("change", () => { show = wide.matches ? "all" : 0; draw(); });
+draw();
+</script>
+</body>
+</html>

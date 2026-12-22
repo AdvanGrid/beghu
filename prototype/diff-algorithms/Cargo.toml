@@ -1,0 +1,19 @@
+# PROTOTYPE (#248): a throwaway benchmark, its own workspace so the app's lockfile, clippy and
+# cargo-deny never see it.
+[workspace]
+
+[package]
+name = "diff-algorithms"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+imara-diff = "=0.2.0"
+gix-imara-diff = "=0.3.4"
+similar = { version = "=3.2.1", features = ["bytes"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+debug = 1
