@@ -21,6 +21,37 @@ file with a small change; and whether another way of splitting a change reads be
 - **B, Histogram:** the same crate's histogram, with the same heuristic.
 - **C, GitHub's, gaps joined:** A, then unchanged lines with at most 4 characters join the changes
   around them when either is over 5 lines (VS Code's rule).
+- **D, blocks paired:** C, with each change cut at its top-level blocks (`src/blocks.rs`), after the
+  owner's note that C was best but left `markPair`'s old signature 24 lines above its new one.
+
+## How D cuts a change
+
+A change is a run of removed lines, then a run of added ones. D cuts each run where all its brackets
+(`{}`, `[]`, `()`) are closed at the run's lowest indentation, keeps comments with what follows them,
+and treats a paragraph of short statements as one block. Old and new blocks pair up in order by the
+words they share, rare words counting more. Each pair is drawn as its own change, removed above
+added, and blocks without a partner go between the pairs.
+
+- **Line numbers only go up.** Nothing is reordered on either side, so a function that moved past
+  another still shows as removed in one place and added in the other.
+- **It cuts inside a pair** only at bracketed blocks at the same indentation that share more of their
+  words (a class's methods). Cutting between statements broke up rewritten functions.
+- **A closing `}` and blank line that both blocks end with** are unchanged lines again.
+- **It isn't a parser.** Brackets in multi-line strings and comments can mislead it. Then it cuts in
+  an odd place or not at all, but the rows still turn the old file into the new one. Markup inside
+  code is its weakest case ("Rewritten markup" on the page).
+- **The stored format changes a little:** two changes may touch, with no unchanged line between them.
+
+Checked with `target/release/diff-algorithms check <corpus> <repo>…` on 2,698 distinct two-sided
+changes: every one still rebuilds the new file. 289 differ from C, with 371 cuts in all. D added 91 ms
+to C's 349 ms for the lot, 2.9 ms at worst. Changed lines: A 93,969, C 95,071, D 94,747.
+
+Pairing compares every old block with every new one, so it stops at 10 million words compared per
+change and leaves that change as C draws it. No real change got there. The slowest made-up case took
+165 ms, against 12 ms for C (490 functions of 48 lines, all rewritten).
+
+D needs the text of the changed lines. The prototype runs it with both files in memory; with hashed
+lines it needs a second read for just those lines, which wasn't built.
 
 ## Rows against GitHub's patches
 
@@ -36,6 +67,7 @@ file with a small change; and whether another way of splitting a change reads be
 | `similar` 3.2.1 Myers | 2,124 | 4,424 | 1,162 |
 | `similar` 3.2.1 patience | 2,138 | 4,444 | 1,205 |
 | C, gaps joined | 2,147 | 4,451 | 1,207 |
+| D, blocks paired | 2,082 | 4,384 | 1,179 |
 
 ## Large files
 

@@ -1,5 +1,6 @@
 //! PROTOTYPE (#248). `match <corpus dir> <repo>…`: each algorithm's rows against GitHub's patches.
 mod algo;
+mod blocks;
 mod hashed;
 use algo::*;
 use serde::Deserialize;
@@ -12,6 +13,7 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     match a[0].as_str() {
         "match" => matching(&a[1], &a[2..]),
+        "check" => check(&a[1], &a[2..]),
         "one" => one(&a[1], &a[2], &a[3]),
         "large" => large(&a[1]),
         _ => panic!("match <corpus> <repo>… | large <dir>"),
@@ -95,4 +97,39 @@ fn large(dir: &str) {
             println!("{alg:18} {:7.0} ms {:6.0} MB {:7} hunks  -{} +{}  {}", v["ms"].as_f64().unwrap(), v["mb"].as_f64().unwrap(), h.len(), count(&h).0, count(&h).1, if h == g { "= git" } else { "" });
         }
     }
+}
+
+/// Candidate D on every real two-sided change: its rows still turn the old file into the new one,
+/// how often it differs from C, and what it costs on top of C.
+fn check(dir: &str, repos: &[String]) {
+    let blob = |s: &str| fs::read(format!("{dir}/blobs/{s}")).unwrap();
+    let mut seen = HashSet::new();
+    let (mut n, mut differ, mut c_ms, mut d_ms, mut worst) = (0, vec![], 0f64, 0f64, (0f64, String::new()));
+    let mut lines_cd = (0usize, 0usize);
+    let mut cuts = 0;
+    for r in repos {
+        let files: Vec<File> = serde_json::from_slice(&fs::read(format!("{dir}/{r}.json")).unwrap()).unwrap();
+        for f in files.iter().filter(|f| f.patch.is_some() && f.status != "added" && f.status != "removed") {
+            if !seen.insert((f.old.clone(), f.new.clone())) { continue }
+            let (ob, nb) = (blob(&f.old), blob(&f.new));
+            let (o, w) = (lines(&ob), lines(&nb));
+            let t = Instant::now(); let c = run("joined", &ob, &nb); c_ms += t.elapsed().as_secs_f64() * 1e3;
+            let t = Instant::now(); let d = blocks::pair_blocks(c.clone(), &o, &w); let ms = t.elapsed().as_secs_f64() * 1e3;
+            d_ms += ms; if ms > worst.0 { worst = (ms, format!("{} {} ({r})", f.old, f.new)) }
+            let (mut a, mut b) = (0usize, 0usize);
+            for h in &d {
+                assert!(!(h.0.is_empty() && h.1.is_empty()));
+                if h.0.start as usize == a && a > 0 && !h.0.is_empty() && h.1.start as usize == b { cuts += 1 }
+                assert_eq!(o[a..h.0.start as usize], w[b..h.1.start as usize], "{} {}", f.old, f.new);
+                (a, b) = (h.0.end as usize, h.1.end as usize);
+            }
+            assert_eq!(o[a..], w[b..]);
+            let size = |h: &[Hunk]| h.iter().map(|h| h.0.len() + h.1.len()).sum::<usize>();
+            lines_cd.0 += size(&c); lines_cd.1 += size(&d);
+            n += 1; if d != c { differ.push((r, f.pr, f.old.clone(), f.new.clone(), f.path.clone(), size(&d))) }
+        }
+    }
+    println!("{} changes over MAX_WORK", blocks::TOO_MUCH.load(std::sync::atomic::Ordering::Relaxed));
+    println!("{n} pairs, all valid; {cuts} cuts; D differs from C on {}; changed lines C {} D {}; C {c_ms:.0} ms, D adds {d_ms:.0} ms, worst {:.1} ms on {}", differ.len(), lines_cd.0, lines_cd.1, worst.0, worst.1);
+    let _ = fs::write(format!("{dir}/blocks-differ.json"), serde_json::to_vec(&differ).unwrap());
 }

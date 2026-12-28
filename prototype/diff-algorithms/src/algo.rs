@@ -11,7 +11,7 @@ pub fn lines(b: &[u8]) -> Vec<&[u8]> {
 
 pub const ALL: &[&str] = &[
     "imara-myers", "imara-histogram", "gix-myers", "gix-minimal", "gix-histogram",
-    "similar-myers", "similar-patience", "similar-histogram", "gix-hashed", "joined",
+    "similar-myers", "similar-patience", "similar-histogram", "gix-hashed", "joined", "blocks",
 ];
 
 pub fn run(name: &str, old: &[u8], new: &[u8]) -> Vec<Hunk> {
@@ -30,6 +30,7 @@ pub fn run(name: &str, old: &[u8], new: &[u8]) -> Vec<Hunk> {
             l.diff(&o, &n)
         }
         "joined" => join_short(run("gix-myers", old, new), &lines(old)),
+        "blocks" => crate::blocks::pair_blocks(run("joined", old, new), &lines(old), &lines(new)),
         _ => panic!("no algorithm {name}"),
     }
 }

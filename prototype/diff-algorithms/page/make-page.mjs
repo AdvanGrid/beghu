@@ -1,4 +1,4 @@
-// PROTOTYPE (#248): draws the three candidates' diffs of the same changes side by side, as the
+// PROTOTYPE (#248): draws the four candidates' diffs of the same changes side by side, as the
 // Files tab draws rows. `node page/make-page.mjs <large cases dir>` writes page/index.html.
 // Real changes come from this clone's history (blob SHAs), the made-up ones from below.
 import { execFileSync } from "node:child_process";
@@ -13,7 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const hljs = createRequire(join(here, "../../../web/package.json"))("highlight.js");
 const large = process.argv[2];
 const tmp = mkdtempSync(join(tmpdir(), "diff-page-"));
-const ALGS = ["gix-myers", "gix-histogram", "joined"];
+const ALGS = ["gix-myers", "gix-histogram", "joined", "blocks"];
 const blob = (sha) => execFileSync("git", ["cat-file", "blob", sha], { maxBuffer: 1e9 });
 
 const fn = (name, body) => `function ${name}(rows, by) {\n${body.map((l) => (l ? "  " + l : "")).join("\n")}\n}\n`;
@@ -62,6 +62,9 @@ const after = `export async function load(id, signal) {
 
 const CASES = [
   { title: "Function split in two", file: "web/src/diff/blocks.ts", pr: 209, a: "75e230f0c513bb4ca85d88b354ab1f05351025d5", b: "94fd834d1ae2f59813ad0560e9e0ea7aec3d917c", what: "One function became two, and the loop inside another was rewritten." },
+  { title: "Setup script", file: "deploy/smoke.sh", pr: 195, a: "91eb86d491455ef1eaec0f1b71a2ce5edb513d5c", b: "bb0392f0853c8e395a9c62f571304f7e4fdd8726", what: "One long docker command moved into a loop, with an address picked before it." },
+  { title: "Browser tests", file: "web/e2e/pr-view.spec.ts", pr: 214, a: "2201277908a86a6c98fb638456ca8c3884b18f99", b: "3a59241ea9e3e87a687f44244f58967bff44fa04", what: "Checks rewritten throughout one test file, each under its comment." },
+  { title: "Rewritten markup", file: "web/src/FilterBar.tsx", pr: 130, a: "3dbf297f1f509e0a6248298ec13ec1400647e206", b: "dd812ff321bcfdaa8a4546cad44b0d17702adea4", what: "Two groups of buttons swapped places inside a new wrapper. D is weakest here: cutting at brackets splits markup in odd places." },
   { title: "Settings with new values", file: "perf-budgets.toml", pr: 200, a: "231a6bdc40dcdff749cacf0a56191da69d530020", b: "65868cb9a758e8d48f8b5abd99f0199447e030e0", what: "Four limits got new numbers and reasons. No entry was added or removed." },
   { title: "Function replaced", file: "web/src/api.ts", pr: 165, a: "4b5ff586cb05cc0221f5156b991bf4e87e2f2d83", b: "77424e597125b2887df11cef7ebae82a9c05ec84", what: "issueId went away. pathFor and getIssueAt are new, and getIssue changed." },
   { title: "Code added above", file: "crates/analysis/src/words.rs", pr: 192, a: "7801ce825e110a07dd7ea0ebb5d5c332ddbed4f5", b: "ea6d92fb430a1b73f269aa984e58ef91ad5b3f88", what: "A new type of 80 lines went in above judging, whose first half was rewritten." },
@@ -74,7 +77,7 @@ const CASES = [
   { title: "17.6 MB fixture", file: "fixture.json", path: "fixture-100-spread", what: "100 values changed in 1,012,002 lines. The first 12 are drawn here.", only: 12 },
 ];
 
-const LANG = { ts: "typescript", tsx: "typescript", js: "javascript", rs: "rust", toml: "ini", json: "json" };
+const LANG = { sh: "bash", ts: "typescript", tsx: "typescript", js: "javascript", rs: "rust", toml: "ini", json: "json" };
 const KIND = { attr: 0, comment: 1, keyword: 2, number: 3, string: 4, title: 5, type: 6 };
 /** Each line as runs: [kind, text, kind, text…], kind -1 for plain. */
 function runs(text, lang) {
@@ -121,8 +124,10 @@ const out = CASES.map((c, i) => {
       same(to);
       return rows;
     });
-    const agree = cols.every((x) => JSON.stringify(x) === JSON.stringify(cols[0]));
-    return agree ? { same: 1, cols: [cols[0]] } : { cols };
+    // `as`: which candidate each one draws like, so a pair can fold what only the others differ on.
+    const text = cols.map((x) => JSON.stringify(x));
+    const as = text.map((t) => text.indexOf(t));
+    return { as, cols: cols.map((x, i) => (as[i] === i ? x : 0)) };
   });
   // A large file is coloured line by line here: only its drawn lines matter.
   const colour = (L, use) => { const big = L.length > 1e5; const r = big ? null : runs(L.join("\n"), lang); return Object.fromEntries([...use].map((k) => [k, big ? runs(L[k], lang)[0] ?? [] : r[k] ?? []])); };
@@ -131,4 +136,4 @@ const out = CASES.map((c, i) => {
 const page = readFileSync(join(here, "template.html"), "utf8").replace("/*DATA*/", () => JSON.stringify(out).replaceAll("<", "\\u003c"));
 writeFileSync(join(here, "index.html"), page);
 console.log((page.length / 1e3).toFixed(0), "KB");
-for (const c of out) console.log(c.title.padEnd(26), c.sums.map((s) => s.join("/")).join("  "), "| regions", c.regions.length, "agree", c.regions.filter((r) => r.same).length);
+for (const c of out) console.log(c.title.padEnd(26), c.sums.map((s) => s.join("/")).join("  "), "| regions", c.regions.length, "all agree", c.regions.filter((r) => r.as.every((x) => x === 0)).length, "C = D", c.regions.filter((r) => r.as[2] === r.as[3]).length);
