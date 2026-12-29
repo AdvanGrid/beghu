@@ -6,7 +6,8 @@
 //!   installation token minted with its permissions, how many GraphQL calls came with each kind
 //!   of token, how often the assignee list was answered in full or 304, how many delivery
 //!   attempts the App's log holds (failed and redelivered among them), each token owner's quota
-//!   used, how many conditional requests were answered 304, and how often each repo's issue
+//!   used, how many requests came with each kind of token per endpoint (`calls`), how many
+//!   conditional requests were answered 304, and how often each repo's issue
 //!   events feed was read (and answered 304: `feeds`).
 //! - `POST /faults/latency {endpoint, ms, count?, after?}`: delay calls to `endpoint` (only the
 //!   next `count`, with one); with `after: true` the call is made at once and its answer held
@@ -33,7 +34,8 @@
 //!   remove_labels?, comment?, add_sub_issue?, remove_sub_issue?, add_blocked_by?,
 //!   remove_blocked_by?, add_relates_to?, remove_relates_to?, delete?, at?}`: an outside edit (see
 //!   `edits.rs` and `relationships.rs`), with its webhooks; on a PR also `add_linked_issue?`,
-//!   `remove_linked_issue?` (the Development sidebar) and `review?` (`pulls.rs`). `delete: true`
+//!   `remove_linked_issue?` (the Development sidebar), `review?` and `base?` (another base
+//!   branch) (`pulls.rs`). `delete: true`
 //!   deletes the issue instead (`issues` `deleted`); its number answers 410 from then on.
 //! - `POST /history/delete {repo, number, revision, as?}`: deletes the issue's or PR's body
 //!   revision `revision` (from the newest, 0) from its history, as GitHub's "Delete revision from
@@ -50,8 +52,10 @@
 //! - `PUT /tokens {access_ttl?, refresh_ttl?}`: token lifetimes in seconds, for new tokens.
 //! - `PUT /clock {offset}`: run the fake's clock `offset` seconds ahead of the real one, so
 //!   tokens and codes expire without waiting.
-//! - `PUT /quota {remaining}`: every token owner's primary rate limit reads as at most
-//!   `remaining` left, as if other clients had spent the rest; `null` lifts it (`quota.rs`).
+//! - `PUT /quota {remaining?, limit?}`: every token owner's primary rate limit reads as at most
+//!   `remaining` left, as if other clients had spent the rest, and is `limit` an hour in place of
+//!   GitHub's 5,000 (for the one sync that makes the pristine repo stores); left out or `null`,
+//!   each is GitHub's own again (`quota.rs`).
 //! - `POST /revoke {login}`: the user revokes the App's authorization in GitHub's settings;
 //!   GitHub sends `github_app_authorization` `revoked`.
 //! - `PUT /permissions {login, repo, role}`: an admin gives the account `role` on the repo
@@ -64,13 +68,21 @@
 //! - `POST /suspend {login}`, `POST /unsuspend {login}`: the App's installation on the user's
 //!   own account is suspended, or no longer; GitHub sends `installation` `suspend` or
 //!   `unsuspend`.
-//! - `POST /push {repo, number, sha?, force?, files?, file_count?, commits?, login?, at?}`: a push to a
-//!   PR's head branch by `login` (a fixture account; the PR's author by default): a commit on top
-//!   (`sha`, or a derived one), the last of `commits` (1 by default), becomes its head, and with
-//!   `files` (`[{filename, status, additions, deletions, previous_filename?}]`) or `file_count`
-//!   (that many generated files) the PR changes those files from then on (`pulls.rs`). With
-//!   `force`, a force push: the PR's old commits leave its commit list. GitHub sends
-//!   `pull_request` `synchronize`, with the pusher as its `sender`.
+//! - `POST /push {repo, number, …, commits?, force?, base_sha?, login?, at?}`: a push to a PR's
+//!   head branch by `login` (a fixture account; the PR's author by default), as real commits
+//!   (`commits` of them, 1 by default). What the last one does is one of:
+//!   - nothing named: a line more in the first `touch` (1) of the PR's files;
+//!   - `changes` (`[{path, text?, to?, remove?}]`): changes, adds, moves or removes those files;
+//!   - `files` (`[{filename, status, additions, deletions, previous_filename?}]`) or `file_count`:
+//!     those are all the PR changes from then on, with generated content;
+//!   - `undo: true`: takes back the push before it;
+//!   - `merge_base: true`: merges the base branch in;
+//!   - `sha`: the head is that commit. One this clone doesn't hold has only the `files` the push
+//!     names.
+//!
+//!   With `force`, one new history replaces the PR's (from `base_sha`, given one it holds).
+//!   GitHub sends `pull_request` `synchronize`, with the pusher as its `sender` (`pulls.rs`).
+//! - `GET /prs`: the state PRs: `[{repo, number, title, base}]`.
 //! - `at` on `/edit` and `/push` (Unix seconds) is when the outside change happened, for a
 //!   fixture that dates its changes (the recorded PR's moves between versions, dated as the
 //!   fixture dates the PR, far below the top of every list): the changed item's `updated_at`, a
@@ -81,6 +93,7 @@
 //!   real clock, no deliveries logged.
 
 use crate::faults::{self, Fail};
+use crate::pulls::Refused;
 use crate::{Fake, Ttl, api, edits, moves, webhooks};
 use axum::Router;
 use axum::extract::State;
@@ -118,8 +131,25 @@ pub(crate) fn router() -> Router<Fake> {
         .route("/suspend", post(suspend))
         .route("/unsuspend", post(unsuspend))
         .route("/push", post(push))
+        .route("/prs", get(prs))
         .route("/reset", post(reset))
         .route("/attachments", post(crate::attachments::upload))
+}
+
+/// `GET /prs`: the fixture's state PRs (`fixture::state`), each titled with its state.
+async fn prs() -> Response {
+    let all: Vec<_> = fixture::state::STATE_PRS
+        .iter()
+        .map(|p| {
+            json!({
+                "repo": fixture::recorded::REPO,
+                "number": p.number,
+                "title": p.title,
+                "base": p.base_ref,
+            })
+        })
+        .collect();
+    axum::Json(all).into_response()
 }
 
 /// The control port's one 400: `{"error": msg}`.
@@ -134,12 +164,16 @@ pub(crate) fn bad_request(msg: impl Into<String>) -> Response {
 /// `POST /push`.
 async fn push(State(fake): State<Fake>, axum::Json(p): axum::Json<crate::pulls::Push>) -> Response {
     let at = p.at.unwrap_or_else(|| fake.now());
-    match fake
+    let code = fake.state().code.clone();
+    let pushed = fake
         .state()
         .truth
-        .write(move |tx| crate::pulls::push(tx, &p, at))
-        .await
-    {
+        .write(move |tx| match crate::pulls::push(tx, &code, &p, at) {
+            Err(Refused::Sql(e)) => Err(e),
+            Err(Refused::Because(why)) => Ok(Err(why)),
+            Ok(done) => Ok(Ok(done)),
+        });
+    match pushed.await {
         Ok(Ok((answer, delivery))) => {
             fake.state().webhooks.send(vec![delivery]);
             axum::Json(answer).into_response()
@@ -191,6 +225,7 @@ async fn state(State(fake): State<Fake>) -> Response {
         "installation_tokens": fake.state().app_tokens.minted(),
         "clock": { "offset": fake.clock_offset() },
         "quota": fake.state().quotas.snapshot(),
+        "calls": fake.state().calls.snapshot(),
         "not_modified": fake.state().not_modified.load(std::sync::atomic::Ordering::Relaxed),
         "feeds": fake.state().feeds.snapshot(),
         "setup_url": fake.setup_url(),
@@ -440,13 +475,18 @@ async fn clock(State(fake): State<Fake>, axum::Json(r): axum::Json<ClockReq>) ->
 #[derive(Deserialize)]
 struct QuotaReq {
     remaining: Option<i64>,
+    limit: Option<i64>,
 }
 
 async fn quota(State(fake): State<Fake>, axum::Json(r): axum::Json<QuotaReq>) -> Response {
     if r.remaining.is_some_and(|n| n < 0) {
         return bad_request("remaining is at least 0, or null to lift the cap");
     }
+    if r.limit.is_some_and(|n| n < 1) {
+        return bad_request("limit is at least 1, or null for GitHub's own");
+    }
     fake.state().quotas.set_cap(r.remaining);
+    fake.state().quotas.set_limit(r.limit);
     ok()
 }
 
@@ -545,6 +585,7 @@ async fn reset(State(fake): State<Fake>) -> Response {
             fake.state().assignees.clear();
             fake.state().app_tokens.clear();
             fake.state().quotas.clear();
+            fake.state().calls.clear();
             fake.state().media.clear();
             fake.state()
                 .not_modified

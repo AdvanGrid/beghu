@@ -9,6 +9,13 @@
 //! writes a pristine mirror for each fixture account that sees every fixture repo, and prints
 //! `<login> <path>` for each.
 //!
+//! `fake-github pristine-repos --fixture <mirror.db> --server <beghu-server binary> --dir <cache>`
+//! makes the pristine repo stores by one real sync of the fixture through that server, unless
+//! `<cache>` has them, and prints the directory they're in (`pristine.rs`).
+//!
+//! `fake-github pull-disk --db <repo store> --number <n> --dir <scratch file>` prints how many
+//! bytes PR `n` takes in that store, for the perf gates.
+//!
 //! Lifetimes take a number of seconds or a suffix: `30s`, `5m`, `8h`, `184d`.
 
 use fake_github::{Config, Fake};
@@ -19,7 +26,9 @@ const USAGE: &str = "usage:
   fake-github serve --fixture FILE --db FILE [--port 3100] [--control-port 3101]
                     [--client-id ID] [--client-secret SECRET] [--access-ttl 8h] [--refresh-ttl 184d]
                     [--webhook-url URL] [--webhook-secret SECRET] [--setup-url URL]
-  fake-github pristine-mirrors --fixture FILE --db FILE --dir DIR";
+  fake-github pristine-mirrors --fixture FILE --db FILE --dir DIR
+  fake-github pristine-repos --fixture FILE --server FILE --dir DIR
+  fake-github pull-disk --db FILE --number N --dir SCRATCH";
 
 fn fail(msg: &str) -> ! {
     eprintln!("{msg}\n{USAGE}");
@@ -54,6 +63,8 @@ async fn main() {
     let mut fixture = None;
     let mut db = None;
     let mut dir = None;
+    let mut server = None;
+    let mut number = None;
     let mut port: u16 = 3100;
     let mut control_port: u16 = 3101;
     let mut client_id = "Iv1.fakegithub".to_owned();
@@ -75,6 +86,8 @@ async fn main() {
             "--fixture" => fixture = Some(PathBuf::from(value)),
             "--db" => db = Some(PathBuf::from(value)),
             "--dir" => dir = Some(PathBuf::from(value)),
+            "--server" => server = Some(PathBuf::from(value)),
+            "--number" => number = value.parse().ok(),
             "--port" => port = port_of(&value),
             "--control-port" => control_port = port_of(&value),
             "--client-id" => client_id = value,
@@ -87,7 +100,32 @@ async fn main() {
             _ => fail(&format!("unknown flag {flag}")),
         }
     }
+    if cmd == "pull-disk" {
+        let (Some(db), Some(number), Some(scratch)) = (&db, number, &dir) else {
+            fail("pull-disk needs --db, --number and --dir")
+        };
+        match repo_db::pull_disk(db, number, scratch) {
+            Ok(bytes) => println!("{bytes}"),
+            Err(e) => {
+                eprintln!("can't measure {}: {e}", db.display());
+                std::process::exit(1)
+            }
+        }
+        return;
+    }
     let fixture = fixture.unwrap_or_else(|| fail("--fixture is required"));
+    if cmd == "pristine-repos" {
+        let dir = dir.unwrap_or_else(|| fail("--dir is required"));
+        let server = server.unwrap_or_else(|| fail("--server is required"));
+        match fake_github::pristine_repos(&fixture, &server, &dir).await {
+            Ok(path) => println!("{}", path.display()),
+            Err(e) => {
+                eprintln!("can't make the pristine repo stores: {e}");
+                std::process::exit(1)
+            }
+        }
+        return;
+    }
     let db = db.unwrap_or_else(|| fail("--db is required"));
     match cmd.as_str() {
         "serve" => {

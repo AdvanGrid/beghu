@@ -497,7 +497,9 @@
     "shape": {
       "data": {
         "node": {
+          "additions": "number",
           "baseRefName": "string",
+          "changedFiles": "number",
           "closingIssuesReferences": {
             "nodes": {
               "[]": {
@@ -525,7 +527,11 @@
               "hasNextPage": "boolean"
             }
           },
+          "commits": {
+            "totalCount": "number"
+          },
           "databaseId": "number",
+          "deletions": "number",
           "headRefName": "string",
           "headRefOid": "string",
           "id": "string",

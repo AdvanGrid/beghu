@@ -555,6 +555,7 @@ fn pull_details(
         return Ok(json!({ "__typename": "Issue", "id": node_id }));
     }
     let p = q::pr_details(c, item.id)?;
+    let (head, totals) = crate::pulls::code(c, item.id)?;
     Ok(json!({
         "__typename": "PullRequest",
         "id": node_id,
@@ -562,8 +563,12 @@ fn pull_details(
         "isDraft": p.draft.unwrap_or(false),
         "mergedAt": time(p.merged_at),
         "headRefName": p.head_ref,
-        "headRefOid": crate::pulls::head(c, item.id)?.sha,
+        "headRefOid": head.sha,
         "baseRefName": p.base_ref,
+        "changedFiles": totals.files,
+        "additions": totals.additions,
+        "deletions": totals.deletions,
+        "commits": { "totalCount": head.commits },
         "reviewDecision": upper(p.review_decision.as_deref()),
         "closingIssuesReferences": closing(c, token, item.id, after)?,
     }))
