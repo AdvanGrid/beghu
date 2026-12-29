@@ -5,6 +5,11 @@ candidates each for unchanged lines, changed words, whitespace, images and moved
 view's Files tab and on the phone. Its files are a made-up PR of 17 changes, most of them real ones
 from this repo's history.
 
+## The answer
+
+Picked by the owner on 2026-12-29: unchanged lines **B**, changed words **C**, whitespace **B**, images **B**, moved code **C** (`?dv=bcbbc`). The rules and what the build needs are in the answer on
+[#253](https://github.com/AdvanGrid/beghu/issues/253).
+
 ## Run it
 
 1. `cargo build --release` in `prototype/diff-algorithms` on `t3/pr-diff-algorithms-prototype`
