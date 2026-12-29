@@ -56,6 +56,8 @@ export const colors = stylex.defineVars({
   // deeper ones (22-35%). Text stays fg over each, at least 7:1 light and dark.
   diffDelBg: "light-dark(rgb(207 34 46 / 0.08), rgb(248 81 73 / 0.12))",
   diffAddBg: "light-dark(rgb(26 127 55 / 0.10), rgb(63 185 80 / 0.14))",
+  // PROTOTYPE (#253): a moved block, removed or added.
+  diffMoveBg: "light-dark(rgb(37 99 235 / 0.09), rgb(59 130 246 / 0.17))",
   diffDelWord: "light-dark(rgb(207 34 46 / 0.22), rgb(248 81 73 / 0.35))",
   diffAddWord: "light-dark(rgb(26 127 55 / 0.25), rgb(63 185 80 / 0.35))",
   avatarFg: "light-dark(#ffffff, #ffffff)",

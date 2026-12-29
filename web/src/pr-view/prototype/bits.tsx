@@ -30,7 +30,7 @@ const nf = (n: number) => n.toLocaleString("en");
 export function Lines(props: { add: number; rem: number; big?: boolean }) {
   return (
     <span {...stylex.attrs(b.lines, props.big && b.linesBig)}>
-      <Show when={props.add > 0 || props.rem === 0}>
+      <Show when={props.add > 0}>
         <span {...stylex.attrs(b.add)}>+{nf(props.add)}</span>
       </Show>{" "}
       <Show when={props.rem > 0}>
@@ -633,9 +633,10 @@ export function Switcher() {
         <span {...stylex.attrs(p.barRule)} />
         <select aria-label="How Files draws the diff" {...stylex.attrs(p.barSelect)} onChange={(e) => goParam("files", e.currentTarget.value)}>
           <option value="" selected={!hasFiles()}>Files: as before</option>
-          <For each={["p", "a", "c"] as const}>{(d) => <option value={d} title={DRAWINGS[d]} selected={hasFiles() && drawing() === d}>Files: {SHORT[d]}</option>}</For>
+          <option value="d" selected={new URLSearchParams(location.search).get("files") === "d"}>Files: the rest of the diff (#253)</option>
+          <For each={["p", "a", "c"] as const}>{(d) => <option value={d} title={DRAWINGS[d]} selected={hasFiles() && new URLSearchParams(location.search).get("files") !== "d" && drawing() === d}>Files: {SHORT[d]}</option>}</For>
         </select>
-        <Show when={hasFiles()}>
+        <Show when={hasFiles() && new URLSearchParams(location.search).get("files") !== "d"}>
           <select aria-label="How the diffs arrive" {...stylex.attrs(p.barSelect)} onChange={(e) => goParam("arrive", e.currentTarget.value)}>
             <option value="kept" selected={arrive() === "kept"}>Arrive: kept ahead</option>
             <option value="select" selected={arrive() === "select"}>Arrive: nothing kept</option>

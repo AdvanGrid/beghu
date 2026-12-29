@@ -79,7 +79,7 @@ export function keepParams(url: string): string {
   u.searchParams.set("variant", variant());
   u.searchParams.set("pr", scenario());
   u.searchParams.set("place", where());
-  for (const k of ["files", "arrive", "cut", "hlcap"]) {
+  for (const k of ["files", "arrive", "cut", "hlcap", "dv"]) {
     const v = new URLSearchParams(location.search).get(k);
     if (v) u.searchParams.set(k, v);
   }

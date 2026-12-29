@@ -7,6 +7,8 @@ import { createEffect, createSignal, For, onSettled, Show, untrack, type Element
 import { colors } from "../../tokens.stylex";
 import { Chevron, AreaRow, b, BypassSwitch, CheckCounts, CheckList, ChecksBar, CommitList, Conflict, Description, Kbd, Lines, MergeButton, MethodPick, Rerun, RuleList, useMergeKeys, VerdictMark } from "./bits";
 import { areas, broken, bypass, rerunFailed, toast, conflicted, file, merged, openCode, setBypass, setFile, setWhere, totals, verdict, where, type PFile } from "./data";
+import { DiffFiles } from "./diff/DiffView";
+import { isDiffProto } from "./diff/opts";
 import { FilesScroll } from "./files/Scroll";
 import { moveRow, useKey } from "./keys";
 import { Explorers, EXPLORERS, explore, FileRow, FilterBox, LazyDiff, onTab, sorted, SplitToggle, useCodeKeys, useFirst, WithPurposes, type PurposeFiles, type VP } from "./shell";
@@ -136,6 +138,8 @@ function Seg(props: { k: string; act: () => void; on?: boolean; children: Elemen
 }
 
 function CodeC(p: VP) {
+  // #253: the rest of the diff view, on its own made-up PR.
+  if (isDiffProto()) return <DiffFiles {...p} />;
   // #241: the Files scroll at full size, drawn three ways.
   if (new URLSearchParams(location.search).has("files"))
     return (

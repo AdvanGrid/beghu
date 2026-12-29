@@ -17,7 +17,7 @@
 // Every screen past the panel is a browser history entry, so the phone's Back walks out of it.
 // Checks, rules and merges are made up (data.ts); the diffs are real.
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createSignal, Errored, For, onSettled, Show, untrack, type Element } from "solid-js";
+import { createEffect, createMemo, createSignal, Errored, For, Loading, onSettled, Show, untrack, type Element } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import { colors, fonts } from "../../tokens.stylex";
 import { b, BypassSwitch, CheckCounts, CheckList, ChecksBar, CommitList, Description, FileStatus, Lines, MergeButton, MethodPick, RuleList, setNoKeys, Toast, VerdictMark } from "./bits";
@@ -26,6 +26,10 @@ import {
   type Area, type PFile, type PrData, type Scenario,
 } from "./data";
 import { WithData } from "./shell";
+import { setWrapOn } from "./files/model";
+import type { Case } from "./diff/rows";
+import { asFile, Bar, Page } from "./diff/DiffView";
+import { isDiffProto, loadCases } from "./diff/opts";
 
 // ---- The variant, the phone, and the history entries -------------------------------------------
 
@@ -62,7 +66,7 @@ interface Ph {
   /** The file Files was opened at, or the file page's. */
   f?: string;
 }
-const [ph, setPh] = createSignal<Ph>((history.state as { ph?: Ph } | null)?.ph ?? { s: "panel" });
+const [ph, setPh] = createSignal<Ph>((history.state as { ph?: Ph } | null)?.ph ?? { s: isDiffProto() ? "files" : "panel" });
 addEventListener("popstate", (e) => setPh((e.state as { ph?: Ph } | null)?.ph ?? { s: "panel" }));
 const push = (next: Ph) => {
   history.pushState({ ...history.state, ph: next }, "", location.href);
@@ -919,9 +923,18 @@ function MergeBar(props: { onOpen: () => void }) {
  * history entry's (in place), so Back leaves Files.
  */
 function FilesC(p: Inner) {
+  // #253: the rest of the diff view, on its own made-up PR.
+  if (isDiffProto()) {
+    const cs = createMemo(() => loadCases());
+    return <Loading fallback={null}><Show when={cs()} keyed>{(l) => <FilesBody {...p} data={{ ...p.data, files: l.map(asFile) }} cases={l} />}</Show></Loading>;
+  }
+  return <FilesBody {...p} />;
+}
+function FilesBody(p: Inner & { cases?: Case[] }) {
   const [wrap, setWrap] = createSignal(true);
+  onSettled(() => { if (p.cases) setWrapOn(true); });
   const [up, setUp] = createSignal(false);
-  const fs = () => ordered(p.data);
+  const fs = () => (p.cases ? p.data.files : ordered(p.data));
   const i = () => Math.max(0, fs().findIndex((f) => f.path === ph().f));
   const f = () => fs()[i()]!;
   const to = (d: number) => {
@@ -938,10 +951,15 @@ function FilesC(p: Inner) {
           <button type="button" role="tab" aria-selected="false" {...stylex.attrs(x.segOne)} onClick={p.map}>Map</button>
         </div>
         <span {...stylex.attrs(b.grow)} />
-        <button type="button" aria-pressed={wrap() ? "true" : "false"} {...stylex.attrs(b.button, x.tall, wrap() && x.on)} onClick={() => setWrap(!wrap())}>Wrap</button>
+        <button type="button" aria-pressed={wrap() ? "true" : "false"} {...stylex.attrs(b.button, x.tall, wrap() && x.on)} onClick={() => (setWrap(!wrap()), setWrapOn(wrap()))}>Wrap</button>
       </header>
       <Show when={f()} keyed>
-        {(file) => (
+        {(file) => p.cases ? (
+          <>
+            <Page c={p.cases[i()]!} at={i() + 1} n={fs().length} go={to} phone />
+            <Bar q={p.cases[i()]!.q} what={p.cases[i()]!.what} phone />
+          </>
+        ) : (
           <div style={{ "--foot": "64px" }} {...stylex.attrs(x.stream)}>
             <FileHeading f={file} noCheck />
             <Show when={wrap()} keyed>
