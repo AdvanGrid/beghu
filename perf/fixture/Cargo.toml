@@ -11,6 +11,7 @@ description = "Seeded, deterministic fixture mirrors at 1k, 20k and 50k issues, 
 analysis = { path = "../../crates/analysis" }
 mirror-db = { workspace = true }
 rusqlite = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

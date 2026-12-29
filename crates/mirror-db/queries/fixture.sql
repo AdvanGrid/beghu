@@ -118,3 +118,9 @@ VALUES (:id, :node_id, :item_id, :author_id, :body, :created_at, :created_at, :s
 -- param: count i64
 -- param: last_commented_at i64
 UPDATE items SET comments_count = :count, last_commented_at = :last_commented_at WHERE id = :id;
+
+-- A PR's head, once its commits are made (the fixture's `code.rs`).
+-- name: set_head_sha :exec
+-- param: id i64
+-- param: head_sha &str
+UPDATE items SET head_sha = :head_sha WHERE id = :id;

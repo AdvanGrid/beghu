@@ -3,7 +3,10 @@
 //! same generator always give the same bytes. Files are cached by the generator's hash (its
 //! source plus mirror-db's migrations and queries), so a schema change regenerates them.
 
+pub mod code;
+pub mod git;
 pub mod recorded;
+pub mod state;
 pub mod tile;
 
 use mirror_db::q;
@@ -195,6 +198,7 @@ fn cached_as(scale: Scale, variant: Option<Variant>, dir: &Path) -> std::io::Res
         scale.name()
     ));
     if path.exists() {
+        code::refresh(&code::dir(&path))?;
         return Ok(path);
     }
     std::fs::create_dir_all(dir)?;
@@ -206,7 +210,11 @@ fn cached_as(scale: Scale, variant: Option<Variant>, dir: &Path) -> std::io::Res
             format!("{prefix}fixture-{}-", scale.name()),
         );
         if name.starts_with(&stale.0) || name.starts_with(&stale.1) {
-            let _ = std::fs::remove_file(dir.join(name));
+            let stale = dir.join(name);
+            let _ = match stale.is_dir() {
+                true => std::fs::remove_dir_all(stale),
+                false => std::fs::remove_file(stale),
+            };
         }
     }
     let tmp = dir.join(format!(
@@ -221,6 +229,8 @@ fn cached_as(scale: Scale, variant: Option<Variant>, dir: &Path) -> std::io::Res
         )),
         summary.to_json(scale),
     )?;
+    let _ = std::fs::remove_dir_all(code::dir(&path));
+    std::fs::rename(code::dir(&tmp), code::dir(&path))?;
     std::fs::rename(&tmp, &path)?;
     Ok(path)
 }
@@ -459,7 +469,8 @@ struct Item {
     updated: i64,
 }
 
-/// Writes a fresh fixture mirror at `path` in one transaction (`seq` 1).
+/// Writes a fresh fixture mirror at `path` in one transaction (`seq` 1), and its PRs' code beside
+/// it ([`code::dir`]).
 pub fn generate(scale: Scale, path: &Path) -> Result<Summary, mirror_db::Error> {
     generate_as(scale, None, path)
 }
@@ -485,6 +496,7 @@ fn generate_as(
         Some(Variant::FullParent) => full_parent(&tx, &summary)?,
         Some(Variant::SingleInstallation) => {}
     }
+    code::build(&tx, &code::dir(path))?;
     tx.commit()?;
     mirror_db::optimize(&conn)?;
     drop(conn);
@@ -671,7 +683,8 @@ fn fill(tx: &Connection, scale: Scale) -> rusqlite::Result<Summary> {
                 pr.then_some("main"),
                 review,
                 issue_type,
-                pr.then(|| head_sha(id)).as_deref(),
+                // Its code's head (`code::build`).
+                None,
                 seq,
             )?;
             for &(lid, p) in &repo.labels {
@@ -919,7 +932,8 @@ fn fill(tx: &Connection, scale: Scale) -> rusqlite::Result<Summary> {
 
 /// `AdvanGrid/beghu`, at every scale: the PR view's recorded PR (`recorded`) at v1, with the
 /// issues its recorded descriptions link and comment threads as the runs served them, the PRs
-/// they name (as PRs, which a run doesn't serve), and the tiler's two synthetic PRs. Everything
+/// they name (as PRs, which a run doesn't serve), the tiler's two synthetic PRs and the state PRs
+/// (`state`). Everything
 /// is old, so the default list's top (and its detail targets) stays the generated repos'. The
 /// summary counts it all. A version recorded later (v2) adds what only it names; its texts reach
 /// the fake by outside edits when the PR moves to its head.
@@ -960,7 +974,7 @@ fn beghu_repo(tx: &Connection, summary: &mut Summary) -> rusqlite::Result<()> {
         Ok(id)
     };
     // Each item once, at the first version that names it: (number, kind, title, body, author,
-    // comments, head sha).
+    // comments, its branches).
     struct It {
         number: i64,
         kind: &'static str,
@@ -968,8 +982,8 @@ fn beghu_repo(tx: &Connection, summary: &mut Summary) -> rusqlite::Result<()> {
         body: String,
         author: String,
         comments: Vec<(String, String)>,
-        head: Option<String>,
         head_ref: Option<String>,
+        base_ref: &'static str,
     }
     let mut items: Vec<It> = Vec::new();
     let mut add = |it: It| {
@@ -986,8 +1000,8 @@ fn beghu_repo(tx: &Connection, summary: &mut Summary) -> rusqlite::Result<()> {
             body: s(&v.pr["body"]),
             author: s(&v.pr["author"]),
             comments: Vec::new(),
-            head: Some(v.head_sha().to_owned()),
             head_ref: Some("t3/build-pr-view-feature".into()),
+            base_ref: "main",
         });
         for i in v.pr["issues"].as_array().into_iter().flatten() {
             if !s(&i["repo"]).eq_ignore_ascii_case(REPO) {
@@ -1005,8 +1019,8 @@ fn beghu_repo(tx: &Connection, summary: &mut Summary) -> rusqlite::Result<()> {
                     .flatten()
                     .map(|c| (s(&c["author"]), s(&c["body"])))
                     .collect(),
-                head: None,
                 head_ref: None,
+                base_ref: "main",
             });
         }
         // The PRs the description names, which the run lists as unreached.
@@ -1027,8 +1041,8 @@ fn beghu_repo(tx: &Connection, summary: &mut Summary) -> rusqlite::Result<()> {
                     body: String::new(),
                     author: s(&v.pr["author"]),
                     comments: Vec::new(),
-                    head: None,
                     head_ref: Some(format!("t3/pr-{number}")),
+                    base_ref: "main",
                 });
             }
         }
@@ -1044,10 +1058,23 @@ fn beghu_repo(tx: &Connection, summary: &mut Summary) -> rusqlite::Result<()> {
                 body: s(&v1.pr["body"]),
                 author: s(&v1.pr["author"]),
                 comments: Vec::new(),
-                head: None,
                 head_ref: Some(format!("perf/{name}")),
+                base_ref: "main",
             });
         }
+    }
+    let author = versions.first().map(|v| s(&v.pr["author"]));
+    for p in state::STATE_PRS {
+        add(It {
+            number: p.number,
+            kind: "pr",
+            title: p.title.into(),
+            body: p.body.into(),
+            author: author.clone().unwrap_or_else(|| LOGINS[0].into()),
+            comments: Vec::new(),
+            head_ref: Some(p.head_ref.into()),
+            base_ref: p.base_ref,
+        });
     }
     items.sort_by_key(|i| i.number);
     let mut comment = FIRST_COMMENT_ID;
@@ -1080,12 +1107,11 @@ fn beghu_repo(tx: &Connection, summary: &mut Summary) -> rusqlite::Result<()> {
             pr.then_some(false),
             None,
             it.head_ref.as_deref(),
-            pr.then_some("main"),
+            pr.then_some(it.base_ref),
             pr.then_some("review_required"),
             None,
-            // Every PR has a head, as the generated ones do (`head_sha`): the recorded one's real.
-            pr.then(|| it.head.clone().unwrap_or_else(|| head_sha(id)))
-                .as_deref(),
+            // Its code's head (`code::build`).
+            None,
             seq,
         )?;
         for (n, (login, body)) in it.comments.iter().enumerate() {
@@ -1313,21 +1339,24 @@ fn full_parent(tx: &Connection, summary: &Summary) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// A PR's head commit: 40 hex digits derived from its id alone (no draw from the generator's
-/// random stream, so nothing else in the fixture moves), as Fake GitHub serves it until a push.
+/// 40 hex digits derived from `id` alone: a commit SHA no repo holds, for a tiled analysis's head.
 fn head_sha(id: i64) -> String {
     let mut x = (id as u64) ^ 0x9e37_79b9_7f4a_7c15;
     let mut out = String::with_capacity(48);
     while out.len() < 40 {
-        // splitmix64's step.
+        out.push_str(&format!("{:016x}", splitmix(x)));
         x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = x;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        out.push_str(&format!("{:016x}", z ^ (z >> 31)));
     }
     out.truncate(40);
     out
+}
+
+/// splitmix64's step: a number that looks drawn at random and follows from `x` alone.
+fn splitmix(x: u64) -> u64 {
+    let mut z = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
 }
 
 fn radix36(mut n: i64) -> String {

@@ -5,7 +5,8 @@
 //! agent wrote. Fake GitHub serves the PR at v1's head, with v1's files and base; its `/push`
 //! control call moves it to v2's.
 //!
-//! The same repo holds the tiler's two synthetic PRs ([`TILED`]), numbered above the real ones.
+//! The same repo holds the tiler's two synthetic PRs ([`TILED`]) and the state PRs
+//! (`state.rs`), numbered above the real ones.
 
 use serde_json::Value;
 
