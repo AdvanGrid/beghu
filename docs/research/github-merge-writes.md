@@ -117,7 +117,9 @@ progress."), then one of these. The result is kept 24 h after its last update, t
 - `mergeable` and `mergeStateStatus` read `UNKNOWN` on the first read after the base moves, and
   settle within about 8 s.
 
-### Merge queue (documented, not verified)
+### Merge queue (documented)
+
+Verified since on a public repo: [github-merge-queue.md](github-merge-queue.md).
 
 AdvanGrid's Team plan gives a private repo no queue (#231).
 
