@@ -5,6 +5,12 @@ Research date: 2026-12-28, for wayfinder ticket #251. It follows
 agreed in principle that the server parses each side of a file whole with tree-sitter and sends
 runs of (kind, length) per row. This note checks that.
 
+> **Outcome, 2026-12-29 (#254).** beghu uses [Mesquite](https://github.com/mesa-hills-research/mesquite),
+> a port of tree-sitter and its grammars to safe Rust, inside the server. There is no C to contain.
+> Limits: files over 4 MB stay plain, and one 2 s deadline a file covers parsing and querying.
+> See "Alternatives" and "The limits, decided" at the end. The sections between were measured on
+> the C tree-sitter and still hold except where they say otherwise.
+
 "Measured" means observed here. **The host was loaded** (load average 23 to 56 on 32 cores), so
 absolute times are inflated. Compare the columns, which ran at the same load.
 
@@ -13,18 +19,19 @@ absolute times are inflated. Compare the columns, which ran at the same load.
 1. **tree-sitter is fast enough.** Both sides of PR 191 (443 files with a grammar, 12.0 MB) took
    5.1 s on one thread, a file 5 ms at p50, 45 ms at p95 and 297 ms at worst. highlight.js takes
    0.62 MB/s on the same files and host, tree-sitter 2.3 MB/s: 3.8 times faster.
-2. **It can replace highlight.js, but not with the grammars' queries as shipped.** beghu needs
-   its own query file per language, started from the grammar's. The shipped ones disagree on
-   which pattern wins on a node, and three faults showed up at once (below).
+2. **It can replace highlight.js, with a query file per language that beghu keeps.** The grammars
+   parse well. Their bundled highlight queries are written for consumers with different
+   conventions, so three samples came out wrong in `tree-sitter-highlight` (below). Neovim and
+   Helix keep their own queries too. beghu's start from the grammars' MIT ones.
 3. **A cap is still needed, for memory and for the worst cases, not for speed.** Peak memory
    is 50 times the file's size or more, and the query step took 21 s on 100 KB of nested brackets.
-   Proposed: files over 2 MB stay plain, and each file gets 1 s for parsing and querying
-   together, after which it stays plain.
+   Proposed here: 2 MB, and 1 s for parsing and querying together. Both were doubled in #254.
 4. **Coverage is 92% of changed lines** and 88% of changed text files across the organization's
    repos, with 19 grammars.
 5. **Posts' code blocks can move to the same kinds**, so highlight.js leaves the browser.
 6. **The costs are** about 29 MB of binary, 28 crates that cargo-vet hasn't seen, and about
-   10,000 lines of hand-written C scanners parsing untrusted files inside the server.
+   10,000 lines of hand-written C scanners parsing untrusted files inside the server. Mesquite
+   removes the C and halves the binary.
 
 ## Speed
 
@@ -124,14 +131,16 @@ The seven of `web/src/md/tokens.stylex.ts` are enough. Capture names map by thei
 | `type` | `type`, `module`, `namespace` |
 | none | `embedded`, `punctuation`, `operator`, `variable`, `spell` (ignored, not "none") |
 
-**Faults in the shipped queries**, each fixed in the harness:
+**Where the bundled queries don't fit `tree-sitter-highlight`** (0.27.3), each fixed in the harness
+and confirmed on one-line samples:
 - **Which pattern wins differs.** `tree-sitter-highlight` takes the last pattern on a node.
   Go's query is written for the first, so under that rule function names go plain. TypeScript's
   patterns must also come after JavaScript's.
 - **JSON keys come out as strings**, since `(string)` follows the key pattern.
-- **SQL comments go plain**, since they are captured `@comment @spell`.
+- **SQL comments go plain**, since they are captured `@comment @spell`. `@spell` is an editor's
+  mark for spellchecking, which the library takes for one more colour name.
 
-TSX function names still go plain in a sample, so expect more. Each query file wants a test with
+A TSX component's name comes out as a type instead of a function in a sample, so expect more. Each query file wants a test with
 a sample of its language.
 
 **Against highlight.js**, the share of non-blank characters of PR 191's new files with the same
@@ -216,3 +225,60 @@ The harness is in a scratch directory, not the repo.
 5. **Hostile inputs** are made up: repeated real code, random characters, repeated brackets.
 6. **Counts.** `gh api graphql` over the organization's repos: extensions, changed lines and
    fence labels only.
+
+## Alternatives
+
+Measured on 2026-12-28 and 29, on PR 191's two sides, one thread, best of 3, on a loaded host (load
+20 to 79 on 32 cores). Each row's C tree-sitter figure is from the same runs. "Reviewer" marks what
+only a second, independent agent measured.
+
+| | Whole PR | C tree-sitter beside it | Slowest file | Harness binary | C or `unsafe` |
+|---|---|---|---|---|---|
+| Mesquite 0.26.1 | 5.2 s | 6.5 s | 0.26 s | 15 MB | none |
+| rubricator 0.7.0 | 0.36 s | 7.2 s | 28 ms | 1.6 MB | none |
+| syntect 5.3, `fancy-regex` | 116 s | 6.0 s | 4.3 s | 5 MB | no C; `unsafe` not checked |
+| syntect 5.3, Oniguruma | 26 s | 6.0 s | 1.1 s | 3 MB | C |
+
+- **Mesquite is the owner's pick (#254).** It keeps a syntax tree, which code folding can use later.
+  - **Same result as C:** of 306 new-side files compared, 289 came out with identical colours. The
+    other 17 are SQL, where it ships grammar 0.3.11 against 0.3.13.
+  - **Every crate has `forbid(unsafe_code)`**, with no build scripts. Outside the project it needs only
+    `regex` and `streaming-iterator`. `cargo deny`'s advisories, bans and sources pass with
+    beghu's `deny.toml`. cargo-vet isn't tried.
+  - **It follows tree-sitter 0.25's Rust API**, so going back to the C one is cheap.
+  - **It has no Dockerfile grammar**, so those files stay plain (90 of the 10,001 counted above).
+  - **The risk is upkeep:** the repo dates from October 2026, with one committing account.
+- **rubricator** (Pygments' lexers compiled to Rust) is about 20 times faster and was the simplest
+  choice for colour alone. It has no tree, needs a fix for apostrophes in JSX text, and dates from
+  9 December 2026.
+- **syntect** is too slow without its C engine, worst on TypeScript (0.03 MB/s). It also brings
+  `bincode` 1.x, unmaintained (RUSTSEC-2025-0141).
+- **Porting only the C scanners to Rust** would leave the runtime and the generated parsers in C.
+- **Helix's queries** load on 18 of 21 grammars and fix the three samples, but are MPL-2.0, which the
+  owner doesn't want in the repo.
+- **Others the reviewer looked at:** limn-hl and colorfulcode (fast lexers), giallo and zalo
+  (EUPL-1.2), nishiki, lipan-syntax and ada-parse.
+
+**Folding:** walking the trees of 441 files for named blocks of 3 lines or more found 54,522 ranges
+in 0.17 s, on top of parsing. Which kinds of node fold is still to choose for each language.
+
+## The limits, decided
+
+Mesquite, one file at a time, no limit, one run on the loaded host:
+
+| Input | 2 MB: parse + query | 2 MB: peak memory | 4 MB: parse + query | 4 MB: peak memory |
+|---|---|---|---|---|
+| Rust | 1.6 s | 107 MB | 3.4 s | 202 MB |
+| TypeScript | 1.8 s | 98 MB | 4.3 s | 184 MB |
+| JSON | 2.2 s | 139 MB | 4.1 s | 254 MB |
+| SQL | 3.2 s | 227 MB | 6.5 s | 431 MB |
+
+- **4 MB and 2 s a file**, twice what was first proposed. The deadline is one for both steps.
+- **On a host this busy the deadline decides**, from about 2 MB up. The 4 MB cap bounds memory.
+- **Neither matters for real files so far:** of 1,482 file versions in 61 PRs, none is over 2 MB and
+  the largest is 1.4 MB.
+- **Large files are parsed one at a time**, so the peak doesn't add up.
+- **Colouring needs a fixed, small number of threads.** A small file can use its whole deadline too
+  (100 KB of nested brackets does), so a PR of hundreds of them would otherwise take every core.
+- **The deadline is checked between steps**, and overran by up to 0.3 s in the hostile inputs.
+- **A line over 2,000 characters still gets no runs.** That limit is for drawing in the browser.
