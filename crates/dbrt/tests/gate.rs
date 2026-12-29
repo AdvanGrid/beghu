@@ -54,6 +54,30 @@ static V2_REBUILD: [Migration; 2] = [
     ),
 ];
 
+/// Two rebuilds away from V1, each keeping a table, with a change to a kept one after them.
+static V4_KEEPS: [Migration; 5] = [
+    INIT,
+    m(
+        2,
+        "mine",
+        Kind::InPlace,
+        "CREATE TABLE mine (id INTEGER PRIMARY KEY, body TEXT NOT NULL, old TEXT);",
+    ),
+    m(
+        3,
+        "refetch",
+        Kind::Rebuild,
+        "-- What only the person knows.\n-- keep: mine\nALTER TABLE notes ADD COLUMN refetched INTEGER;\nALTER TABLE mine DROP COLUMN old;",
+    ),
+    m(4, "again", Kind::Rebuild, "CREATE TABLE other (n INTEGER);"),
+    m(
+        5,
+        "shout",
+        Kind::InPlace,
+        "ALTER TABLE mine ADD COLUMN loud INTEGER NOT NULL DEFAULT 1; UPDATE mine SET body = upper(body);",
+    ),
+];
+
 const ACCT: i64 = 42;
 
 /// A v1 mirror for `ACCT` holding two notes with the same body.
@@ -265,4 +289,52 @@ async fn a_rebuild_migration_replaces_the_mirror_with_an_empty_one_to_import() {
         Notice::NeedsImport { account: ACCT, .. }
     ));
     assert_eq!(file_version(&v2.path(ACCT)).unwrap(), Some(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_keeps_the_rows_of_the_tables_it_names_and_only_those() {
+    let dir = tempfile::tempdir().unwrap();
+    let v2 = Mirrors::new(dir.path(), &V4_KEEPS[..2], Config::default());
+    v2.write(ACCT, Caller::Webhook, |c| {
+        c.execute_batch(
+            "INSERT INTO notes (body) VALUES ('gone'); INSERT INTO mine VALUES (7, 'kept', 'x'), (9, 'too', NULL);",
+        )
+    })
+    .await
+    .unwrap();
+    drop(v2);
+
+    let now = Mirrors::new(dir.path(), &V4_KEEPS, Config::default());
+    let mut notices = now.notices();
+    let (notes, mine) = now
+        .read(ACCT, Caller::Request, |c| {
+            let mine: Vec<(i64, String, i64)> = c
+                .prepare("SELECT id, body, loud FROM mine ORDER BY id")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?;
+            Ok((count(c, "SELECT count(*) FROM notes")?, mine))
+        })
+        .await
+        .unwrap();
+    assert_eq!(notes, 0, "a table no rebuild names comes from GitHub again");
+    // The migration after the rebuilds ran on the kept rows.
+    assert_eq!(mine, [(7, "KEPT".into(), 1), (9, "TOO".into(), 1)]);
+    assert!(matches!(
+        notices.recv().await.unwrap(),
+        Notice::NeedsImport { account: ACCT, .. }
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_of_a_file_from_before_the_kept_table_starts_it_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    v1_mirror(dir.path()).await;
+    let now = Mirrors::new(dir.path(), &V4_KEEPS, Config::default());
+    let mine = now
+        .read(ACCT, Caller::Request, |c| {
+            count(c, "SELECT count(*) FROM mine")
+        })
+        .await
+        .unwrap();
+    assert_eq!(mine, 0);
 }

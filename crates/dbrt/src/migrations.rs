@@ -11,7 +11,9 @@ pub enum Kind {
     /// Runs on the existing file.
     InPlace,
     /// Mirrors only (`NNNN_name.rebuild.sql`): the change needs data the mirror doesn't hold, so
-    /// a mirror behind it is replaced by an empty one and re-imported.
+    /// a mirror behind it is replaced by an empty one and re-imported. The tables it names on a
+    /// `-- keep: table, table` line hold what GitHub can't give back: the new database gets their
+    /// rows ([`Migration::keeps`]). Repo stores rebuild so too, and are read again.
     Rebuild,
 }
 
@@ -21,6 +23,22 @@ pub struct Migration {
     pub name: &'static str,
     pub kind: Kind,
     pub sql: &'static str,
+}
+
+impl Migration {
+    /// The tables a rebuild keeps, from its `-- keep: table, table` lines (`sqlcheck` checks them
+    /// at build time).
+    pub fn keeps(&self) -> impl Iterator<Item = &'static str> + use<> {
+        let sql = match self.kind {
+            Kind::Rebuild => self.sql,
+            Kind::InPlace => "",
+        };
+        sql.lines()
+            .filter_map(|l| l.strip_prefix("-- keep:"))
+            .flat_map(|l| l.split(','))
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+    }
 }
 
 /// What a mirror at version `file` (`None`: no file) needs to reach the end of `migs`.
@@ -160,21 +178,68 @@ pub fn migrate_in_place(
     Ok(())
 }
 
-/// An empty mirror at the build's version, built beside `path` and renamed over it, so a crash
-/// leaves either the old file or the new one. Every connection to `path` must be closed first.
+/// A database at the build's version, built beside `path` and renamed over it, so a crash leaves
+/// either the old file or the new one. Every connection to `path` must be closed first.
+///
+/// It's empty but for the tables the pending rebuilds keep ([`Migration::keeps`]), which get the
+/// rows of the file it replaces. The rows go in as the last of those rebuilds leaves the schema, in
+/// the columns both have, and the migrations after it run on them.
 pub fn create_fresh(path: &Path, migs: &[Migration]) -> Result<(), crate::Error> {
+    create(path, migs, false)
+}
+
+/// [`create_fresh`], with `auto_vacuum = INCREMENTAL` when `vacuums`: only a new file can be given
+/// it.
+pub(crate) fn create(path: &Path, migs: &[Migration], vacuums: bool) -> Result<(), crate::Error> {
     let tmp = PathBuf::from(format!("{}.new", path.display()));
     for f in [tmp.clone(), suffixed(&tmp, "-wal"), suffixed(&tmp, "-shm")] {
         let _ = std::fs::remove_file(f);
     }
+    // A file with no schema of ours (0) has nothing to keep.
+    let from = match path.exists() {
+        true => user_version(&Connection::open(path)?)? as usize,
+        false => 0,
+    };
+    let pending = match from {
+        0 => &[],
+        v => migs.get(v..).unwrap_or(&[]),
+    };
+    let kept: std::collections::BTreeSet<&str> =
+        pending.iter().flat_map(Migration::keeps).collect();
+    // Up to the last pending rebuild, then the rows, then the rest.
+    let split = match kept.is_empty() {
+        true => migs.len(),
+        false => migs
+            .iter()
+            .rposition(|m| m.kind == Kind::Rebuild)
+            .map_or(migs.len(), |i| i + 1),
+    };
     let mut c = Connection::open(&tmp)?;
+    if vacuums {
+        c.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+    }
     c.pragma_update(None, "journal_mode", "WAL")?;
+    // A kept row may point at one GitHub gives back only once it's read again.
+    c.pragma_update(None, "foreign_keys", false)?;
+    let attached = !kept.is_empty();
+    if attached {
+        c.execute("ATTACH DATABASE ?1 AS old", [path.to_string_lossy()])?;
+    }
     let tx = c.transaction()?;
-    for m in migs {
+    for m in &migs[..split] {
+        tx.execute_batch(m.sql)?;
+    }
+    for table in kept {
+        copy_rows(&tx, table)?;
+    }
+    for m in &migs[split..] {
         tx.execute_batch(m.sql)?;
     }
     tx.pragma_update(None, "user_version", migs.len() as u32)?;
     tx.commit()?;
+    if attached {
+        c.execute_batch("DETACH DATABASE old")?;
+    }
     // Fold the WAL into the file so the rename moves everything.
     c.pragma_update(None, "wal_checkpoint", "TRUNCATE")?;
     drop(c);
@@ -184,6 +249,29 @@ pub fn create_fresh(path: &Path, migs: &[Migration]) -> Result<(), crate::Error>
     }
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+/// Every row of `old`'s `table`, in the columns both files have. Nothing when the old file is from
+/// before the table.
+fn copy_rows(c: &Connection, table: &str) -> rusqlite::Result<()> {
+    let columns = |db: &str| -> rusqlite::Result<Vec<String>> {
+        c.prepare("SELECT name FROM pragma_table_info(?1, ?2)")?
+            .query_map([table, db], |r| r.get(0))?
+            .collect()
+    };
+    let (new, old) = (columns("main")?, columns("old")?);
+    let both: Vec<String> = new
+        .into_iter()
+        .filter(|n| old.contains(n))
+        .map(|n| format!("\"{n}\""))
+        .collect();
+    if both.is_empty() {
+        return Ok(());
+    }
+    let list = both.join(", ");
+    c.execute_batch(&format!(
+        "INSERT INTO main.\"{table}\" ({list}) SELECT {list} FROM old.\"{table}\""
+    ))
 }
 
 #[derive(Debug, PartialEq, Eq)]
