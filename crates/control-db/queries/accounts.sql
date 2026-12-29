@@ -14,6 +14,10 @@ FROM accounts a
 LEFT JOIN preferences p ON p.github_user_id = a.github_user_id
 WHERE a.github_user_id = :github_user_id;
 
+-- How many accounts there are, whatever their status.
+-- name: account_count :one
+SELECT count(*) AS "accounts!: i64" FROM accounts;
+
 -- Accounts that must sign in again, or are dormant: their mirrors are deleted at startup.
 -- name: accounts_without_mirrors :many
 SELECT a.github_user_id FROM accounts a WHERE a.status <> 'active' ORDER BY a.github_user_id;

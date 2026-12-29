@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub use mirror_db::Config as MirrorsConfig;
+pub use repo_db::Config as RepoStoresConfig;
 
 pub struct Config {
     /// `BEGHU_BUILD_ID`: the git SHA in production.
@@ -15,7 +16,7 @@ pub struct Config {
     /// the OAuth callback.
     pub public_url: String,
     /// `BEGHU_DATA_DIR`: the volume, on block storage. Holds `control.db`, `backups/`,
-    /// `mirrors/`, `analyses/`, and with a web build `assets/` and `builds/`.
+    /// `mirrors/`, `repos/`, `analyses/`, and with a web build `assets/` and `builds/`.
     pub data_dir: PathBuf,
     /// `BEGHU_TOKEN_KEY`: the HKDF master key (base64, at least 32 bytes).
     pub token_key: Vec<u8>,
@@ -27,6 +28,8 @@ pub struct Config {
     /// serves the app.
     pub web_dir: Option<PathBuf>,
     pub mirrors: MirrorsConfig,
+    /// The repo stores: PRs' files and commits, read ahead (`repo_store/`).
+    pub repo_store: RepoStoreConfig,
     /// `BEGHU_ANALYSIS_DIR`: the agent's tools, `validate.mjs` and `merge.mjs`, built from this
     /// server's own commit (`crates/analysis-wasm/build.sh`; the image has them in
     /// `/app/analysis`, and `./dev-ctl` builds them into `target/analysis-tools`). An analysis
@@ -113,6 +116,39 @@ pub struct Config {
     /// told (`x-beghu-scan-steps`), and the log names the statements, for the perf harness. Off
     /// by default.
     pub scan_steps: bool,
+}
+
+/// The repo stores' schedules (`repo_store/`).
+#[derive(Clone, Debug)]
+pub struct RepoStoreConfig {
+    /// The files: how many connections all of them have open at once, and how a migration waits.
+    pub files: RepoStoresConfig,
+    /// Whether PRs are read before anyone selects them: after an import, a push, a new base
+    /// branch, and at startup and hourly for what the store is missing. Always, in a deploy;
+    /// tests about something else leave it out, so only their own calls reach GitHub.
+    pub read_ahead: bool,
+    /// The waits between the attempts at reading a PR (1, 2, 4 and 8 s: five attempts). GitHub's
+    /// `Retry-After` may make one longer.
+    pub retry_waits: Vec<Duration>,
+    /// While reading ahead waits for the quota, how often `/rate_limit` is asked (a minute).
+    pub quota_check_every: Duration,
+    /// How often each store is pruned, and what it's missing looked for (an hour).
+    pub tend_every: Duration,
+    /// How long a closed PR's rows stay after it closed, or was last selected (a day).
+    pub closed_kept_for: Duration,
+}
+
+impl Default for RepoStoreConfig {
+    fn default() -> Self {
+        RepoStoreConfig {
+            files: RepoStoresConfig::default(),
+            read_ahead: true,
+            retry_waits: [1, 2, 4, 8].map(Duration::from_secs).to_vec(),
+            quota_check_every: Duration::from_secs(60),
+            tend_every: Duration::from_secs(60 * 60),
+            closed_kept_for: Duration::from_secs(24 * 60 * 60),
+        }
+    }
 }
 
 /// How long an analysis run lives.
@@ -438,6 +474,7 @@ impl Config {
             },
             web_dir: std::env::var("BEGHU_WEB_DIR").ok().map(PathBuf::from),
             mirrors: MirrorsConfig::from_env()?,
+            repo_store: RepoStoreConfig::default(),
             analysis_tools: std::env::var("BEGHU_ANALYSIS_DIR").ok().map(PathBuf::from),
             analysis_chain: &analysis::CHAIN,
             runs: RunLifetimes::default(),
@@ -490,6 +527,11 @@ impl Config {
 
     pub fn mirrors_dir(&self) -> PathBuf {
         self.data_dir.join("mirrors")
+    }
+
+    /// The repo stores, as `repos/<repo id>.db`. `./dev-ctl` names it too (`REPO_STORES`).
+    pub fn repos_dir(&self) -> PathBuf {
+        self.data_dir.join("repos")
     }
 
     /// Each account's `analyses.db`, as `analyses/<github user id>.db`: beside the mirrors, not

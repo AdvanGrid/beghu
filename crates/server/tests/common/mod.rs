@@ -508,6 +508,12 @@ impl Stack {
             },
             web_dir: Some(self.web.clone()),
             mirrors: mirror_db_config(),
+            // PRs aren't read ahead, so a test about something else counts and holds up only its
+            // own calls to GitHub. Tests about reading ahead turn it on (tests/repo_store.rs).
+            repo_store: beghu_server::RepoStoreConfig {
+                read_ahead: false,
+                ..beghu_server::RepoStoreConfig::default()
+            },
             analysis_tools: Some(self.web.join("analysis-tools")),
             analysis_chain: &analysis::CHAIN,
             runs: beghu_server::RunLifetimes::default(),

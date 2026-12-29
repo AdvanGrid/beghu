@@ -31,6 +31,12 @@
 //!   minute), its "N behind" was counted, or an upload was accepted, when `analysis` names the
 //!   PR's new analysis (`analyses/`). The PR panel reads the PR's detail again; an open
 //!   PR view compares the ID with its own.
+//! - `pull` (`{"repo":…,"number":…,"parts":[…]}`): what beghu keeps of a PR's code changed
+//!   (`repo_store/`): its `head` (its totals and file list) or its `commits`. At most one a second
+//!   per PR. A tab with that PR open reads those parts again.
+//! - `fetch` (`{"repo":…,"number":…,"path"?:…,"attempt":…,"of":…,"wait":…}`): GitHub failed a read
+//!   of a PR the account has selected, and attempt `attempt` of `of` comes in `wait` seconds;
+//!   `null` once the last one failed. `path` is the file it's for, when it's for one.
 //! - A heartbeat comment every 15 s keeps the connection alive through the edge.
 //! - An open stream is its account's use: it moves `last_active_at` hourly, so an account with a
 //!   tab open never goes dormant (accounts.rs).
@@ -85,6 +91,41 @@ pub enum Push {
     Roles,
     /// A PR's analysis run or analysis changed (`analyses/`).
     Analysis(StreamAnalysis),
+    /// What beghu keeps of a PR's code changed (`repo_store/`).
+    Pull(StreamPull),
+    /// GitHub failed a read of a PR the account has selected.
+    Fetch(StreamFetch),
+}
+
+/// The `pull` event's data.
+#[derive(Serialize, TS, Debug, Clone, PartialEq)]
+#[ts(export)]
+pub struct StreamPull {
+    /// `owner/name`.
+    pub repo: String,
+    pub number: i64,
+    /// What changed: `head` (the totals and the file list), `commits`.
+    pub parts: Vec<String>,
+}
+
+/// The `fetch` event's data.
+#[derive(Serialize, TS, Debug, Clone, PartialEq)]
+#[ts(export)]
+pub struct StreamFetch {
+    /// `owner/name`.
+    pub repo: String,
+    pub number: i64,
+    /// The file being read, when it's one file's read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
+    /// The attempt that comes next, from 2; the last one, once it failed too.
+    pub attempt: u32,
+    /// How many attempts there are.
+    pub of: u32,
+    /// How many seconds until it; `null` once none is left.
+    #[ts(type = "number | null")]
+    pub wait: Option<u64>,
 }
 
 /// The `analysis` event's data.
@@ -332,6 +373,12 @@ fn event(push: &Push) -> Event {
         Push::Analysis(a) => Event::default()
             .event("analysis")
             .data(serde_json::to_string(a).expect("plain struct")),
+        Push::Pull(p) => Event::default()
+            .event("pull")
+            .data(serde_json::to_string(p).expect("plain struct")),
+        Push::Fetch(f) => Event::default()
+            .event("fetch")
+            .data(serde_json::to_string(f).expect("plain struct")),
         // Sent through `status_event`, which reads the sync state.
         Push::Status(_) | Push::Sync => Event::default().event("status").data("{}"),
         Push::Switched(sw) => Event::default()
