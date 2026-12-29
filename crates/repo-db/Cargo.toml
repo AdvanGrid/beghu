@@ -1,0 +1,17 @@
+[package]
+name = "repo-db"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "The repo store (`repos/<repo id>.db`): what the installation's token reads of a repo's PRs, shared by every account that syncs the repo. Its migrations, its checked named queries, and `RepoStores`, which opens each repo's file on first use."
+
+[dependencies]
+rusqlite = { workspace = true }
+dbrt = { workspace = true }
+tokio = { workspace = true }
+
+[build-dependencies]
+sqlcheck = { workspace = true }
+
+[lints]
+workspace = true

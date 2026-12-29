@@ -13,6 +13,7 @@ members = [
   "crates/analysis",
   "crates/analysis-wasm",
   "crates/analysis-db",
+  "crates/repo-db",
   "crates/analysis-fixtures",
   "crates/cli",
   "perf/fixture",
@@ -41,6 +42,7 @@ mirror-db = { path = "crates/mirror-db" }
 control-db = { path = "crates/control-db" }
 fake-db = { path = "crates/fake-db" }
 analysis-db = { path = "crates/analysis-db" }
+repo-db = { path = "crates/repo-db" }
 fixture = { path = "perf/fixture" }
 
 # SQLite's C at -O0 makes debug tests and fixture generation several times slower.
@@ -68,7 +70,7 @@ opt-level = 3
 
 [workspace.lints.clippy]
 # SQL lives only in the database crates (sqlcheck, dbrt, mirror-db, control-db, fake-db,
-# analysis-db).
+# analysis-db, repo-db).
 # Everywhere else calls the functions they generate. Those crates opt out with
 # `#![allow(clippy::disallowed_methods)]`.
 disallowed_methods = "deny"
