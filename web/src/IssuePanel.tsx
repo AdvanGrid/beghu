@@ -789,11 +789,11 @@ function Body(props: {
     look();
     return () => watch.disconnect();
   });
-  // What had the focus here went with what it was in (a PR's tab, another PR's, a row a push took):
-  // the focus is the panel's then, not the page's, so its keys still work.
+  // On a PR, what had the focus here went with what it was in (its tab, another PR's, a row a push
+  // took): the focus is the panel's then, not the page's, so its keys still work.
   let focusedIn: HTMLElement | undefined;
   const keepFocus = () => {
-    if (!focusedIn || focusedIn.isConnected) return;
+    if (!untrack(isPr) || !focusedIn || focusedIn.isConnected) return;
     focusedIn = undefined;
     if (document.activeElement === document.body) scroller.focus({ preventScroll: true });
   };
