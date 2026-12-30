@@ -14,6 +14,7 @@ import { cantReach, connectLive, githubDown, reconnecting } from "./live";
 import { createNote, leaving, overlay } from "./overlay";
 import { focusOf, modeOf } from "./query";
 import { ChunkFailed } from "./router";
+import { watchSelecting, wentTo } from "./selecting";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { unsavedText } from "./unsaved";
 import { colors, fonts, media } from "./tokens.stylex";
@@ -47,6 +48,9 @@ export function Root(props: { children?: Element }) {
   newBuildOnNavigate();
   const location = useLocation();
   const open = () => atOfPath(location.pathname) !== undefined;
+  // Opening a PR, or its view, selects it (selecting.ts).
+  watchSelecting();
+  createEffect(() => location.pathname, wentTo);
   // Another view (its query string, with an issue open or not) or leaving the issue for the
   // list's own path forgets the detail a hover remembered; opening an issue uses it up
   // (IssuePanel.tsx).

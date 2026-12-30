@@ -1,13 +1,17 @@
 // What only a PR's panel shows (its own chunk, loaded when a PR opens, or when the pointer reaches a
 // PR's row): the status badge (Open, Draft, Merged, Closed), `head → base` with the review chip,
 // "Open on GitHub" as the primary action, and the link out to reviews and diff comments over the
-// thread, and the Analyse button for the PR view's analysis runs (Analyse.tsx). A PR is read-only
+// thread, the line of what it changes ("12 files +340 −58 · 5 commits", which beghu reads ahead of
+// time, and what it says while GitHub hasn't answered), and the Analyse button for the PR view's analysis runs (Analyse.tsx). A PR is read-only
 // in beghu: its panel offers no writes to GitHub.
 import * as stylex from "@stylexjs/stylex";
-import { Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
+import type { At } from "./at";
 import { PR_LABEL, PrIcon, ReviewChip } from "./bits";
 import type { PrStatus } from "./bindings/PrStatus";
 import type { PullDetail } from "./bindings/PullDetail";
+import type { PullSection } from "./bindings/PullSection";
+import { fetchOf, selectPull } from "./selecting";
 import { colors, fonts } from "./tokens.stylex";
 
 export { AnalyseButton } from "./Analyse";
@@ -47,6 +51,69 @@ export function PullBranches(props: { pr: PullDetail }) {
         {props.pr.base ?? "?"}
       </span>
       <Show when={props.pr.review}>{(r) => <ReviewChip review={r()} />}</Show>
+    </div>
+  );
+}
+
+const many = (n: number, one: string) => `${n.toLocaleString("en")} ${one}${n === 1 ? "" : "s"}`;
+
+/** Longer than beghu's own waits between attempts (1, 2, 4 and 8 s): GitHub said how long. */
+const GITHUB_SAID_S = 8;
+
+/**
+ * Under the branches: what the PR changes, on a row that keeps its height whatever it says. While
+ * beghu has nothing yet it says it's reading; behind a push, that it's updating, beside what was
+ * there before the push; and while GitHub fails those reads, when the next attempt comes.
+ */
+export function PullFacts(props: { pull: PullSection | null; at: At }) {
+  const failing = () => fetchOf(props.at);
+  /** The seconds left of a wait GitHub asked for. */
+  const [left, setLeft] = createSignal(0);
+  createEffect(
+    () => {
+      const f = failing();
+      return f && f.wait > GITHUB_SAID_S ? f.at : undefined;
+    },
+    (at) => {
+      if (at === undefined) return;
+      const tick = () => setLeft(Math.max(0, Math.ceil((at - performance.now()) / 1000)));
+      tick();
+      const every = setInterval(tick, 1000);
+      return () => clearInterval(every);
+    },
+  );
+  const waiting = createMemo(() => {
+    const f = failing();
+    if (f?.at === undefined) return props.pull ? "Updating from GitHub…" : "Reading from GitHub…";
+    if (f.wait > GITHUB_SAID_S && left() > 0) return `GitHub asked beghu to slow down, retrying in ${left()} s`;
+    return `GitHub is slow to answer, retrying (${f.attempt} of ${f.of})`;
+  });
+  const gaveUp = () => {
+    const f = failing();
+    return f !== undefined && f.at === undefined;
+  };
+  return (
+    <div {...stylex.attrs(s.facts)} data-perf="pull-facts">
+      <Show when={props.pull}>
+        {(p) => (
+          <span {...stylex.attrs(s.totals)} data-perf="pull-totals">
+            {many(p().files, "file")} <span {...stylex.attrs(s.added)}>+{p().additions.toLocaleString("en")}</span>{" "}
+            <span {...stylex.attrs(s.deleted)}>−{p().deletions.toLocaleString("en")}</span> · {many(p().commits, "commit")}
+          </span>
+        )}
+      </Show>
+      <span role="status" {...stylex.attrs(s.waiting)} data-perf="pull-waiting">
+        <Show when={!props.pull || props.pull.updating}>
+          <Show when={gaveUp()} fallback={waiting()}>
+            Couldn't read it from GitHub
+          </Show>
+        </Show>
+      </span>
+      <Show when={(!props.pull || props.pull.updating) && gaveUp()}>
+        <button type="button" {...stylex.attrs(s.retry)} data-perf="pull-retry" onClick={() => selectPull(props.at, true)}>
+          Retry
+        </button>
+      </Show>
     </div>
   );
 }
@@ -118,6 +185,50 @@ const s = stylex.create({
   into: {
     color: colors.muted,
     flexShrink: 0,
+  },
+  facts: {
+    gap: 8,
+    paddingInline: 16,
+    alignItems: "center",
+    boxSizing: "border-box",
+    color: colors.muted,
+    display: "flex",
+    fontSize: 12,
+    fontVariantNumeric: "tabular-nums",
+    lineHeight: "18px",
+    whiteSpace: "nowrap",
+    height: 28,
+    paddingBottom: 10,
+  },
+  totals: {
+    color: colors.fg,
+    flexShrink: 0,
+  },
+  added: {
+    color: colors.open,
+  },
+  deleted: {
+    color: colors.danger,
+  },
+  waiting: {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    minWidth: 0,
+  },
+  retry: {
+    padding: 0,
+    borderWidth: 0,
+    textDecoration: {
+      default: "none",
+      ":hover": "underline",
+    },
+    backgroundColor: "transparent",
+    color: colors.accent,
+    cursor: "pointer",
+    flexShrink: 0,
+    fontFamily: "inherit",
+    fontSize: 12,
+    lineHeight: "inherit",
   },
   elsewhere: {
     textDecoration: {

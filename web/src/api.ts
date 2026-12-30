@@ -785,8 +785,8 @@ export function forgetPushed(ids: readonly number[]): void {
 }
 
 /**
- * For an `analysis` push naming PR `number` of `repo` (`owner/name`): its run or analysis
- * changed, and nothing else did. Only its reads go, by id once the tab knows it, and by where.
+ * For an `analysis` or a `pull` push naming PR `number` of `repo` (`owner/name`): its run or
+ * analysis, or what beghu keeps of its code, changed, and nothing else did. Only its reads go, by id once the tab knows it, and by where.
  */
 export function forgetPull(repo: string, number: number): void {
   const [owner = "", name = ""] = repo.split("/");
