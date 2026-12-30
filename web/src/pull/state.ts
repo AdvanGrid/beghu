@@ -21,6 +21,11 @@ const [state, setState] = createSignal(now);
 /** PR `pr`'s state (its GitHub id). Reactive. */
 export const stateOf = (pr: number): State => (state().pr === pr ? state() : fresh(pr));
 
+/** The panel shows PR `pr`: what was done to the one before it is forgotten. */
+export function enter(pr: number): void {
+  if (now.pr !== pr) setState((now = fresh(pr)));
+}
+
 export function change(pr: number, to: Partial<State>): void {
   now = { ...(now.pr === pr ? now : fresh(pr)), ...to };
   setState(now);

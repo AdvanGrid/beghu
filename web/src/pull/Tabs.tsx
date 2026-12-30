@@ -18,7 +18,7 @@ import { PullFacts } from "./Facts";
 import { Files } from "./Files";
 import { hidesPull, showsPull } from "./lists";
 import { Cap, onGitHub, TabFailure, type Pull } from "./parts";
-import { change, openIn, stateOf } from "./state";
+import { change, enter, openIn, stateOf } from "./state";
 
 /** Each tab's name, and the key its cap shows: its letter if it has one. */
 const TABS: Record<PullTab, { name: string; key: Action }> = {
@@ -55,6 +55,7 @@ export function PullTabs(props: {
     setPullTab("brief");
   });
   touch("openOnGitHub", () => window.open(untrack(() => onGitHub(props.d)), "_blank", "noopener"));
+  createEffect(() => props.d.id, enter);
   createEffect(
     () => ({ at: { owner: props.d.owner, repo: props.d.repo, number: props.d.number }, digest: props.d.pull?.digest }),
     ({ at, digest }) => showsPull(at, digest),
