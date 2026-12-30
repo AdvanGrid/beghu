@@ -51,21 +51,22 @@ const viewOf = (page: Page) =>
     const st = (el as HTMLElement).style;
     return { x: Math.round(parseFloat(st.getPropertyValue("--tx"))), y: Math.round(parseFloat(st.getPropertyValue("--ty"))), z: Number(Number(st.getPropertyValue("--z")).toFixed(3)) };
   });
-/** Waits for the map's view to stop moving, and returns it: the same at two reads far enough
- * apart that a pan under way (300 ms) shows between them. */
+/** Waits for the map's view to stop moving, and returns it: the same at three reads far enough
+ * apart that a pan under way (300 ms), or one a slow host starts late, shows between them. */
 async function steadyView(page: Page) {
   // A tap's placement waits out the double tap it may begin (350 ms), then pans (300 ms).
   await page.waitForTimeout(450);
   let last = await viewOf(page);
+  let same = 0;
   await expect
     .poll(async () => {
       await page.waitForTimeout(150);
       const now = await viewOf(page);
-      const same = JSON.stringify(now) === JSON.stringify(last);
+      same = JSON.stringify(now) === JSON.stringify(last) ? same + 1 : 0;
       last = now;
       return same;
     }, { intervals: [0] })
-    .toBe(true);
+    .toBeGreaterThanOrEqual(2);
   return last;
 }
 const height = async (page: Page) => Number(await drawer(page).getAttribute("data-height"));

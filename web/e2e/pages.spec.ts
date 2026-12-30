@@ -71,11 +71,13 @@ for (const width of [390, 884, 1000]) {
       await list(page).evaluate((el) => (el.scrollTop = 680));
       await expect.poll(() => scrollTop(list(page))).toBe(680);
       // The rows around the scrolled place are drawn: the one near the list's middle, by its id.
-      const id = await page.evaluate(() => {
-        const box = document.querySelector('[data-perf="list-pane"] [role="listbox"]')!.getBoundingClientRect();
-        return document.elementFromPoint(box.x + 80, box.y + 300)?.closest<HTMLElement>('[data-perf="row"]')?.dataset.id;
-      });
-      expect(id).toBeTruthy();
+      const middle = () =>
+        page.evaluate(() => {
+          const box = document.querySelector('[data-perf="list-pane"] [role="listbox"]')!.getBoundingClientRect();
+          return document.elementFromPoint(box.x + 80, box.y + 300)?.closest<HTMLElement>('[data-perf="row"]')?.dataset.id;
+        });
+      await expect.poll(middle).toBeTruthy();
+      const id = await middle();
       const row = page.locator(`[data-perf="row"][data-id="${id}"]`);
       const at = await scrollTop(list(page));
       const before = await entries(page);
