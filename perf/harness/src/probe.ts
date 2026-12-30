@@ -18,6 +18,10 @@ export type Check =
   | { kind: "title"; id: number; text: string }
   | { kind: "detail"; id: number; comments: number }
   | { kind: "comment"; text: string }
+  /** PR `id` is on its Brief, all of it there: its size, description, folders and last commits. */
+  | { kind: "brief"; id: number }
+  /** The PR's panel shows `tab`, with its list's first row. */
+  | { kind: "tab"; tab: "brief" | "files" | "commits" }
   /** The PR view's canvas has drawn the analysis (`data-drawn`), with blocks on it. */
   | { kind: "drawing"; analysis?: string }
   /**
@@ -87,6 +91,14 @@ export function probe(initial: Check | null): void {
     },
     comment(c: { text: string }) {
       return [...document.querySelectorAll('[data-perf="comment"]')].some((el) => (el.textContent ?? "").includes(c.text));
+    },
+    brief(c: { id: number }) {
+      const d = document.querySelector(`[data-perf="detail"][data-id="${c.id}"]`);
+      return !!d && ["pull-totals", "description", "busy-folder", "last-commit"].every((part) => d.querySelector(`[data-perf="pull-panel"][data-tab="brief"] [data-perf="${part}"]`));
+    },
+    tab(c: { tab: "brief" | "files" | "commits" }) {
+      const row = { brief: "last-commit", files: "folder", commits: "commit" }[c.tab];
+      return !!document.querySelector(`[data-perf="pull-panel"][data-tab="${c.tab}"] [data-perf="${row}"]`);
     },
     drawing(c: { analysis?: string }) {
       const v = document.querySelector<HTMLElement>('[data-perf="canvas-viewport"][data-drawn]');

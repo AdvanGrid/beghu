@@ -368,6 +368,66 @@ async fn a_file_list_comes_by_folder_with_what_nobody_wrote_marked() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_detail_has_the_busiest_folders_and_the_last_commits() {
+    let s = start_with(ahead).await;
+    let b = tomsj(&s).await;
+    let pr = state_pr(&s, &b, ONE_COMMIT).await;
+    let p = until_read(&s, &b, &pr).await;
+    assert_eq!(p["last_commits"].as_array().unwrap().len(), 1);
+
+    let file = |path: &str, add: i64, del: i64| json!({ "filename": path, "status": "modified", "additions": add, "deletions": del });
+    let mut changed = vec![
+        file("a/one/x.rs", 1, 0),
+        file("a/two/x.rs", 2, 0),
+        file("a/three/x.rs", 3, 0),
+        file("b/four/x.rs", 1, 9),
+        file("b/five/x.rs", 11, 0),
+        file("b/six/x.rs", 5, 7),
+        // More lines than any, and nobody wrote them.
+        file("b/one/package-lock.json", 900, 40),
+        file("b/six/yarn.lock", 300, 0),
+        file("README.md", 40, 2),
+    ];
+    push(&s, &pr, json!({ "files": changed, "commits": 4 })).await;
+    let p = until_section(&s, &b, &pr, "the push", |p| p["files"] == 9).await;
+    let folder = |path: &str, files: i64, additions: i64, deletions: i64, written: i64| json!({ "path": path, "files": files, "additions": additions, "deletions": deletions, "written": written });
+    assert_eq!(
+        p["busiest"],
+        json!([
+            folder("", 1, 40, 2, 42),
+            folder("b/six", 2, 305, 7, 12),
+            folder("b/five", 1, 11, 0, 11),
+            folder("b/four", 1, 1, 9, 10),
+            folder("a/three", 1, 3, 0, 3),
+        ])
+    );
+    // The same folders the file list has, in its order.
+    let listed = folders(&s, &b, &pr, &p).await;
+    let paths = |of: &[Value]| -> Vec<Value> { of.iter().map(|f| f["path"].clone()).collect() };
+    assert_eq!(
+        paths(&listed)[..5],
+        paths(p["busiest"].as_array().unwrap())[..]
+    );
+
+    // The last three commits, newest first, each with its message's first line only.
+    let (_, all) = s.api(&mut b.clone(), &commits_at(&pr, &p)).await;
+    let newest: Vec<Value> = (all["commits"].as_array().unwrap().iter().rev().take(3))
+        .map(|c| json!({ "sha": c["sha"], "title": c["message"].as_str().unwrap().lines().next().unwrap(), "author": c["author"], "at": c["at"] }))
+        .collect();
+    assert_eq!(newest.len(), 3);
+    assert_eq!(newest[0]["sha"], p["head"]);
+    assert_eq!(p["last_commits"], json!(newest));
+
+    // A PR of many files keeps its folders from when it was read, and they're no different.
+    let before = p["busiest"].as_array().unwrap().clone();
+    changed.extend((0..60).map(|i| file(&format!("c/many/{i}.rs"), 1, 0)));
+    push(&s, &pr, json!({ "files": changed })).await;
+    let p = until_section(&s, &b, &pr, "the second push", |p| p["files"] == 69).await;
+    let many = folder("c/many", 60, 60, 0, 60);
+    assert_eq!(p["busiest"], json!([&[many], &before[..4]].concat()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_push_is_read_at_once_and_told_to_every_tab() {
     let s = start_with(ahead).await;
     let b = tomsj(&s).await;

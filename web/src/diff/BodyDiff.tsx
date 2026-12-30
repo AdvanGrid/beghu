@@ -8,7 +8,7 @@
 // digest's): the newer end stays on "current" if it was there, and otherwise each end keeps its
 // version by when it was made.
 //
-// A sticky header sits at the top of the post, under the detail's sticky title bar: the timeline
+// A sticky header sits at the top of the post, under the detail's sticky bars (`--detail-bars`: the title, a PR's tabs): the timeline
 // (a tick per version, oldest on the left, the range between the ends shaded, the older end red
 // and the newer green, a stepper for each end) and a row with the counts, the two versions, the
 // fold toggle and the change navigation. Under it the body renders block by block (diff/blocks.ts):
@@ -25,7 +25,6 @@ import type { Links } from "../md/links";
 import { Markdown } from "../md/Markdown";
 import { md as mdTone } from "../md/tokens.stylex";
 import { ago, fullDate } from "../time";
-import { detailBars } from "../layout.stylex";
 import { colors, fonts } from "../tokens.stylex";
 import { counts, diffBlocks, layout, type Line } from "./blocks";
 
@@ -469,7 +468,7 @@ const s = stylex.create({
     borderBottomStyle: "solid",
     borderBottomWidth: 1,
     marginBottom: 10,
-    top: detailBars.titleBar,
+    top: "var(--detail-bars)",
   },
   row: {
     gap: 6,

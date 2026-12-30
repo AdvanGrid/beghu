@@ -353,6 +353,9 @@ test("a PR's panel leaves the write keys out of the hint bar, and its write keys
   await page.keyboard.press("j");
   await expect(detail(page)).toBeVisible();
   await page.keyboard.press("o");
+  // Discussion has what an issue's panel has, to read.
+  await page.keyboard.press("5");
+  await expect(page.locator('[data-perf="closes"]')).toBeVisible();
   await expect(hints(page)).toHaveAttribute("data-area", "panel");
   await expect(hints(page)).toContainText("Next issue");
   await expect(hints(page)).not.toContainText("Comment");

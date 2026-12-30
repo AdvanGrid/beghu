@@ -6,6 +6,11 @@
 // list's preloads do, and a pointer resting on a link to a PR after 65 ms. A keyboard neighbour's
 // preload never does.
 //
+// A selected PR's file list loads too, once its detail is here (pull/lists.ts): a click on the
+// Files tab then finds it.
+//
+// `pullTab` is the tab a PR's panel shows, kept from PR to PR for the page's life.
+//
 // `fetchOf` is what beghu last said of a selected PR's read that GitHub is failing (a `fetch`
 // event, live.ts), until the PR's facts arrive (`pull`).
 import { createSignal, untrack } from "solid-js";
@@ -60,6 +65,30 @@ export function forgetFetch(repo?: string, number?: number): void {
   if (next.delete(keyOf(repo, number))) setFetching(next);
 }
 
+/** The tabs of a PR's panel, in order: a digit's key is the nth (keys.ts). */
+export const PULL_TABS = ["brief", "files", "checks", "commits", "discussion"] as const;
+export type PullTab = (typeof PULL_TABS)[number];
+
+const [pullTab, setPullTab] = createSignal<PullTab>("brief");
+export { pullTab, setPullTab };
+
+/** Where Discussion is to open: at a comment of a PR, or at the description. */
+export type Spotlight = { path: string; comment: number } | "body";
+let spotlight: Spotlight | undefined;
+
+/** Opens Discussion there. */
+export function openDiscussionAt(where: Spotlight): void {
+  spotlight = where;
+  setPullTab("discussion");
+}
+
+/** Where Discussion, opening now, was asked to; once. */
+export function takeSpotlight(): Spotlight | undefined {
+  const s = spotlight;
+  spotlight = undefined;
+  return s;
+}
+
 let last: { key: string; at: number } | undefined;
 
 /** Tells beghu the PR at `a` is selected; `again` whatever was sent of it before (Retry). */
@@ -76,6 +105,14 @@ export function selectPull(a: At, again = false): void {
   });
 }
 
+/** The PR at `path` is selected; its file list loads, if it's the panel that shows it. */
+function select(a: At, path: string): void {
+  selectPull(a);
+  if (path.endsWith("/view")) return;
+  // A list that doesn't load says so where it shows.
+  import("./Pull").then((m) => m.preloadFiles(a)).catch(() => undefined);
+}
+
 /** The PR a link or a page leads to: its own page, or its view. */
 const pullOf = (path: string): At | undefined => (path.includes("/pull/") ? atOfPath(path.replace(/\/view$/, "")) : undefined);
 
@@ -88,8 +125,8 @@ export function wentTo(path: string): void {
   clearTimeout(resting);
   const a = pullOf(path);
   if (!a || Number.isNaN(a.number)) return;
-  if (keyed) resting = setTimeout(selectPull, KEYS_REST_MS, a);
-  else selectPull(a);
+  if (keyed) resting = setTimeout(select, KEYS_REST_MS, a, path);
+  else select(a, path);
 }
 
 /** Watches the pointer and the keys, for the page's life. */
@@ -107,7 +144,7 @@ export function watchSelecting(): void {
       clearTimeout(hovering);
       if (e.pointerType === "touch" || !(link instanceof HTMLAnchorElement) || link.origin !== location.origin) return;
       const a = pullOf(link.pathname);
-      if (a) hovering = setTimeout(selectPull, HOVER_MS, a);
+      if (a) hovering = setTimeout(select, HOVER_MS, a, link.pathname);
     },
     { passive: true },
   );

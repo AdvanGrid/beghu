@@ -3,7 +3,7 @@
 -- name: pull :opt
 -- param: number i64
 SELECT head_sha, base_ref, file_count, additions, deletions, commit_count, files_digest,
-       commits_digest, closed_at, read_at
+       commits_digest, busiest, closed_at, read_at
 FROM pulls WHERE number = :number;
 
 -- Where every PR in the store stands, for the pass that finds what's missing or behind.
@@ -20,16 +20,18 @@ SELECT number, head_sha, base_ref, closed_at FROM pulls ORDER BY number;
 -- param: commit_count i64
 -- param: files_digest &str
 -- param: commits_digest &str
+-- param: busiest Option<&str>
 -- param: closed_at Option<i64>
 -- param: read_at i64
 INSERT INTO pulls (number, head_sha, base_ref, file_count, additions, deletions, commit_count,
-  files_digest, commits_digest, closed_at, read_at)
+  files_digest, commits_digest, busiest, closed_at, read_at)
 VALUES (:number, :head_sha, :base_ref, :file_count, :additions, :deletions, :commit_count,
-  :files_digest, :commits_digest, :closed_at, :read_at)
+  :files_digest, :commits_digest, :busiest, :closed_at, :read_at)
 ON CONFLICT (number) DO UPDATE SET head_sha = excluded.head_sha, base_ref = excluded.base_ref,
   file_count = excluded.file_count, additions = excluded.additions, deletions = excluded.deletions,
   commit_count = excluded.commit_count, files_digest = excluded.files_digest,
-  commits_digest = excluded.commits_digest, closed_at = excluded.closed_at, read_at = excluded.read_at;
+  commits_digest = excluded.commits_digest, busiest = excluded.busiest,
+  closed_at = excluded.closed_at, read_at = excluded.read_at;
 
 -- The PR closed (or, with NULL, is open again), with nothing about its code read.
 -- name: set_closed :exec
@@ -62,6 +64,13 @@ VALUES (:number, :position, :path, :previous_path, :status, :additions, :deletio
 -- param: number i64
 SELECT sha, message, author_name, author_login, authored_at
 FROM pull_commits WHERE number = :number ORDER BY position;
+
+-- The PR's last commits, newest first.
+-- name: last_commits :many
+-- param: number i64
+-- param: many i64
+SELECT sha, message, author_name, author_login, authored_at
+FROM pull_commits WHERE number = :number ORDER BY position DESC LIMIT :many;
 
 -- name: clear_commits :exec
 -- param: number i64

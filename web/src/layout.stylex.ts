@@ -35,8 +35,10 @@ export const colW = stylex.defineVars({
 
 /**
  * The issue detail's sticky title bar's height (IssuePanel.tsx): Diff mode's header sticks under
- * it (diff/BodyDiff.tsx), and turning Diff on scrolls the body's post to just under it.
+ * it (diff/BodyDiff.tsx), and turning Diff on scrolls the body's post to just under it. A PR's tabs
+ * (pull/Tabs.tsx, `tabBar` high) stick between the two.
  */
 export const detailBars = stylex.defineConsts({
   titleBar: 34,
+  tabBar: 36,
 });

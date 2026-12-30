@@ -18,6 +18,7 @@
 import * as stylex from "@stylexjs/stylex";
 import { issueState, STATE_LABEL } from "../bits";
 import { matchSpans, type Term } from "../highlight";
+import { openDiscussionAt } from "../selecting";
 import { colors, fonts } from "../tokens.stylex";
 import type { RefTarget } from "../bindings/RefTarget";
 import { WORD_ADDED, WORD_REMOVED, type Md, type MdAttrs, type MdNode } from "./ast";
@@ -277,7 +278,7 @@ function element(tag: string, a: MdAttrs, kids: MdNode[], at: Place, links: Link
             (after as HTMLElement).dataset.perf = "away";
           }
         }
-        if (comment !== undefined) toComment(e, comment);
+        if (comment !== undefined) toComment(e, href, comment);
       }
       break;
     }
@@ -426,7 +427,7 @@ function ref(a: MdAttrs, links: Links): HTMLElement | undefined {
   const e = el("a", [s.ref, stateTone[state]], icon(state, s.refIcon), link.label);
   e.setAttribute("href", link.href);
   e.setAttribute("noscroll", "");
-  if (typeof a.c === "number") toComment(e, a.c);
+  if (typeof a.c === "number") toComment(e, link.href, a.c);
   e.setAttribute("aria-description", `${link.target.title} · ${STATE_LABEL[state]}`);
   e.dataset.ref = state;
   REFS.set(e, { target: link.target, ref: `${a.o}/${a.r}#${a.n}` });
@@ -457,15 +458,20 @@ function mention(label: string, href: string): HTMLElement {
 
 /**
  * A link to a comment: when the comment is on the page (the open issue's, loaded), a click
- * scrolls to it instead of opening its issue.
+ * scrolls to it instead of opening its issue. A PR's opens the PR on Discussion, at the comment.
  */
-function toComment(a: HTMLElement, comment: number): void {
+function toComment(a: HTMLElement, href: string, comment: number): void {
   a.addEventListener("click", (ev) => {
     if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
     const shown = document.querySelector(`[data-comment-id="${comment}"]`);
-    // TODO: a comment not on the page (another issue's, or one on a page of the thread not
-    // loaded yet) opens its issue at the top; it could load the comment's page and scroll there.
-    if (!shown) return;
+    // TODO: an issue's comment that isn't on the page (another issue's, or one on a page of the
+    // thread not loaded yet) opens its issue at the top; it could load the comment's page and
+    // scroll there.
+    if (!shown) {
+      const path = new URL(href, location.href).pathname;
+      if (path.includes("/pull/")) openDiscussionAt({ path, comment });
+      return;
+    }
     ev.preventDefault();
     shown.scrollIntoView({ block: "start" });
   });

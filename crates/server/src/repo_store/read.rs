@@ -13,7 +13,7 @@
 //! that end so are read again in smaller ones. It lists 3,000 files at most, and the newest 250
 //! commits.
 
-use super::Failing;
+use super::{Failing, folders};
 use crate::App;
 use crate::github::{CallError, Fetched};
 use crate::installations::Scope;
@@ -235,6 +235,7 @@ async fn attempt_read(ask: Ask<'_>, facts: Option<Facts>) -> Result<bool, Failed
     }
     let (files, commits) = (files.items, commits.items);
     let (files_digest, commits_digest) = (files_digest(&files), commits_digest(&commits));
+    let busiest = folders::kept(files.iter().map(Listed::row).collect());
     let write = {
         let facts = facts.clone();
         move |tx: &repo_db::Transaction| {
@@ -249,6 +250,7 @@ async fn attempt_read(ask: Ask<'_>, facts: Option<Facts>) -> Result<bool, Failed
                 facts.commits,
                 &files_digest,
                 &commits_digest,
+                busiest.as_deref(),
                 facts.closed_at,
                 crate::now(),
             )?;
@@ -454,6 +456,20 @@ struct Listed {
     additions: i64,
     deletions: i64,
     sha: String,
+}
+
+impl Listed {
+    /// As it's read back from the store.
+    fn row(&self) -> q::FilesRow {
+        q::FilesRow {
+            path: self.filename.clone(),
+            previous_path: self.previous_filename.clone(),
+            status: self.status.clone(),
+            additions: self.additions,
+            deletions: self.deletions,
+            blob_sha: self.sha.clone(),
+        }
+    }
 }
 
 /// A list as GitHub gave it, and how it disagrees with the PR's totals, on the last attempt: on

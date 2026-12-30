@@ -36,6 +36,14 @@ _Avoid_: Repo mirror, PR cache, diff store
 Looking at a PR: opening it, or resting the pointer on it. beghu then reads it from GitHub ahead of every other and checks that its head is the one the repo store has. Unlike a selection (below), it's something the server is told.
 _Avoid_: Focusing a PR, activating a PR
 
+**Brief**:
+A PR panel's first tab: its size, description, busiest folders and last commits.
+_Avoid_: Overview, summary
+
+**Files**:
+A PR's changed files. In the panel, the tab that lists them by folder.
+_Avoid_: Code, Diff, Changes
+
 **Relationship**:
 A link between two issues: a sub-issue (parent/child), a dependency (blocked by / blocking), or "relates to" (symmetric, no direction).
 _Avoid_: Link, edge
@@ -113,7 +121,7 @@ A stand-in for GitHub used in local dev and CI. It keeps its own copy of the fix
 _Avoid_: Mock GitHub, GitHub stub, stand-in
 
 **Held change**:
-A layout change from a live update that waits while the user is in intent mode, so nothing moves under the pointer: a list's order changing (an issue moving, arriving or leaving), or the detail growing or shrinking (new comments, a body edit). It applies in reading mode, behind a shift cue and then animated. Changes to contents that don't move layout are never held, and neither is a change wholly off-screen: it applies at once and the reading position is kept.
+A layout change from a live update that waits while the user is in intent mode, so nothing moves under the pointer: a list's order changing (an issue moving, arriving or leaving), or the detail growing or shrinking (new comments, a body edit, a PR's files or commits after a push). It applies in reading mode, behind a shift cue and then animated. Changes to contents that don't move layout are never held, and neither is a change wholly off-screen: it applies at once and the reading position is kept.
 _Avoid_: Frozen order, pending reorder
 
 **Intent mode**:

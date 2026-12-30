@@ -1,11 +1,15 @@
 // The browser suite: full Chromium against the production build, each action timed from its
 // input event to the frame that shows the right outcome (probe.ts), with the right rows taken
 // from the API beforehand. Beside the timings it counts what a page load and each action cost:
-// the request depth of the first load (cold and warm), its bytes (gzip), the PR view's modules it
-// mustn't fetch (in any chunk, the entry's included) and the view's chunks' own bytes (gzip), the list fetches a load makes (the stream open's
+// the request depth of the first load (cold and warm), its bytes (gzip), the PR view's and panel's
+// modules it mustn't fetch (in any chunk, the entry's included) and their chunks' own bytes (gzip), the list fetches a load makes (the stream open's
 // reset refetches it: measured, with no exemption), the round trips of a filter and of opening
 // an issue, the refetch batches of a push, the rows rendered while
 // scrolling and the long tasks meanwhile.
+//
+// A PR's panel (#260), at PR 191's real commits: a click on its row to its Brief, its Commits
+// opened for the first time, each with the requests it waited for, and a switch between tabs it
+// has loaded.
 //
 // The PR view's canvas (#182), on the tiled analyses (#2627's shape at 1×, and 3×; uploaded on
 // the first sample that needs them, unless the stack has them): a cold navigation to the frame
@@ -18,7 +22,7 @@ import { type Browser, type BrowserContext, type CDPSession, type Page, chromium
 import { ensureTiles, type Tile } from "./analyses.ts";
 import { expected, fetchRaw, Session, settle } from "./http.ts";
 import { probe, type Check, type Outcome } from "./probe.ts";
-import { control, type Stack } from "./stack.ts";
+import { control, STATE_PRS, type Stack } from "./stack.ts";
 import type { Probe, Sample } from "./suite.ts";
 import { sleep } from "./stats.ts";
 
@@ -28,20 +32,22 @@ const QUIET_MS = 1000;
 
 /** The PR view's source module, as the Vite manifest keys it (web/src/router.tsx imports it lazily). */
 const VIEW_MODULE = "src/pr-view/View.tsx";
+/** What the panel shows of a PR, its tabs (web/src/pull/) included: loaded for a PR only. */
+const PANEL_MODULE = "src/Pull.tsx";
 
 /**
- * The PR view's chunks (`/assets/…`) in a web build: its module's and those it imports
- * statically, at any depth, the entry's aside (first-load JS). None in a build from before the
- * view (main, when this tree is compared with it): its gates go unmeasured there.
+ * The chunks (`/assets/…`) `module` comes in, in a web build: its own and those it imports
+ * statically, at any depth, the entry's aside (first-load JS). None in a build from before it
+ * (main, when this tree is compared with it): its gates go unmeasured there.
  */
-export function viewChunks(web: string): string[] {
+function chunksOf(web: string, module: string): string[] {
   const path = join(web, ".vite", "manifest.json");
   if (!existsSync(path)) return [];
   const manifest = JSON.parse(readFileSync(path, "utf8")) as Record<string, { file: string; isEntry?: boolean; imports?: string[] }>;
-  if (!manifest[VIEW_MODULE]) return [];
+  if (!manifest[module]) return [];
   const out: string[] = [];
   const seen = new Set<string>();
-  const todo = [VIEW_MODULE];
+  const todo = [module];
   for (let k = todo.pop(); k !== undefined; k = todo.pop()) {
     const m = manifest[k];
     if (!m || m.isEntry || seen.has(k)) continue;
@@ -52,11 +58,26 @@ export function viewChunks(web: string): string[] {
   return out;
 }
 
-/** The PR view's own source (`src/pr-view/`) and the Analyse module it shares with the PR panel. */
-const isViewModule = (m: string) => m.startsWith("src/pr-view/") || m === "src/Analyse.tsx";
+/** The PR view's chunks: its module's and those it imports. */
+export const viewChunks = (web: string): string[] => chunksOf(web, VIEW_MODULE);
 
 /**
- * The PR view's modules (`isViewModule`) in the chunks `fetched` (`/assets/…` paths), the entry
+ * The chunks a PR's panel adds to an issue's: its module's own, and those it alone imports. The
+ * ones the PR view loads too (Analyse, the key names) are counted there (browser.pr-view.kb).
+ */
+export function panelChunks(web: string): string[] {
+  const view = viewChunks(web);
+  return chunksOf(web, PANEL_MODULE).filter((chunk) => !view.includes(chunk));
+}
+
+/**
+ * The code only a PR needs: the PR view's own source (`src/pr-view/`), the PR panel's
+ * (`src/Pull.tsx`, its tabs in `src/pull/`), and the Analyse module they share.
+ */
+const isViewModule = (m: string) => m.startsWith("src/pr-view/") || m.startsWith("src/pull/") || m === "src/Pull.tsx" || m === "src/Analyse.tsx";
+
+/**
+ * The PR view's and panel's modules (`isViewModule`) in the chunks `fetched` (`/assets/…` paths), the entry
  * included: from the build's module list (`.vite/modules.json`, web/vite.config.ts `moduleList`),
  * each chunk's source modules. Undefined for a build without the list (main, when this tree is
  * compared with it): the gate goes unmeasured there. Throws if the list names no `src/pr-view/`
@@ -279,6 +300,7 @@ export async function browserProbes(c: BrowserCtx): Promise<Probe[]> {
       "browser.first-load.html.kb",
       "browser.cold.pr-view-modules",
       "browser.pr-view.kb",
+      "browser.pr-panel.kb",
     ],
     async sample(): Promise<Sample> {
       // Live and write samples reorder the list: what it should show is read again each time.
@@ -327,18 +349,21 @@ export async function browserProbes(c: BrowserCtx): Promise<Probe[]> {
             values["browser.cold.pr-view-modules"] = modules.found.length;
             evidence["browser.cold.pr-view-modules"] = modules.found.length ? modules.found : [`none in the ${modules.chunks} chunks fetched`];
           }
-          const view = viewChunks(c.stack.build.web);
-          if (view.length > 0) {
+          for (const [gate, chunks] of [
+            ["browser.pr-view.kb", viewChunks(c.stack.build.web)],
+            ["browser.pr-panel.kb", panelChunks(c.stack.build.web)],
+          ] as const) {
+            if (chunks.length === 0) continue;
             let bytes = 0;
             const each: string[] = [];
-            for (const chunk of view) {
+            for (const chunk of chunks) {
               const a = await fetchRaw(`${c.stack.url}${chunk}`);
               if (a.status !== 200) throw new Error(`${chunk}: ${a.status}`);
               bytes += a.wire.length;
               each.push(`${chunk} ${(a.wire.length / 1024).toFixed(1)}`);
             }
-            values["browser.pr-view.kb"] = bytes / 1024;
-            evidence["browser.pr-view.kb"] = each;
+            values[gate] = bytes / 1024;
+            evidence[gate] = each;
           }
           coldCounted = true;
         }
@@ -582,8 +607,72 @@ export async function browserProbes(c: BrowserCtx): Promise<Probe[]> {
     },
   });
 
-  probes.push(...prViewProbes(c));
+  probes.push(prPanelProbe(c), ...prViewProbes(c));
   return probes;
+}
+
+/**
+ * A PR's panel (#260), on PR 191's real commits, in a warm app: a click on its row in the repo's
+ * PRs to its whole Brief, then its Commits' first opening, then each of the tabs that loaded once
+ * more. The round trips are the reads of the PR sent before the frame: all but its file list,
+ * which loads for the Files tab and which the Brief never waits for.
+ */
+function prPanelProbe(c: BrowserCtx): Probe {
+  const { repo, large } = STATE_PRS;
+  const list = `${c.list}?q=${encodeURIComponent(`is:pr is:open repo:${repo}`)}`;
+  return {
+    name: "browser.pr-panel",
+    gates: ["browser.pr-brief.ms", "browser.pr-brief.round-trips", "browser.pr-tab-open.ms", "browser.pr-tab-open.round-trips", "browser.pr-tab.ms"],
+    async sample(): Promise<Sample> {
+      const top = await expected(c.session, `is:pr is:open repo:${repo}`);
+      const pr = top.rows.find((r) => r.number === large);
+      if (!pr) throw new Error(`PR ${large} isn't in its repo's open PRs`);
+      const page = await warmPage(c.warm, list, top.ids);
+      try {
+        const row = page.locator(`[data-perf="row"][data-id="${pr.id}"]`);
+        await row.scrollIntoViewIfNeeded();
+        const box = (await row.boundingBox())!;
+        const api = watchApi(page);
+        const mine = (until: number) =>
+          api.filter((x) => x.at <= until && (x.url.startsWith(`/api/issues/${pr.id}`) || x.url.startsWith(`/api/at/${repo}/${large}`) || (x.url.startsWith(`/api/${repo}/pulls/${large}/`) && !/\/(select$|files\/)/.test(x.url))));
+        const brief = await act(page, { kind: "brief", id: pr.id }, async () => {
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 1 });
+          await page.mouse.down();
+          await page.mouse.up();
+        });
+        const briefReads = mine(brief.at.date);
+        await quiet(api, 500);
+        const from = api.length;
+        const commits = await act(page, { kind: "tab", tab: "commits" }, () => page.keyboard.press("h"));
+        const commitReads = mine(commits.at.date).filter((x) => api.indexOf(x) >= from);
+        let switched = 0;
+        for (const [key, tab] of [
+          ["g", "files"],
+          ["1", "brief"],
+          ["g", "files"],
+          ["h", "commits"],
+          ["1", "brief"],
+        ] as const) {
+          await sleep(100);
+          const r = await act(page, { kind: "tab", tab }, () => page.keyboard.press(key));
+          // Files draws for the first time here: its list was here, so it counts too.
+          switched = Math.max(switched, r.ms);
+        }
+        return {
+          values: {
+            "browser.pr-brief.ms": brief.ms,
+            "browser.pr-brief.round-trips": briefReads.length,
+            "browser.pr-tab-open.ms": commits.ms,
+            "browser.pr-tab-open.round-trips": commitReads.length,
+            "browser.pr-tab.ms": switched,
+          },
+          evidence: { "browser.pr-brief.round-trips": briefReads.map((x) => x.url), "browser.pr-tab-open.round-trips": commitReads.map((x) => x.url) },
+        };
+      } finally {
+        await page.close();
+      }
+    },
+  };
 }
 
 /** How long a PR view sample may wait for its drawing (the first can wait on the server's first read). */
