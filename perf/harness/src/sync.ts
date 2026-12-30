@@ -16,18 +16,29 @@ const { repo: REPO, large: LARGE, typical: TYPICAL } = STATE_PRS;
 
 /**
  * What isn't made for a PR: polls, the free quota question, new tokens, and the sweeps' own reads
- * of what changed in a repo, which some repo is due for every few seconds.
+ * of what changed in a repo (their GraphQL queries too, `ImportPullDetails` among them), which some
+ * repo is due for every few seconds.
  */
-const NOT_FOR_A_PR = [/\/events/, /\/rate_limit$/, /\/access_tokens$/, /\{repo\}\/issues$/, /\{repo\}\/issues\/comments$/];
+const NOT_FOR_A_PR = [
+  /\/events/,
+  /\/rate_limit$/,
+  /\/access_tokens$/,
+  /\{repo\}\/issues$/,
+  /\{repo\}\/issues\/comments$/,
+  /^graphql (Sweep|ImportPullDetails$)/,
+];
 
 type Calls = Record<string, Record<string, number>>;
 
-/** The requests Fake GitHub got so far, by token kind and endpoint. */
+/** The requests Fake GitHub got so far, by token kind and endpoint, GraphQL's by operation. */
 async function calls(stack: Stack): Promise<Map<string, number>> {
-  const { calls } = (await control(stack, "GET", "/state")) as { calls: Calls };
+  const { calls, graphql } = (await control(stack, "GET", "/state")) as { calls: Calls; graphql: { operations: Record<string, number> } };
   const out = new Map<string, number>();
-  for (const [kind, ends] of Object.entries(calls))
-    for (const [end, n] of Object.entries(ends)) if (!NOT_FOR_A_PR.some((r) => r.test(end))) out.set(`${kind} ${end}`, n);
+  const count = (kind: string, end: string, n: number) => {
+    if (!NOT_FOR_A_PR.some((r) => r.test(end))) out.set(`${kind} ${end}`, n);
+  };
+  for (const [kind, ends] of Object.entries(calls)) for (const [end, n] of Object.entries(ends)) if (end !== "POST /graphql") count(kind, end, n);
+  for (const [op, n] of Object.entries(graphql.operations)) count("POST", `graphql ${op}`, n);
   return out;
 }
 
@@ -71,13 +82,24 @@ function disk(stack: Stack, number: number): number {
   return bytes / 1024;
 }
 
+/**
+ * A probe measured once, in the first round. The later rounds come after the 20 users': by then
+ * beghu has grown to serve them, and each push made meanwhile has put a short commit in the place
+ * of one of PR 191's 250.
+ */
+function inFirstRound(name: string, gates: string[], measure: () => Promise<Sample["values"]>): Probe {
+  let values: Sample["values"] | null = null;
+  return { name, gates, sample: async () => ({ values: (values ??= await measure()) }) };
+}
+
 export async function syncProbes(stack: Stack): Promise<Probe[]> {
   const s = new Session(stack.url);
   await s.signIn("tomsj");
   await settle(s);
-  // Before anything is read: what a read takes, the server mostly keeps for the next one, so
-  // memory compared with just before a read would show only the first one's.
+  // Memory counts from here, before anything is read: what a read takes, the server mostly keeps
+  // for the next one, so compared with just before a read there'd be nothing to see.
   const idle = resident(stack, "VmRSS");
+  forgetPeak(stack);
   const abort = new AbortController();
   const ready: { number: number; at: number }[] = [];
   await s.stream(abort.signal, (event, data, at) => {
@@ -123,22 +145,14 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
         return { values: { "sync.select.requests": n }, evidence: { "sync.select.requests": each } };
       },
     },
-    {
-      name: "sync.disk",
-      gates: ["sync.disk.kb", "sync.disk-large.kb"],
-      async sample(): Promise<Sample> {
-        return { values: { "sync.disk.kb": disk(stack, TYPICAL), "sync.disk-large.kb": disk(stack, LARGE) } };
-      },
-    },
-    {
-      name: "sync.memory",
-      gates: ["sync.memory.mb"],
-      async sample(): Promise<Sample> {
-        forgetPeak(stack);
-        await push(LARGE);
-        return { values: { "sync.memory.mb": resident(stack, "VmHWM") - idle } };
-      },
-    },
+    inFirstRound("sync.disk", ["sync.disk.kb", "sync.disk-large.kb"], async () => ({
+      "sync.disk.kb": disk(stack, TYPICAL),
+      "sync.disk-large.kb": disk(stack, LARGE),
+    })),
+    inFirstRound("sync.memory", ["sync.memory.mb"], async () => {
+      await push(LARGE);
+      return { "sync.memory.mb": resident(stack, "VmHWM") - idle };
+    }),
     await loadProbe(stack, {
       name: "sync.others",
       async meanwhile(over) {
