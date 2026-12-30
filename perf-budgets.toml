@@ -270,13 +270,13 @@ measured = 0
 reason = "The PR view's claims answer: rows its statements stepped through with no index to seek on (x-beghu-scan-steps): none, the analysis read by its ID."
 
 [gates."server.pr-detail.ms"]
-max = 6.7
-measured = 5.8
-reason = "A PR's detail with its code (PR 191's: the mirror's answer, and the repo store's totals and list digest): its answer time, median of 10. Measured on the dev host at load 40: recalibrate from CI's first run."
+max = 1.5
+measured = 1.22
+reason = "A PR's detail with its code (PR 191's: the mirror's answer, and the repo store's totals and list digest): its answer time, median of 10. Measured on CI, the slower of two runs."
 
 [gates."server.pr-detail.kb"]
 max = 0.8
-measured = 0.68
+measured = 0.7
 target = 14
 reason = "A PR's detail with its code: its answer gzip as sent. The sections later slices add share the 14 KB (#245)."
 
@@ -286,9 +286,9 @@ measured = 0
 reason = "A PR's detail with its code: rows its statements stepped through with no index to seek on (x-beghu-scan-steps), the repo store's counted too: none."
 
 [gates."server.pr-files.ms"]
-max = 11.1
-measured = 9.63
-reason = "PR 191's file list (332 files): its answer time, median of 10. Measured on the dev host at load 40: recalibrate from CI's first run."
+max = 1.6
+measured = 1.39
+reason = "PR 191's file list (332 files): its answer time, median of 10. Measured on CI, the slower of two runs."
 
 [gates."server.pr-files.kb"]
 max = 13.2
@@ -578,10 +578,10 @@ target = 6
 reason = "GitHub requests for a push to a typical PR (7 files, 2 commits): its files, its commits, and the mirror's two read-backs of the PR. #245 allows 6: later slices' reads use the rest."
 
 [gates."sync.push.ready.ms"]
-max = 177.1
-measured = 154
+max = 20.7
+measured = 18
 target = 1000
-reason = "A push to a typical PR: from its webhook's arrival to the event that its new files and commits are ready, Fake GitHub answering at once, median of 3. Measured on the dev host at load 40: recalibrate from CI's first run."
+reason = "A push to a typical PR: from its webhook's arrival to the event that its new files and commits are ready, Fake GitHub answering at once, median of 3. Measured on CI, the slower of two runs."
 
 [gates."sync.push-large.requests"]
 max = 17
@@ -597,7 +597,7 @@ reason = "GitHub requests for selecting a PR whose code is ready: the PR itself,
 
 [gates."sync.disk.kb"]
 max = 1.5
-measured = 1.38
+measured = 1.41
 target = 150
 reason = "What a typical PR (7 files) takes in its repo's store: its files and commits. The target is for a PR kept in full (#245), its code included, which a later slice keeps."
 
@@ -611,13 +611,13 @@ reason = "What PR 191 (332 files, 250 commits) takes in its repo's store. The ta
 max = 32.2
 measured = 0.17
 target = 512
-reason = "beghu's memory at its most while a push to PR 191 is read (Linux's VmHWM), above what it was before the suite had anything read, median of 3: the server keeps most of what one read takes for the next."
+reason = "beghu's memory at its most (Linux's VmHWM) while pushes to the typical PR and to PR 191 are read, above what it was before the first, with no other user."
 
 [gates."sync.others.p95.ms"]
-max = 60
-measured = 540
+max = 29.3
+measured = 25.4
 target = 60
-reason = "P95 of every request the load suite's 20 users make in 30 s while pushes to PR 191 are read one after another, median of 3. The limit is #245's target: the dev host at load 40 to 50 can't measure it (the same users with no push at all took 513 to 1,589 ms there, with pushes 540 to 724). Recalibrate from CI's first run (28 ms there with no sync)."
+reason = "P95 of every request the load suite's 20 users make in 30 s while pushes to PR 191 are read one after another, median of 3. Measured on CI, the slower of two runs: with no push read, the load suite's own is 24 to 26 ms there."
 
 [gates."sync.others.errors"]
 max = 0
