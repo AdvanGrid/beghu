@@ -79,15 +79,23 @@ export function Rows<R extends Row>(props: {
     },
     { equals: (a, b) => a.from === b.from && a.to === b.to },
   );
+  /** The rows built, by key: one that's where it was stays the same object, and is drawn no more. */
+  let built = new Map<string, Placed<R>>();
   const placed = createMemo((): Placed<R>[] => {
     const { from, to } = range();
     const s = starts();
-    const out: Placed<R>[] = [];
-    for (let i = from; i < to; i++) out.push({ row: props.rows[i]!, i, y: s[i]! });
+    const next = new Map<string, Placed<R>>();
+    const add = (i: number) => {
+      const row = props.rows[i]!;
+      const was = built.get(row.key);
+      next.set(row.key, was?.row === row && was.i === i && was.y === s[i] ? was : { row, i, y: s[i]! });
+    };
     const keep = props.keep === undefined ? undefined : index().get(props.keep);
-    if (keep !== undefined && keep < from) out.unshift({ row: props.rows[keep]!, i: keep, y: s[keep]! });
-    if (keep !== undefined && keep >= to) out.push({ row: props.rows[keep]!, i: keep, y: s[keep]! });
-    return out;
+    if (keep !== undefined && keep < from) add(keep);
+    for (let i = from; i < to; i++) add(i);
+    if (keep !== undefined && keep >= to) add(keep);
+    built = next;
+    return [...next.values()];
   });
   const element = (key: string) => box.querySelector<HTMLElement>(`[data-row="${CSS.escape(key)}"]`);
   untrack(() => props.api)({

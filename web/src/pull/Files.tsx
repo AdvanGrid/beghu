@@ -77,7 +77,9 @@ function Tree(props: { pr: number; d: Pull; files: PullFiles; scroller: HTMLElem
   let api: RowsApi | undefined;
   const pr = untrack(() => props.pr);
   const state = () => stateOf(pr);
-  const keysOf = (folders: readonly PullFolder[]) => folders.flatMap((f) => [rowKey.folder(f.path), ...(state().open.has(f.path) ? f.files.map((x) => rowKey.file(x.path)) : [])]);
+  /** The open folders: on their own, so a step of the selection doesn't build the rows again. */
+  const opened = createMemo(() => state().open);
+  const keysOf = (folders: readonly PullFolder[]) => folders.flatMap((f) => [rowKey.folder(f.path), ...(opened().has(f.path) ? f.files.map((x) => rowKey.file(x.path)) : [])]);
   const held = createHeldList<readonly PullFolder[]>({
     target: () => props.files.folders,
     keys: keysOf,
@@ -89,7 +91,7 @@ function Tree(props: { pr: number; d: Pull; files: PullFiles; scroller: HTMLElem
   const top = createMemo(() => Math.max(0, ...[...sums().values()].map((f) => f.written)));
   const rows = createMemo(() =>
     held.shown().flatMap((f, i, folders): TreeRow[] => {
-      const open = state().open.has(f.path);
+      const open = opened().has(f.path);
       const folder: FolderRow = { key: rowKey.folder(f.path), h: FOLDER_H, pos: i + 1, of: folders.length, folder: sums().get(f.path)!, open };
       return open ? [folder, ...f.files.map((file, j) => ({ key: rowKey.file(file.path), h: FILE_H, pos: j + 1, of: f.files.length, file, folder: f.path }))] : [folder];
     }),
@@ -222,7 +224,8 @@ function TreeItem(props: {
   const r = () => props.p().row;
   // Its key says which it is, for good.
   const file = untrack(() => "file" in r());
-  const look = () => stylex.attrs(rowLook.base, rowLook.placed, file && s.file, props.selected && rowLook.selected, props.held.leaving(r().key) && cueStyles.leave, props.held.arrived(r().key) && cueStyles.tint);
+  const selected = createMemo(() => props.selected);
+  const look = () => stylex.attrs(rowLook.base, rowLook.placed, file && s.file, selected() && rowLook.selected, props.held.leaving(r().key) && cueStyles.leave, props.held.arrived(r().key) && cueStyles.tint);
   const line = (
     <Show when={props.held.opening(r().key)}>
       {(n) => (
@@ -234,10 +237,10 @@ function TreeItem(props: {
   );
   const common = () => ({
     role: "treeitem" as const,
-    "aria-selected": props.selected ? ("true" as const) : ("false" as const),
+    "aria-selected": selected() ? ("true" as const) : ("false" as const),
     "aria-posinset": r().pos,
     "aria-setsize": r().of,
-    tabindex: props.selected ? 0 : -1,
+    tabindex: selected() ? 0 : -1,
     "data-row": r().key,
   });
   if (file) {
