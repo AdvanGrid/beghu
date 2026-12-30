@@ -19,6 +19,7 @@ import {
   ANALYSES,
   PID,
   PROCS,
+  REPO_STORES,
   ROOT,
   SCALES,
   type FakeState,
@@ -116,12 +117,14 @@ Commands:
             [--add-sub-issue R#N] [--remove-sub-issue R#N] [--add-blocked-by R#N]
             [--remove-blocked-by R#N] [--relate R#N] [--unrelate R#N]
             [--prioritize-sub-issue R#N] [--link-issue R#N] [--unlink-issue R#N]
-            [--review approve|request_changes|comment|dismiss] [--lock|--unlock] [--delete]
+            [--review approve|request_changes|comment|dismiss] [--base BRANCH]
+            [--lock|--unlock] [--delete]
                               An outside edit on "GitHub" (as an agent with gh would make
                               it); its webhooks reach the server about a second later.
                               On a PR, --link-issue/--unlink-issue link an issue in the
                               Development sidebar (no webhook: the events feed shows it),
-                              and --review reviews it (pull_request_review).
+                              --review reviews it (pull_request_review), and --base
+                              retargets it to another branch (pull_request edited).
                               --delete deletes the issue instead (issues deleted). REPO
                               is a fixture repo name (web) or owner/name (acme/web). R#N may
                               be in an unsynced repo (partner-sdk#100), or #N in REPO.
@@ -129,6 +132,13 @@ Commands:
                               GitHub does without a webhook (sweeps find it).
                               --lock/--unlock lock or unlock the conversation (issues
                               locked/unlocked): below Write, no one can comment on it.
+  fake prs                    The state PRs: one PR of AdvanGrid/beghu for each state a PR
+                              can be in, each titled with its state.
+  fake push REPO#N [--files K] [--force] [--as USER]
+                              Someone pushes a commit to the PR that changes K of its files
+                              (default 1), made with git on the fixture's real code:
+                              pull_request synchronize follows. --force replaces the PR's
+                              commits with one new history.
   fake upload image|video [--width W] [--height H] [--as USER]
                               Upload an attachment as GitHub's editor would (an image is a
                               PNG of that size, 640 × 360 by default; a video a short WebM)
@@ -189,12 +199,12 @@ Commands:
                               assets; --prune deletes those this build doesn't have, and
                               the other builds' records, as their day being up would.
   deploy dev                  Back to build dev, the app served by Vite.
-  reset [--all] [--fresh]     Restore pristine mirrors and the fake's state (sign-ins,
-                              faults, its data) and delete the accounts' analyses, keeping
+  reset [--all] [--fresh]     Restore pristine mirrors and repo stores and the fake's state
+                              (sign-ins, faults, its data) and delete the accounts' analyses, keeping
                               the control DB (less its Resync marks and hourly limits).
                               Restarts the stack if it's running.
                               --all also wipes the control DB.
-                              --fresh deletes the mirrors instead, so every account imports
+                              --fresh deletes them instead, so every account imports
                               its synced repos through the fake on its next use (with --all,
                               each picks its repos again after signing in).
   perf [--full] [--fresh] [--build-only] [GLOB...]
@@ -250,8 +260,8 @@ picks its repos and imports them on its first sign-in.
 URLs: app ${URLS.app}, server ${URLS.server}, fake ${URLS.fake} (control ${URLS.control}).
 Ports: DEV_APP_PORT, DEV_SERVER_PORT, DEV_FAKE_PORT, DEV_FAKE_CONTROL_PORT.
 
-Files: ${rel(LOG)} (the log, reset on each start), ${rel(DATA)} (control DB, mirrors, the
-fake's truth).
+Files: ${rel(LOG)} (the log, reset on each start), ${rel(DATA)} (control DB, mirrors, repo
+stores, the fake's truth).
 
 Agents: avoid 'logs -f'; it never exits on its own.`;
 
@@ -676,7 +686,7 @@ async function control(method: string, path: string, body?: unknown): Promise<un
 /** `./dev-ctl fake edit REPO#N …`: the control port's `POST /edit` body. */
 function editBody(target: string | undefined, opts: Record<string, string>, set: Set<string>): Record<string, unknown> {
   const m = target === undefined ? null : /^([\w.\/-]+)#(\d+)$/.exec(target);
-  if (!m) throw new Usage("usage: ./dev-ctl fake edit REPO#N [--title T] [--body B] [--close] [--reopen] [--label L,…] [--unlabel L,…] [--comment TEXT] [--as USER] [--add-sub-issue R#N] [--remove-sub-issue R#N] [--add-blocked-by R#N] [--remove-blocked-by R#N] [--relate R#N] [--unrelate R#N] [--prioritize-sub-issue R#N] [--link-issue R#N] [--unlink-issue R#N] [--review KIND] [--lock|--unlock] [--delete]");
+  if (!m) throw new Usage("usage: ./dev-ctl fake edit REPO#N [--title T] [--body B] [--close] [--reopen] [--label L,…] [--unlabel L,…] [--comment TEXT] [--as USER] [--add-sub-issue R#N] [--remove-sub-issue R#N] [--add-blocked-by R#N] [--remove-blocked-by R#N] [--relate R#N] [--unrelate R#N] [--prioritize-sub-issue R#N] [--link-issue R#N] [--unlink-issue R#N] [--review KIND] [--base BRANCH] [--lock|--unlock] [--delete]");
   if (set.has("--close") && set.has("--reopen")) throw new Usage("--close and --reopen don't go together");
   if (set.has("--lock") && set.has("--unlock")) throw new Usage("--lock and --unlock don't go together");
   const list = (v: string | undefined) => (v === undefined ? [] : v.split(",").map((l) => l.trim()).filter(Boolean));
@@ -712,6 +722,7 @@ function editBody(target: string | undefined, opts: Record<string, string>, set:
     ["--link-issue", "add_linked_issue"],
     ["--unlink-issue", "remove_linked_issue"],
     ["--review", "review"],
+    ["--base", "base"],
   ];
   for (const [flag, field] of links) if (opts[flag]) body[field] = opts[flag];
   if (Object.keys(body).length === 2) throw new Usage("fake edit needs something to change; see ./dev-ctl help");
@@ -756,8 +767,10 @@ async function fake(args: string[]): Promise<void> {
       "--unlink-issue",
       "--review",
       "--only",
+      "--base",
+      "--files",
     ],
-    ["--close", "--reopen", "--delete", "--lock", "--unlock"],
+    ["--close", "--reopen", "--delete", "--lock", "--unlock", "--force"],
   );
   const done = (text: string) => print(json, { ok: true }, text);
   switch (sub) {
@@ -828,6 +841,19 @@ async function fake(args: string[]): Promise<void> {
         out,
         `${pos[0]} edited (id ${out.issue.id}): ${out.deliveries} webhook(s) on the way`,
       );
+    }
+    case "prs": {
+      const prs = (await control("GET", "/prs")) as { repo: string; number: number; title: string; base: string }[];
+      return print(json, prs, prs.map((p) => `${p.repo}#${p.number}  ${p.title}`).join("\n"));
+    }
+    case "push": {
+      const m = pos.length === 1 ? /^([\w.\/-]+)#(\d+)$/.exec(pos[0]!) : null;
+      if (!m) throw new Usage("usage: ./dev-ctl fake push REPO#N [--files K] [--force] [--as USER]");
+      const touch = opts["--files"] === undefined ? undefined : Number(opts["--files"]);
+      if (touch !== undefined && !(Number.isInteger(touch) && touch >= 1)) throw new Usage("--files takes a number of files, at least 1");
+      const body = { repo: m[1], number: Number(m[2]), touch, force: set.has("--force"), login: opts["--as"] };
+      const out = (await control("POST", "/push", body)) as { head: string; commits: number };
+      return print(json, out, `${pos[0]} is at ${out.head.slice(0, 7)} (${out.commits} commits): its webhook is on the way`);
     }
     case "upload": {
       const [kind] = pos;
@@ -1067,16 +1093,17 @@ async function reset(args: string[]): Promise<void> {
   remove(join(FAKE_DB, ".."));
   done.push("fake state restored");
   remove(MIRRORS);
+  remove(REPO_STORES);
   // An account's analyses go with its pristine mirror.
   remove(ANALYSES);
   done.push("analyses deleted");
   if (set.has("--fresh")) {
     // Recorded as seeded, so start doesn't put pristine mirrors back: accounts re-import.
     writeJson(SEEDED, { scale, fresh: true } satisfies Seeded);
-    done.push("mirrors deleted");
+    done.push("mirrors and repo stores deleted");
   } else {
     remove(SEEDED);
-    done.push("mirrors will be pristine");
+    done.push("mirrors and repo stores will be pristine");
   }
   if (set.has("--all")) {
     // The server's names under BEGHU_DATA_DIR (crates/server/src/config.rs).

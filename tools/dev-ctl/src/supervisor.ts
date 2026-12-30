@@ -4,7 +4,7 @@
 // restarted with backoff; one that keeps failing fast is given up on, and the stack's phase says
 // so. SIGTERM stops everything.
 import { type ChildProcess, spawn } from "node:child_process";
-import { appendFileSync, existsSync, statSync, watch } from "node:fs";
+import { appendFileSync, constants, cpSync, existsSync, statSync, watch } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import {
@@ -22,6 +22,7 @@ import {
   MIRRORS,
   PID,
   PORTS,
+  REPO_STORES,
   ROOT,
   type Scale,
   SEEDED,
@@ -397,24 +398,44 @@ async function generateFixture(scale: Scale): Promise<string | null> {
 }
 
 /**
- * Writes pristine mirrors unless they're already seeded from `fixture`; false when that fails.
- * The fixture's file name carries the generator's hash, which covers the mirror schema, so a new
- * schema reseeds: otherwise a rebuild migration would empty the old mirrors and leave them so.
- * After `reset --fresh` (recorded as `fresh`) the accounts import their own instead.
+ * Writes pristine mirrors and repo stores unless they're already seeded from `fixture`; false when
+ * that fails. The fixture's file name carries the generator's hash, which covers the mirror
+ * schema, and the repo stores' directory theirs, so a new schema reseeds: otherwise a rebuild
+ * migration would empty the old files and leave them so. After `reset --fresh` (recorded as
+ * `fresh`) the accounts import their own instead.
  */
 async function seedMirrors(scale: Scale, fixture: string): Promise<boolean> {
   const seeded = readJson<Seeded>(SEEDED);
-  if (seeded?.scale === scale && (seeded.fresh === true || seeded.fixture === fixture)) return true;
-  log("dev-ctl", "seeding pristine mirrors");
+  if (seeded?.scale === scale && seeded.fresh === true) return true;
+  const repos = await pristineRepos(scale, fixture);
+  if (!repos) return false;
+  if (seeded?.scale === scale && seeded.fixture === fixture && seeded.repos === repos) return true;
+  log("dev-ctl", "seeding pristine mirrors and repo stores");
   remove(MIRRORS);
+  remove(REPO_STORES);
   const seed = await run(
     BINARIES.fake,
     ["pristine-mirrors", "--fixture", fixture, "--db", FAKE_DB, "--dir", MIRRORS],
     "fake",
   );
   if (seed.code !== 0) return false;
-  writeJson(SEEDED, { scale, fixture } satisfies Seeded);
+  cpSync(repos, REPO_STORES, { recursive: true, mode: constants.COPYFILE_FICLONE });
+  writeJson(SEEDED, { scale, fixture, repos } satisfies Seeded);
   return true;
+}
+
+/**
+ * The directory of the fixture's pristine repo stores, made the first time by one real sync
+ * through the built server (crates/fake-github/src/pristine.rs); null when that fails.
+ */
+async function pristineRepos(scale: Scale, fixture: string): Promise<string | null> {
+  log("dev-ctl", `the ${scale} fixture's repo stores (synced once, then cached)`);
+  const made = await run(
+    BINARIES.fake,
+    ["pristine-repos", "--fixture", fixture, "--server", BINARIES.server, "--dir", FIXTURES],
+    "fake",
+  );
+  return made.code === 0 ? (made.stdout.at(-1) ?? null) : null;
 }
 
 /** How each process is launched: command, arguments and extra environment. */
@@ -458,7 +479,7 @@ function commands(fixture: () => string): Commands {
         // `deploy` puts the server on a web build of its own, as a deploy would.
         ...deployedEnv(),
         BEGHU_PUBLIC_URL: URLS.app,
-        // control.db, backups/ and mirrors/ live here; `reset --all` deletes the first two.
+        // control.db, backups/, mirrors/ and repos/ live here; `reset --all` deletes the first two.
         BEGHU_DATA_DIR: DATA,
         BEGHU_TOKEN_KEY: DEV_TOKEN_KEY,
         GITHUB_API_URL: URLS.fake,
