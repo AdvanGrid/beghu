@@ -781,10 +781,36 @@ function Body(props: {
   const [hasImages, setHasImages] = createSignal(false);
   onSettled(() => {
     const look = () => setHasImages(scroller.querySelector("img[data-zoom]") !== null);
-    const watch = new MutationObserver(look);
+    const watch = new MutationObserver(() => {
+      look();
+      keepFocus();
+    });
     watch.observe(scroller, { childList: true, subtree: true });
     look();
     return () => watch.disconnect();
+  });
+  // What had the focus here went with what it was in (a PR's tab, another PR's, a row a push took):
+  // the focus is the panel's then, not the page's, so its keys still work.
+  let focusedIn: HTMLElement | undefined;
+  const keepFocus = () => {
+    if (!focusedIn || focusedIn.isConnected) return;
+    focusedIn = undefined;
+    if (document.activeElement === document.body) scroller.focus({ preventScroll: true });
+  };
+  onSettled(() => {
+    const el = scroller;
+    const came = (e: FocusEvent) => (focusedIn = e.target as HTMLElement);
+    // Chromium says so of an element that's removed too, and only that one is gone a moment later.
+    const went = () =>
+      queueMicrotask(() => {
+        if (focusedIn?.isConnected && document.activeElement !== focusedIn) focusedIn = undefined;
+      });
+    el.addEventListener("focusin", came);
+    el.addEventListener("focusout", went);
+    return () => {
+      el.removeEventListener("focusin", came);
+      el.removeEventListener("focusout", went);
+    };
   });
   /** The property row whose picker is open. */
   const [picking, setPicking] = createSignal<Prop>();

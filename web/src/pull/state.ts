@@ -7,8 +7,10 @@ interface State {
   pr: number;
   /** The open folders, by path. */
   open: ReadonlySet<string>;
-  /** The selected row in Files (`rowKey`), and where it was when it was last there. */
+  /** The selected row in Files (`rowKey`). */
   row?: string;
+  /** It was selected from another tab: Files opens with it at the top of the view. */
+  show?: boolean;
   /** The whole description. */
   whole: boolean;
 }
@@ -34,7 +36,7 @@ export function change(pr: number, to: Partial<State>): void {
 /** A row in Files: a folder's, or a file's. */
 export const rowKey = { folder: (path: string) => `d:${path}`, file: (path: string) => `f:${path}` };
 
-/** Opens folder `path` in Files and selects it. */
+/** Opens folder `path` in Files and selects it, for Files to open at. */
 export function openIn(pr: number, path: string): void {
-  change(pr, { open: new Set([...(now.pr === pr ? now.open : []), path]), row: rowKey.folder(path) });
+  change(pr, { open: new Set([...(now.pr === pr ? now.open : []), path]), row: rowKey.folder(path), show: true });
 }

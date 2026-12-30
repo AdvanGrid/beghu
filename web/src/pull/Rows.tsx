@@ -1,7 +1,7 @@
 // A long list in the panel, of rows of known heights: only those near the view are built, so 3,000
 // files scroll as ten do. The panel scrolls, not the list: it's one part of what's in it.
 import * as stylex from "@stylexjs/stylex";
-import { createMemo, createSignal, flush, For, onSettled, untrack, type Accessor, type Element } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, onSettled, untrack, type Accessor, type Element } from "solid-js";
 import { detailBars } from "../layout.stylex";
 import type { RowsView } from "./held";
 
@@ -21,6 +21,16 @@ export interface RowsApi extends RowsView {
   element: (key: string) => HTMLElement | null;
 }
 
+/**
+ * Where the row that was `i`th of `was`, and is gone, was: the index in the list now (`index`, by
+ * key) of the first row after it that's still there, or the last before it. The rows may have moved
+ * too, so not `i` itself.
+ */
+export function placeOf(was: readonly Row[], i: number, index: ReadonlyMap<string, number>): number {
+  const now = (r: Row) => index.get(r.key);
+  return was.slice(i + 1).map(now).find((n) => n !== undefined) ?? was.slice(0, i).map(now).findLast((n) => n !== undefined) ?? 0;
+}
+
 /** How far past the view rows are built, and how much is before the first measure. */
 const AHEAD = 400;
 /** The panel's bars over the top of the view: the title's and the tabs'. */
@@ -29,7 +39,7 @@ const BARS = detailBars.titleBar + detailBars.tabBar;
 export function Rows<R extends Row>(props: {
   rows: readonly R[];
   scroller: HTMLElement;
-  /** A row that's always built: the selected one, for the focus. */
+  /** A row that's always built, as the one with the focus is: the selected one. */
   keep?: string;
   /** Scrolls the panel, as the app's own scroll (not the user's). */
   scrollTo: (top: number) => void;
@@ -79,6 +89,8 @@ export function Rows<R extends Row>(props: {
     },
     { equals: (a, b) => a.from === b.from && a.to === b.to },
   );
+  /** The row with the focus: built however far the panel scrolls, or the focus would go with it. */
+  const [focused, setFocused] = createSignal<string>();
   /** The rows built, by key: one that's where it was stays the same object, and is drawn no more. */
   let built = new Map<string, Placed<R>>();
   const placed = createMemo((): Placed<R>[] => {
@@ -90,14 +102,36 @@ export function Rows<R extends Row>(props: {
       const was = built.get(row.key);
       next.set(row.key, was?.row === row && was.i === i && was.y === s[i] ? was : { row, i, y: s[i]! });
     };
-    const keep = props.keep === undefined ? undefined : index().get(props.keep);
-    if (keep !== undefined && keep < from) add(keep);
+    const kept = [...new Set([props.keep, focused()])].map((k) => index().get(k ?? "")).filter((i) => i !== undefined);
+    kept.sort((a, b) => a - b);
+    for (const i of kept) if (i < from) add(i);
     for (let i = from; i < to; i++) add(i);
-    if (keep !== undefined && keep >= to) add(keep);
+    for (const i of kept) if (i >= to) add(i);
     built = next;
     return [...next.values()];
   });
   const element = (key: string) => box.querySelector<HTMLElement>(`[data-row="${CSS.escape(key)}"]`);
+  // A push took the row with the focus: it goes to the selected row, or else to the one that took
+  // its place. (With none, the panel takes it: IssuePanel.tsx.)
+  let last: { rows: readonly R[]; i: number } = { rows: [], i: 0 };
+  createEffect(
+    () => ({ key: focused(), i: index().get(focused() ?? ""), rows: props.rows }),
+    ({ key, i, rows }) => {
+      if (key === undefined) return;
+      if (i !== undefined) return void (last = { rows, i });
+      setFocused(undefined);
+      if (document.activeElement !== document.body) return;
+      const to = untrack(() => props.keep ?? rows[placeOf(last.rows, last.i, index())]?.key);
+      const row = to === undefined ? null : element(to);
+      (row?.matches("[tabindex]") ? row : row?.querySelector("a"))?.focus({ preventScroll: true });
+    },
+  );
+  const leaves = () =>
+    queueMicrotask(() => {
+      // Gone from a row that's still here. (One that's removed is the effect's, above.)
+      const key = untrack(focused);
+      if (key !== undefined && element(key) && !box.contains(document.activeElement)) setFocused(undefined);
+    });
   untrack(() => props.api)({
     element,
     inView: () => {
@@ -142,7 +176,7 @@ export function Rows<R extends Row>(props: {
     };
   });
   return (
-    <div ref={box} {...props.attrs} data-k="rows" onKeyDown={(e) => props.onKeyDown?.(e)} style={{ "--h": `${starts().at(-1)}px` }} {...stylex.attrs(s.box)}>
+    <div ref={box} {...props.attrs} data-k="rows" onKeyDown={(e) => props.onKeyDown?.(e)} onFocusIn={(e) => setFocused(e.target.closest<HTMLElement>("[data-row]")?.dataset.row)} onFocusOut={leaves} style={{ "--h": `${starts().at(-1)}px` }} {...stylex.attrs(s.box)}>
       <For each={placed()} keyed={(p) => p.row.key}>
         {(p) => props.children(p)}
       </For>

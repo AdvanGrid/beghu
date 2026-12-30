@@ -14,8 +14,8 @@ import { area, touch } from "../keys";
 import { colors, fonts } from "../tokens.stylex";
 import { createHeldList, END } from "./held";
 import { filesOf, followed } from "./lists";
-import { Behind, Cap, FolderParts, Lines, ListedOnly, many, onGitHub, row as rowLook, type Pull } from "./parts";
-import { Rows, type Placed, type RowsApi } from "./Rows";
+import { Behind, Cap, FolderParts, Lines, ListedOnly, many, Nothing, onGitHub, row as rowLook, type Pull } from "./parts";
+import { placeOf, Rows, type Placed, type RowsApi } from "./Rows";
 import { change, rowKey, stateOf } from "./state";
 
 /** The rows' heights, in px. */
@@ -97,13 +97,13 @@ function Tree(props: { pr: number; d: Pull; files: PullFiles; scroller: HTMLElem
     }),
   );
   const index = createMemo(() => new Map(rows().map((r, i) => [r.key, i])));
-  // Where the selected row was: one that's gone leaves the selection on what took its place.
-  let was = 0;
-  /** The selected row, by index: the first until another is. */
-  const at = createMemo(() => {
-    const i = index().get(state().row ?? "");
-    return (was = i ?? Math.min(was, Math.max(0, rows().length - 1)));
+  /** The selected row: the first until another is. One that's gone leaves it on what took its place. */
+  const place = createMemo<{ rows: readonly TreeRow[]; i: number }>((was) => {
+    const i = index().get(state().row ?? "") ?? (was && state().row !== undefined ? placeOf(was.rows, was.i, index()) : 0);
+    return { rows: rows(), i };
   });
+  /** Its index: on its own, so rows that change around it don't draw every row again. */
+  const at = createMemo(() => place().i);
   const selected = () => rows()[at()];
 
   /** Selects `row`, in view; the focus goes along if it's in the panel. */
@@ -143,7 +143,15 @@ function Tree(props: { pr: number; d: Pull; files: PullFiles; scroller: HTMLElem
   touch("openIssue", () => {
     const r = untrack(selected);
     if (r) select(r.key, true);
+    else props.scroller.focus();
   });
+  // A push took the selected row: the one in its place is selected from now on, wherever it goes.
+  createEffect(
+    () => ({ key: selected()?.key, row: state().row }),
+    ({ key, row }) => {
+      if (key !== undefined && row !== undefined && key !== row) change(pr, { row: key });
+    },
+  );
   // The tree's own keys, on a row that has the focus.
   const onKey = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -166,32 +174,42 @@ function Tree(props: { pr: number; d: Pull; files: PullFiles; scroller: HTMLElem
     } else return;
     e.preventDefault();
   };
-  // Opened at a folder the Brief shows, or come back to: the selected row is in view.
+  // Opened at a folder the Brief shows, the tree starts there. Come back to, it's where it was left
+  // (IssuePanel.tsx). The selected row takes the focus from the panel, never from a tab or the list.
   onSettled(() => {
-    const key = untrack(state).row;
-    if (key === undefined) return;
-    const frame = requestAnimationFrame(() => select(key, document.activeElement === document.body || untrack(area) === "panel", "start"));
+    if (untrack(state).row === undefined) return;
+    const frame = requestAnimationFrame(() => {
+      const key = untrack(selected)?.key;
+      if (key === undefined) return;
+      const focus = document.activeElement === props.scroller;
+      if (untrack(state).show) {
+        change(pr, { show: false });
+        select(key, focus, "start");
+      } else if (focus) api?.element(key)?.focus({ preventScroll: true });
+    });
     return () => cancelAnimationFrame(frame);
   });
   const listed = () => props.files.folders.reduce((n, f) => n + f.files.length, 0);
   const total = () => props.d.pull?.files ?? 0;
   return (
     <>
-      <div {...stylex.attrs(s.bar)}>
-        <span {...stylex.attrs(s.keys)}>
-          <Cap action="scrollDown" /> <Cap action="scrollUp" /> move · <Cap action="openFolder" /> or <kbd {...stylex.attrs(s.enter)}>↵</kbd> open
-        </span>
-        <button type="button" {...stylex.attrs(s.all)} data-perf="all-folders" onClick={all}>
-          {state().open.size === 0 ? "Open all" : "Close all"} <Cap action="allFolders" />
-        </button>
-      </div>
+      <Show when={rows().length > 0} fallback={<Show when={total() === 0}><Nothing>No files changed</Nothing></Show>}>
+        <div {...stylex.attrs(s.bar)}>
+          <span {...stylex.attrs(s.keys)}>
+            <Cap action="scrollDown" /> <Cap action="scrollUp" /> move · <Cap action="openFolder" /> or <kbd {...stylex.attrs(s.enter)}>↵</kbd> open
+          </span>
+          <button type="button" {...stylex.attrs(s.all)} data-perf="all-folders" onClick={all}>
+            {state().open.size === 0 ? "Open all" : "Close all"} <Cap action="allFolders" />
+          </button>
+        </div>
+      </Show>
       <Rows
         rows={rows()}
         scroller={props.scroller}
         keep={selected()?.key}
         scrollTo={props.intent.scrollTo}
         api={(a) => (api = a)}
-        attrs={{ role: "tree", "aria-label": "Files by folder", "data-perf": "file-tree", "data-rows": String(rows().length) }}
+        attrs={{ role: rows().length > 0 ? "tree" : undefined, "aria-label": rows().length > 0 ? "Files by folder" : undefined, "data-perf": "file-tree", "data-rows": String(rows().length) }}
         onKeyDown={onKey}
         after={<Show when={held.opening(END)}>{(n) => <CueLine label={many(n(), "new row")} />}</Show>}
       >

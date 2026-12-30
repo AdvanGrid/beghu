@@ -122,6 +122,15 @@ export function Behind(props: { what: string; retry: () => void }) {
   );
 }
 
+/** What an empty list says. */
+export function Nothing(props: { children: string }) {
+  return (
+    <p {...stylex.attrs(s.note)} data-perf="nothing">
+      {props.children}
+    </p>
+  );
+}
+
 /** The end of a list GitHub cut: how much of it there is, and a link to the rest. */
 export function ListedOnly(props: { children: string; href: string }) {
   return (

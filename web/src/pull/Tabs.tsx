@@ -8,7 +8,7 @@
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, Errored, flush, For, Loading, onCleanup, Show, untrack, type Element } from "solid-js";
 import type { DetailIntent, Unit } from "../HeldDetail";
-import { area, touch, type Action } from "../keys";
+import { touch, type Action } from "../keys";
 import { detailBars } from "../layout.stylex";
 import { PULL_TABS, pullTab, setPullTab, type PullTab } from "../selecting";
 import { colors } from "../tokens.stylex";
@@ -61,10 +61,6 @@ export function PullTabs(props: {
     ({ at, digest }) => showsPull(at, digest),
   );
   onCleanup(() => untrack(() => hidesPull(props.d)));
-  // The focus was in what the last tab showed: it's the panel's again, not the page's.
-  createEffect(pullTab, () => {
-    if (untrack(area) === "panel" && document.activeElement === document.body) props.scroller().focus({ preventScroll: true });
-  });
   // As ARIA's tabs have them: ← and → the tab before or after, Home and End the ends.
   const roam = (e: KeyboardEvent) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;

@@ -11,7 +11,7 @@ import { ago, fullDate } from "../time";
 import { colors, fonts } from "../tokens.stylex";
 import { createHeldList, END } from "./held";
 import { commitsOf, followed } from "./lists";
-import { Behind, ListedOnly, many, onGitHub, row as rowLook, type Pull } from "./parts";
+import { Behind, ListedOnly, many, Nothing, onGitHub, row as rowLook, type Pull } from "./parts";
 import { Rows, type RowsApi } from "./Rows";
 
 const ROW_H = 44;
@@ -52,12 +52,15 @@ function CommitList(props: { d: Pull; commits: PullCommits; scroller: HTMLElemen
   const listed = () => props.commits.commits.length;
   return (
     <>
+      <Show when={rows().length === 0 && total() === 0}>
+        <Nothing>No commits</Nothing>
+      </Show>
       <Rows
         rows={rows()}
         scroller={props.scroller}
         scrollTo={props.intent.scrollTo}
         api={(a) => (api = a)}
-        attrs={{ role: "list", "aria-label": "Commits, newest first", "data-perf": "commit-list", "data-rows": String(rows().length) }}
+        attrs={{ role: rows().length > 0 ? "list" : undefined, "aria-label": rows().length > 0 ? "Commits, newest first" : undefined, "data-perf": "commit-list", "data-rows": String(rows().length) }}
         after={<Show when={held.opening(END)}>{(n) => <CueLine label={many(n(), "new commit")} />}</Show>}
       >
         {(p) => {
