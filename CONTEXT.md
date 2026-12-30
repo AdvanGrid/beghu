@@ -44,6 +44,10 @@ _Avoid_: Overview, summary
 A PR's changed files. In the panel, the tab that lists them by folder.
 _Avoid_: Code, Diff, Changes
 
+**Pages**:
+The layout below 900 px, where the list, an issue, a PR and the PR view each cover the window. A phone on its side has it too, whatever its width. Not Files' paging, one file at a time, which both layouts have.
+_Avoid_: Mobile view, phone mode
+
 **Relationship**:
 A link between two issues: a sub-issue (parent/child), a dependency (blocked by / blocking), or "relates to" (symmetric, no direction).
 _Avoid_: Link, edge
