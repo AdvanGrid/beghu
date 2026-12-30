@@ -136,8 +136,8 @@ const s = stylex.create({
     borderWidth: 1,
     overflow: "clip",
     flexShrink: 0,
-    // Under the panel's bars when it's scrolled to.
-    scrollMarginTop: 80,
+    // Under the panel's bars (`detailBars`), and clear of them, when it's scrolled to.
+    scrollMarginTop: "calc(var(--detail-bars) + 10px)",
   },
   by: {
     paddingBlock: 7,
