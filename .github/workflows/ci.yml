@@ -433,7 +433,9 @@ jobs:
 
   e2e:
     # Playwright on full Chromium (new headless mode) against the ./dev-ctl stack in fixture mode,
-    # and on WebKit for the PR view's phone specs (phone-webkit, iOS Safari's stand-in).
+    # and on WebKit for the pages' and the PR view's phone specs (phone-webkit, iOS Safari's
+    # stand-in), over an HTTPS front to the stack (web/e2e/https-front.ts). The run's last lines
+    # say how many of them WebKit ran, and none passing fails it (web/e2e/webkit-ran.ts).
     # The stale-page specs (back-forward, accounts, deploy) turn the back-forward cache on
     # (web/e2e/bfcache.ts); deploy.spec.ts builds the web app twice through ./dev-ctl deploy.
     runs-on: blacksmith-4vcpu-ubuntu-2604

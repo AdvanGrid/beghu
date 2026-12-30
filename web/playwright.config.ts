@@ -1,10 +1,13 @@
 // The browser suite: full Chromium (new headless mode) against a running `./dev-ctl` stack in
-// fixture mode, and WebKit for the PR view's phone specs (`phone-webkit`, iOS Safari's stand-in).
+// fixture mode, and WebKit for the phone specs (`phone-webkit`, iOS Safari's stand-in).
 // Start it first (`./dev-ctl start --scale 1k`); BEGHU_APP_URL points at its app
 // (default http://localhost:5173, or set DEV_APP_PORT as for ./dev-ctl).
 import { defineConfig, devices, type PlaywrightTestOptions, type PlaywrightWorkerOptions, type Project } from "@playwright/test";
 
 const app = process.env.BEGHU_APP_URL ?? `http://localhost:${process.env.DEV_APP_PORT ?? 5173}`;
+/** The same app over https, for WebKit to sign in to (e2e/https-front.ts): on a port of its own beside the app's. */
+const frontPort = Number(process.env.DEV_FRONT_PORT ?? Number(new URL(app).port || 80) + 270);
+const front = `https://localhost:${frontPort}`;
 
 /** The projects, each on full Chromium's channel unless it runs on `other`'s engine. */
 function chromiumBut(other: string, projects: Project<PlaywrightTestOptions, PlaywrightWorkerOptions>[]): Project<PlaywrightTestOptions, PlaywrightWorkerOptions>[] {
@@ -18,7 +21,8 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
+  reporter: [["list"], ["./e2e/webkit-ran.ts"], ...(process.env.CI ? [["html", { open: "never" }] as const] : [])],
+  webServer: { command: `node e2e/https-front.ts ${frontPort}`, url: `${front}/__front`, ignoreHTTPSErrors: true, stdout: "ignore", stderr: "pipe" },
   use: {
     baseURL: app,
     trace: "retain-on-failure",
@@ -26,7 +30,7 @@ export default defineConfig({
   // Full Chromium rather than the headless shell, in every project but WebKit's: a project's
   // `channel: undefined` doesn't undo a shared one, so it's set per project.
   projects: chromiumBut("webkit", [
-    { name: "browser", testIgnore: /(live|held|held-restore|held-detail|relationships|relationship-writes|tree|focus|writes|edits|markdown-style|media|diff|pickers|repos|sync|prs|pull-facts|pull-tabs|analyse|pr-view|canvas|purposes|path|order|phone|touch|lost-access|moves|create|roles|prefs|deploy)\.spec\.ts$/ },
+    { name: "browser", testIgnore: /(live|held|held-restore|held-detail|relationships|relationship-writes|tree|focus|writes|edits|markdown-style|media|diff|pickers|repos|sync|prs|pull-facts|pull-tabs|analyse|pr-view|canvas|purposes|path|order|phone|pages|touch|lost-access|moves|create|roles|prefs|deploy)\.spec\.ts$/ },
     // The specs that edit (live.spec.ts with held.spec.ts, held-restore.spec.ts and held-detail.spec.ts,
     // relationships.spec.ts with relationship-writes.spec.ts, tree.spec.ts and focus.spec.ts, writes.spec.ts with
     // markdown-style.spec.ts, edits.spec.ts, media.spec.ts and diff.spec.ts, pickers.spec.ts, repos.spec.ts,
@@ -78,14 +82,13 @@ export default defineConfig({
     { name: "path", testMatch: /\/path\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1 },
     { name: "order", testMatch: /\/order\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1 },
     { name: "lost-access", testMatch: /lost-access\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000 },
-    // The PR view on a phone (#186), at iPhone 13's size with touch: phone.spec.ts in Chromium's
-    // mobile emulation, and again in WebKit (iOS Safari's engine), where it skips for now: WebKit
-    // won't send the session's Secure cookies to the stack's http://localhost, so it can't sign
-    // in (phone.spec.ts says more), and the Chromium project is the touch path's check. And touch
-    // at desktop width, touch.spec.ts, in Chromium (its touch events are DevTools'). Each only
-    // reads tomsj's analysis of #191, beside path and order.
-    { name: "phone", testMatch: /\/phone\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { viewport: devices["iPhone 13"].viewport, isMobile: true, hasTouch: true } },
-    { name: "phone-webkit", testMatch: /\/phone\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { ...devices["iPhone 13"], browserName: "webkit" } },
+    // Pages (#261) and the PR view on a phone (#186), at iPhone 13's size with touch: pages.spec.ts
+    // and phone.spec.ts in Chromium's mobile emulation, and again in WebKit (iOS Safari's engine),
+    // on the stack's https front: WebKit sends the session's Secure cookies to nothing less. And
+    // touch at desktop width, touch.spec.ts, in Chromium (its touch events are DevTools'). Each
+    // only reads the stack's data, beside path and order.
+    { name: "phone", testMatch: /\/(phone|pages)\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { viewport: devices["iPhone 13"].viewport, isMobile: true, hasTouch: true } },
+    { name: "phone-webkit", testMatch: /\/(phone|pages)\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { ...devices["iPhone 13"], browserName: "webkit", baseURL: front, ignoreHTTPSErrors: true } },
     { name: "touch", testMatch: /\/touch\.spec\.ts$/, dependencies: ["purposes"], timeout: 60_000, workers: 1, use: { hasTouch: true } },
     // Deletes and transfers fixture issues for good (until `./dev-ctl reset`), and renames a
     // label every tab shows: alone, after the rest but create and prefs.

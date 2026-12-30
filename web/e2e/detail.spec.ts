@@ -321,17 +321,23 @@ test("nothing in the panel moves when a value changes length", async ({ page }) 
   expect(await layout()).toEqual(before);
 });
 
-test("below 900 px the panel sits under the list, 40% list to 60% issue", async ({ page }) => {
-  await page.setViewportSize({ width: 800, height: 900 });
+test("at 900 px the panel sits beside the list; below it, the issue covers the window", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
   await signIn(page);
   await rows(page).first().click();
   await expect(detail(page)).toBeVisible();
-  const list = (await page.locator('[data-perf="list-pane"]').boundingBox())!;
-  const issue = (await panel(page).boundingBox())!;
-  expect(issue.y).toBeGreaterThanOrEqual(list.y + list.height - 1);
-  expect(issue.width).toBe(800);
-  expect(list.height / (list.height + issue.height)).toBeCloseTo(0.4, 1);
+  await expect.poll(async () => (await panel(page).boundingBox())!.x).toBeGreaterThanOrEqual(360);
+  const listPane = page.locator('[data-perf="list-pane"]');
+  const [list, issue] = [(await listPane.boundingBox())!, (await panel(page).boundingBox())!];
+  expect(issue.y).toBe(list.y);
+  expect(issue.x + issue.width).toBe(900);
+  await expect(page.locator('[data-perf="divider"]')).toBeVisible();
+  await page.setViewportSize({ width: 899, height: 900 });
   await expect(page.locator('[data-perf="divider"]')).toHaveCount(0);
+  const cover = (await page.locator('[data-perf="page"]').boundingBox())!;
+  expect([cover.x, cover.y, cover.width]).toEqual([0, 0, 899]);
+  expect((await panel(page).boundingBox())!.width).toBe(899);
+  await expect(listPane).toHaveAttribute("inert", "");
 });
 
 test("a narrow list leaves out the labels column, a row with one label as well as one with several", async ({ page }) => {
