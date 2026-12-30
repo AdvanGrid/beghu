@@ -4,6 +4,10 @@
 //! the commits 100 a page, all at once. Nothing is written unless every page is of that head: a
 //! file's `contents_url` names it, and the last commit is it.
 //!
+//! When the lists don't agree with the PR's totals, one of the two is of another moment, and another
+//! attempt settles it. If it doesn't, GitHub means it, and the last attempt takes the lists as they
+//! are, once the PR is seen not to have moved: its totals are worth having all the same.
+//!
 //! GitHub answers a page of files with 0 and 0 for each file past what one answer may hold
 //! (docs/research/github-pr-reads.md), so when the sums don't reach the PR's totals, the pages
 //! that end so are read again in smaller ones. It lists 3,000 files at most, and the newest 250
@@ -71,6 +75,17 @@ pub(super) struct Want {
     pub selected: bool,
 }
 
+/// A read of PR `t` under way.
+#[derive(Clone, Copy)]
+struct Ask<'a> {
+    app: &'a App,
+    t: &'a Target,
+    /// Nobody selected the PR: its requests keep to the pace (`pace.rs`).
+    ahead: bool,
+    /// The last attempt: lists that don't agree with the PR's totals are taken as they are.
+    last: bool,
+}
+
 /// Why an attempt at a read failed.
 enum Failed {
     /// GitHub shows the installation no such PR.
@@ -104,7 +119,13 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
     // A read that gave up before is over: this is another.
     app.repo_store().set_failing(pr, None);
     for attempt in 1.. {
-        let failed = match attempt_read(app, t, facts.take(), want.selected).await {
+        let ask = Ask {
+            app,
+            t,
+            ahead: !want.selected,
+            last: attempt == of,
+        };
+        let failed = match attempt_read(ask, facts.take()).await {
             Ok(wrote) => {
                 app.repo_store().set_failing(pr, None);
                 // Whoever heard of the attempts before hears that they're over.
@@ -164,17 +185,13 @@ fn tell_failed(app: &App, t: &Target, attempt: u32, of: u32, wait: Option<Durati
 }
 
 /// One attempt; whether it wrote anything.
-async fn attempt_read(
-    app: &App,
-    t: &Target,
-    facts: Option<Facts>,
-    selected: bool,
-) -> Result<bool, Failed> {
+async fn attempt_read(ask: Ask<'_>, facts: Option<Facts>) -> Result<bool, Failed> {
+    let Ask { app, t, .. } = ask;
     let s = app.repo_store();
     let known = facts.is_some();
     let facts = match facts {
         Some(f) => f,
-        None => pull(app, t).await?,
+        None => pull(ask).await?,
     };
     let (repo, number) = (t.repo, t.number);
     let held = s
@@ -194,11 +211,21 @@ async fn attempt_read(
         }
         return Ok(false);
     }
-    if selected && !known {
+    if !ask.ahead && !known {
         missed(app, t, &facts).await;
     }
-    let (files, commits) = tokio::try_join!(files(app, t, &facts), commits(app, t, &facts))?;
-    let digest = digest(&files);
+    let (files, commits) = tokio::try_join!(files(ask, &facts), commits(ask, &facts))?;
+    if let Some(why) = files.odd.or(commits.odd) {
+        if pull(ask).await? != facts {
+            return Err(again(why));
+        }
+        eprintln!(
+            "repo store: {}/{}#{}: kept, though {why}",
+            t.owner, t.name, t.number
+        );
+    }
+    let (files, commits) = (files.items, commits.items);
+    let (files_digest, commits_digest) = (files_digest(&files), commits_digest(&commits));
     let write = {
         let facts = facts.clone();
         move |tx: &repo_db::Transaction| {
@@ -211,7 +238,8 @@ async fn attempt_read(
                 facts.additions,
                 facts.deletions,
                 facts.commits,
-                &digest,
+                &files_digest,
+                &commits_digest,
                 facts.closed_at,
                 crate::now(),
             )?;
@@ -236,13 +264,10 @@ async fn attempt_read(
                     number,
                     k as i64,
                     &c.sha,
-                    &c.commit.message,
-                    c.commit.who().map_or("", |a| a.name.as_str()),
-                    c.author.as_ref().map(|a| a.login.as_str()),
-                    c.commit
-                        .who()
-                        .and_then(|a| parse_time(&a.date))
-                        .unwrap_or(0),
+                    &c.message,
+                    &c.author_name,
+                    c.author_login.as_deref(),
+                    c.at,
                 )?;
             }
             Ok(())
@@ -253,17 +278,33 @@ async fn attempt_read(
     Ok(true)
 }
 
-/// Names a file list: the same files, the same name.
-fn digest(files: &[Listed]) -> String {
+/// Names a list by what's in it: the same rows, the same name.
+fn digest(rows: impl Iterator<Item = String>) -> String {
     let mut digest = sha2::Sha256::new();
-    for f in files {
-        digest.update(format!(
-            "{}\0{:?}\0{}\0{}\0{}\0{}\n",
-            f.filename, f.previous_filename, f.status, f.additions, f.deletions, f.sha
-        ));
+    for row in rows {
+        digest.update(row.len().to_le_bytes());
+        digest.update(row);
     }
     let hash = digest.finalize();
     hash.iter().take(12).map(|b| format!("{b:02x}")).collect()
+}
+
+fn files_digest(files: &[Listed]) -> String {
+    digest(files.iter().map(|f| {
+        format!(
+            "{}\0{:?}\0{}\0{}\0{}\0{}",
+            f.filename, f.previous_filename, f.status, f.additions, f.deletions, f.sha
+        )
+    }))
+}
+
+fn commits_digest(commits: &[ListedCommit]) -> String {
+    digest(commits.iter().map(|c| {
+        format!(
+            "{}\0{}\0{}\0{:?}\0{}",
+            c.sha, c.at, c.author_name, c.author_login, c.message
+        )
+    }))
 }
 
 /// A selection found a head the store didn't have: unless the mirror has it already, its webhook
@@ -297,8 +338,9 @@ async fn missed(app: &App, t: &Target, facts: &Facts) {
     }
 }
 
-/// A read with the installation's token, its quota noted for whoever holds off on it.
-async fn get(app: &App, t: &Target, path: &str) -> Result<serde_json::Value, Failed> {
+/// A read with the installation's token, in its turn, its quota noted for whoever holds off on it.
+async fn get(ask: Ask<'_>, path: &str) -> Result<serde_json::Value, Failed> {
+    let Ask { app, t, ahead, .. } = ask;
     let installations = app.installations();
     let mut tried = false;
     loop {
@@ -308,7 +350,11 @@ async fn get(app: &App, t: &Target, path: &str) -> Result<serde_json::Value, Fai
             Err(crate::github::Error::Status(404)) => return Err(Failed::Gone),
             Err(e) => return Err(failed(app, t, e.into())),
         };
-        match app.github().rest_if_changed(&token, path, None).await {
+        let asked = {
+            let _turn = app.repo_store().pace.turn(t.installation, ahead).await;
+            app.github().rest_if_changed(&token, path, None).await
+        };
+        match asked {
             Ok((fetched, quota)) => {
                 if let Some(q) = quota {
                     app.reconcile()
@@ -349,7 +395,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> Result<T, Fail
 }
 
 /// `GET /repos/{owner}/{repo}/pulls/{number}`.
-async fn pull(app: &App, t: &Target) -> Result<Facts, Failed> {
+async fn pull(ask: Ask<'_>) -> Result<Facts, Failed> {
     #[derive(Deserialize)]
     struct Ref {
         sha: String,
@@ -366,8 +412,9 @@ async fn pull(app: &App, t: &Target) -> Result<Facts, Failed> {
         commits: i64,
         closed_at: Option<String>,
     }
+    let t = ask.t;
     let path = format!("/repos/{}/{}/pulls/{}", t.owner, t.name, t.number);
-    let p: Pull = parse(get(app, t, &path).await?)?;
+    let p: Pull = parse(get(ask, &path).await?)?;
     Ok(Facts {
         head_sha: p.head.sha,
         base_ref: p.base.name,
@@ -400,14 +447,30 @@ struct Listed {
     sha: String,
 }
 
+/// A list as GitHub gave it, and how it disagrees with the PR's totals, on the last attempt: on
+/// an earlier one that's a failure.
+struct List<T> {
+    items: Vec<T>,
+    odd: Option<&'static str>,
+}
+
+impl<T> List<T> {
+    fn checked(ask: Ask<'_>, items: Vec<T>, odd: Option<&'static str>) -> Result<List<T>, Failed> {
+        match odd {
+            Some(why) if !ask.last => Err(again(why)),
+            _ => Ok(List { items, odd }),
+        }
+    }
+}
+
 /// The files `at..at + size`, in one answer: `at` is a multiple of `size`.
 async fn files_page(
-    app: &App,
-    t: &Target,
+    ask: Ask<'_>,
     facts: &Facts,
     at: usize,
     size: usize,
 ) -> Result<Vec<File>, Failed> {
+    let t = ask.t;
     let path = format!(
         "/repos/{}/{}/pulls/{}/files?per_page={size}&page={}",
         t.owner,
@@ -415,7 +478,7 @@ async fn files_page(
         t.number,
         at / size + 1
     );
-    let page: Vec<File> = parse(get(app, t, &path).await?)?;
+    let page: Vec<File> = parse(get(ask, &path).await?)?;
     let elsewhere = page
         .iter()
         .filter(|f| f.status != "removed")
@@ -433,22 +496,27 @@ fn cut_short(page: &[File]) -> bool {
         .is_some_and(|f| f.additions + f.deletions == 0 && f.status != "renamed")
 }
 
-async fn files(app: &App, t: &Target, facts: &Facts) -> Result<Vec<Listed>, Failed> {
+async fn files(ask: Ask<'_>, facts: &Facts) -> Result<List<Listed>, Failed> {
+    let t = ask.t;
     let n = usize::try_from(facts.files).unwrap_or(0).min(MOST_FILES);
     let pages = |starts: Vec<usize>, size: usize| {
         stream::iter(starts)
             .map(move |at| async move {
-                let page = files_page(app, t, facts, at, size).await?;
+                let page = files_page(ask, facts, at, size).await?;
                 Ok::<_, Failed>((at, page))
             })
             .buffered(PAGES_AT_ONCE)
             .try_collect::<Vec<_>>()
     };
     let mut held = pages((0..n).step_by(FILES_PAGE).collect(), FILES_PAGE).await?;
-    if held.iter().map(|(_, p)| p.len()).sum::<usize>() != n {
-        return Err(again(
-            "GitHub listed another number of files than it counts",
-        ));
+    let odd = |held: &[(usize, Vec<File>)]| {
+        let listed: usize = held.iter().map(|(_, p)| p.len()).sum();
+        (listed != n).then_some("GitHub listed another number of files than it counts")
+    };
+    if let Some(why) = odd(&held)
+        && !ask.last
+    {
+        return Err(again(why));
     }
     // Past 3,000 files the listed ones never add up to the totals, so every page that ends
     // without counts is asked again.
@@ -480,7 +548,8 @@ async fn files(app: &App, t: &Target, facts: &Facts) -> Result<Vec<Listed>, Fail
             t.owner, t.name, t.number
         );
     }
-    let files: Vec<Listed> = held
+    let odd = odd(&held);
+    let files = held
         .into_iter()
         .flat_map(|(_, p)| p)
         .map(|f| Listed {
@@ -493,10 +562,7 @@ async fn files(app: &App, t: &Target, facts: &Facts) -> Result<Vec<Listed>, Fail
             sha: f.sha.unwrap_or_default(),
         })
         .collect();
-    match files.len() == n {
-        true => Ok(files),
-        false => Err(again("the PR's files changed while they were read")),
-    }
+    List::checked(ask, files, odd)
 }
 
 #[derive(Deserialize)]
@@ -532,7 +598,17 @@ struct Login {
     login: String,
 }
 
-async fn commits(app: &App, t: &Target, facts: &Facts) -> Result<Vec<Commit>, Failed> {
+/// A commit as the store keeps it.
+struct ListedCommit {
+    sha: String,
+    message: String,
+    author_name: String,
+    author_login: Option<String>,
+    at: i64,
+}
+
+async fn commits(ask: Ask<'_>, facts: &Facts) -> Result<List<ListedCommit>, Failed> {
+    let t = ask.t;
     let n = usize::try_from(facts.commits)
         .unwrap_or(0)
         .min(MOST_COMMITS);
@@ -542,16 +618,33 @@ async fn commits(app: &App, t: &Target, facts: &Facts) -> Result<Vec<Commit>, Fa
                 "/repos/{}/{}/pulls/{}/commits?per_page={COMMITS_PAGE}&page={page}",
                 t.owner, t.name, t.number
             );
-            parse(get(app, t, &path).await?)
+            parse(get(ask, &path).await?)
         })
         .buffered(PAGES_AT_ONCE)
         .try_collect()
         .await?;
-    let all: Vec<Commit> = pages.into_iter().flatten().collect();
-    if all.len() != n || all.last().is_some_and(|c| c.sha != facts.head_sha) {
-        return Err(again("the PR moved while its commits were read"));
-    }
-    Ok(all)
+    let all: Vec<ListedCommit> = pages
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            let who = c.commit.who();
+            ListedCommit {
+                at: who.and_then(|a| parse_time(&a.date)).unwrap_or(0),
+                author_name: who.map(|a| a.name.clone()).unwrap_or_default(),
+                sha: c.sha,
+                message: c.commit.message,
+                author_login: c.author.map(|a| a.login),
+            }
+        })
+        .collect();
+    let odd = if all.len() != n {
+        Some("GitHub listed another number of commits than it counts")
+    } else if all.last().is_some_and(|c| c.sha != facts.head_sha) {
+        Some("the last commit GitHub listed isn't the PR's head")
+    } else {
+        None
+    };
+    List::checked(ask, all, odd)
 }
 
 /// When each PR's last `pull` event went, and the parts held back since.

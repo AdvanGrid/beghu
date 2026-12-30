@@ -5,13 +5,17 @@
  */
 export type PullSection = { 
 /**
- * The head these were read at, which names the commits' list.
+ * The head these were read at.
  */
 head: string, files: number, additions: number, deletions: number, commits: number, 
 /**
  * Names the file list.
  */
 digest: string, 
+/**
+ * Names the commits' list.
+ */
+commits_digest: string, 
 /**
  * `true` while they're behind a push, or a new base branch, that beghu knows of.
  */

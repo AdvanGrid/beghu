@@ -127,6 +127,10 @@ pub struct RepoStoreConfig {
     /// branch, and at startup and hourly for what the store is missing. Always, in a deploy;
     /// tests about something else leave it out, so only their own calls reach GitHub.
     pub read_ahead: bool,
+    /// How many requests a minute reading ahead makes of one installation, after a burst of a sixth
+    /// of them (`repo_store/pace.rs`): 600, two thirds of what GitHub allows it in all. `None` is
+    /// as fast as they come, for tests and `BEGHU_DEV_UNPACED`.
+    pub ahead_per_minute: Option<u32>,
     /// The waits between the attempts at reading a PR (1, 2, 4 and 8 s: five attempts). GitHub's
     /// `Retry-After` may make one longer.
     pub retry_waits: Vec<Duration>,
@@ -143,6 +147,7 @@ impl Default for RepoStoreConfig {
         RepoStoreConfig {
             files: RepoStoresConfig::default(),
             read_ahead: true,
+            ahead_per_minute: Some(600),
             retry_waits: [1, 2, 4, 8].map(Duration::from_secs).to_vec(),
             quota_check_every: Duration::from_secs(60),
             tend_every: Duration::from_secs(60 * 60),
@@ -443,6 +448,7 @@ impl Config {
         let app_key = secret("GITHUB_APP_PRIVATE_KEY")?.replace("\\n", "\n");
         let api_url = optional("GITHUB_API_URL", "https://api.github.com");
         let dev_image_hosts = dev_image_hosts(&api_url)?;
+        let ahead_per_minute = ahead_per_minute(&api_url)?;
         if crate::installations::is_dev_key(&crate::installations::parse_key(&app_key)?)
             && !is_loopback(&api_url)
         {
@@ -474,7 +480,10 @@ impl Config {
             },
             web_dir: std::env::var("BEGHU_WEB_DIR").ok().map(PathBuf::from),
             mirrors: MirrorsConfig::from_env()?,
-            repo_store: RepoStoreConfig::default(),
+            repo_store: RepoStoreConfig {
+                ahead_per_minute,
+                ..RepoStoreConfig::default()
+            },
             analysis_tools: std::env::var("BEGHU_ANALYSIS_DIR").ok().map(PathBuf::from),
             analysis_chain: &analysis::CHAIN,
             runs: RunLifetimes::default(),
@@ -629,6 +638,18 @@ fn dev_image_hosts(api_url: &str) -> Result<Vec<std::net::SocketAddr>, String> {
             )),
         })
         .collect()
+}
+
+/// `BEGHU_DEV_UNPACED=1`: PRs are read ahead as fast as a Fake GitHub on this machine answers, for
+/// making the dev stack's pristine repo stores.
+fn ahead_per_minute(api_url: &str) -> Result<Option<u32>, String> {
+    match flag("BEGHU_DEV_UNPACED")? {
+        true if is_loopback(api_url) => Ok(None),
+        true => Err(format!(
+            "BEGHU_DEV_UNPACED is for dev against a Fake GitHub on this machine, and GITHUB_API_URL is {api_url}"
+        )),
+        false => Ok(RepoStoreConfig::default().ahead_per_minute),
+    }
 }
 
 /// `BEGHU_DEV_WRITABLE_REPOS`: `owner/name`s, kept in lower case (GitHub's names aren't case

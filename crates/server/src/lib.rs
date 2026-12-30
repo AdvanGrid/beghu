@@ -622,7 +622,7 @@ pub fn router(app: App) -> Router {
             get(repo_store::files),
         )
         .route(
-            "/{owner}/{repo}/pulls/{number}/commits/{head}",
+            "/{owner}/{repo}/pulls/{number}/commits/{digest}",
             get(repo_store::commits),
         )
         .route("/cli/codes/{code}", get(cli::login::by_code))

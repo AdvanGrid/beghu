@@ -16,9 +16,10 @@ const WAIT: f64 = 60.0;
 /// `AdvanGrid/beghu`, whose state PRs (`fixture::state`) these tests push to.
 const REPO: &str = fixture::recorded::REPO;
 
-/// PRs are read ahead, with waits between attempts short enough to sit through.
+/// PRs are read ahead at once, with waits between attempts short enough to sit through.
 fn ahead(c: &mut beghu_server::Config) {
     c.repo_store.read_ahead = true;
+    c.repo_store.ahead_per_minute = None;
     c.repo_store.retry_waits = [50, 100, 200, 400].map(Duration::from_millis).to_vec();
     c.repo_store.quota_check_every = Duration::from_millis(200);
 }
@@ -122,12 +123,15 @@ async fn files(s: &Stack, b: &Browser, pr: &Pr, section: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// The PR's commits' SHAs against `base`, oldest first.
-async fn commits(s: &Stack, b: &Browser, pr: &Pr, section: &Value, base: &str) -> Vec<String> {
-    let path = pr.api(&format!(
-        "commits/{}?base={base}",
-        section["head"].as_str().unwrap()
-    ));
+/// Where the PR's commits are, by its section.
+fn commits_at(pr: &Pr, section: &Value) -> String {
+    let digest = section["commits_digest"].as_str().unwrap();
+    pr.api(&format!("commits/{digest}"))
+}
+
+/// The PR's commits' SHAs, oldest first.
+async fn commits(s: &Stack, b: &Browser, pr: &Pr, section: &Value) -> Vec<String> {
+    let path = commits_at(pr, section);
     let (status, list) = s.api(&mut b.clone(), &path).await;
     assert_eq!(status, 200, "{path}: {list}");
     list["commits"]
@@ -215,6 +219,36 @@ fn stores(s: &Stack) -> HashSet<String> {
         .unwrap_or_default()
 }
 
+/// `b`'s account syncs `repos`, and nothing else, or every repo it sees.
+async fn pick(s: &Stack, b: &Browser, repos: Option<&[&str]>) {
+    let (_, visible) = s.api(&mut b.clone(), "/api/repos").await;
+    let named = |r: &&Value| {
+        repos.is_none_or(|all| {
+            all.iter()
+                .any(|full| full.split_once('/') == r["owner"].as_str().zip(r["name"].as_str()))
+        })
+    };
+    let all = visible["repos"].as_array().unwrap().iter();
+    let picked: Vec<&Value> = all.filter(named).map(|r| &r["id"]).collect();
+    assert!(!picked.is_empty(), "{visible}");
+    let res = s
+        .api_write(b, reqwest::Method::PUT, "/api/repos")
+        .json(&json!({ "repos": picked }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+}
+
+/// Waits until `b`'s account has everything it picked.
+async fn imported(s: &Stack, b: &Browser) {
+    until(3.0 * WAIT, "the import", || async {
+        let (_, me) = s.api(&mut b.clone(), "/api/me").await;
+        (me["import"].is_null() && !me["repos"].as_array()?.is_empty()).then_some(())
+    })
+    .await;
+}
+
 /// Signed in as the account that syncs every repo.
 async fn tomsj(s: &Stack) -> Browser {
     s.sign_in("tomsj").await
@@ -224,28 +258,9 @@ async fn tomsj(s: &Stack) -> Browser {
 async fn an_import_reads_every_open_prs_files_and_commits() {
     let s = start_fresh_with(ahead).await;
     let b = tomsj(&s).await;
-    let (_, visible) = s.api(&mut b.clone(), "/api/repos").await;
-    let picked: Vec<&Value> = visible["repos"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| &r["id"])
-        .collect();
-    let res = s
-        .api_write(&b, reqwest::Method::PUT, "/api/repos")
-        .json(&json!({ "repos": picked }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(res.status(), 200);
-    let all = until(3.0 * WAIT, "the import", || async {
-        let (_, me) = s.api(&mut b.clone(), "/api/me").await;
-        match me["import"].is_null() && !me["repos"].as_array()?.is_empty() {
-            true => Some(open_prs(&s, &b, "").await),
-            false => None,
-        }
-    })
-    .await;
+    pick(&s, &b, None).await;
+    imported(&s, &b).await;
+    let all = open_prs(&s, &b, "").await;
     assert!(all.len() > 20, "{} open PRs", all.len());
     let mut repos = HashSet::new();
     for pr in &all {
@@ -265,13 +280,13 @@ async fn an_import_reads_every_open_prs_files_and_commits() {
     let large = state_pr(&s, &b, LARGE).await;
     let p = section(&s, &b, &large).await;
     assert_eq!((&p["files"], &p["commits"]), (&json!(332), &json!(289)));
-    let listed = commits(&s, &b, &large, &p, "main").await;
+    let listed = commits(&s, &b, &large, &p).await;
     assert_eq!(listed.len(), 250, "GitHub lists the newest 250");
     assert_eq!(p["head"], listed[249].as_str());
     let typical = state_pr(&s, &b, TYPICAL).await;
     let p = section(&s, &b, &typical).await;
     assert_eq!((&p["files"], &p["commits"]), (&json!(7), &json!(2)));
-    assert_eq!(commits(&s, &b, &typical, &p, "open").await.len(), 2);
+    assert_eq!(commits(&s, &b, &typical, &p).await.len(), 2);
     // Past 3,000 files GitHub counts them all and lists the first 3,000.
     let many = state_pr(&s, &b, TOO_MANY_FILES).await;
     let p = section(&s, &b, &many).await;
@@ -358,7 +373,7 @@ async fn a_push_is_read_at_once_and_told_to_every_tab() {
     let b = tomsj(&s).await;
     let pr = state_pr(&s, &b, TYPICAL).await;
     let old = until_read(&s, &b, &pr).await;
-    let before = commits(&s, &b, &pr, &old, "open").await;
+    let before = commits(&s, &b, &pr, &old).await;
     quiet(&s).await;
     let mut tab = s.stream(&b).await;
     tab.reset().await;
@@ -386,7 +401,7 @@ async fn a_push_is_read_at_once_and_told_to_every_tab() {
     );
     // One page of files and one of commits: the PR's own totals came with its read-back.
     assert_eq!(pull_reads(&s).await - reads, 2);
-    let now = commits(&s, &b, &pr, &p, "open").await;
+    let now = commits(&s, &b, &pr, &p).await;
     assert_eq!(now[..before.len()], before);
     assert_eq!(now.len(), before.len() + 1);
 
@@ -433,10 +448,10 @@ async fn a_force_push_replaces_the_commits() {
     let b = tomsj(&s).await;
     let pr = state_pr(&s, &b, TYPICAL).await;
     let old = until_read(&s, &b, &pr).await;
-    let before = commits(&s, &b, &pr, &old, "open").await;
+    let before = commits(&s, &b, &pr, &old).await;
     let head = push(&s, &pr, json!({ "force": true, "commits": 1 })).await["head"].clone();
     let p = until_section(&s, &b, &pr, "the force-push", |p| p["head"] == head).await;
-    let now = commits(&s, &b, &pr, &p, "open").await;
+    let now = commits(&s, &b, &pr, &p).await;
     assert_eq!(p["commits"], now.len());
     assert_eq!(head, now.last().unwrap().as_str());
     assert!(now.iter().all(|c| !before.contains(c)), "{now:?}");
@@ -458,14 +473,11 @@ async fn a_new_base_branch_reads_the_same_head_again() {
     assert_eq!(p["head"], old["head"]);
     assert!(p["files"].as_i64().unwrap() > 300, "{p}");
     assert!(p["commits"].as_i64().unwrap() > 200, "{p}");
-    let now = commits(&s, &b, &pr, &p, "main").await;
+    let now = commits(&s, &b, &pr, &p).await;
     assert_eq!(now.len(), 250);
     // Against the old one the head's commits were others, at another address.
-    let path = pr.api(&format!(
-        "commits/{}?base=open",
-        p["head"].as_str().unwrap()
-    ));
-    assert_eq!(s.get(&mut b.clone(), &path).await.status(), 404);
+    let before = commits_at(&pr, &old);
+    assert_eq!(s.get(&mut b.clone(), &before).await.status(), 404);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -517,6 +529,100 @@ async fn reading_ahead_leaves_a_fifth_of_the_quota_and_a_selection_does_not_wait
     assert!(section(&s, &b, &other).await.is_null());
     s.fake("PUT", "/quota", json!({ "remaining": null })).await;
     until_read(&s, &b, &other).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reading_ahead_keeps_to_its_pace_and_a_selection_goes_past_it() {
+    let s = start_with(|c| {
+        ahead(c);
+        // One a second, after eleven at once.
+        c.repo_store.ahead_per_minute = Some(60);
+    })
+    .await;
+    let started = std::time::Instant::now();
+    let b = tomsj(&s).await;
+    until(WAIT, "the burst", || async {
+        (pull_reads(&s).await >= 10).then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let reads = pull_reads(&s).await;
+    // Each owner's installation has a pace of its own.
+    let mut all = open_prs(&s, &b, "").await;
+    let owners: HashSet<&str> = all
+        .iter()
+        .map(|p| p.repo.split('/').next().unwrap())
+        .collect();
+    let due = owners.len() as u64 * (12 + started.elapsed().as_secs());
+    assert!(reads <= due, "{reads} reads, {due} due");
+    // The least recently updated comes last: at this pace, minutes from now.
+    let last = all.pop().unwrap();
+    assert!(section(&s, &b, &last).await.is_null());
+    assert_eq!(select(&s, &b, &last).await, 204);
+    until_read(&s, &b, &last).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_that_never_agree_with_the_totals_are_kept_after_the_last_attempt() {
+    let s = start_with(|c| {
+        ahead(c);
+        c.repo_store.read_ahead = false;
+    })
+    .await;
+    let b = tomsj(&s).await;
+    let pr = open_prs(&s, &b, "repo:acme/web").await.remove(0);
+    let mut tab = s.stream(&b).await;
+    tab.reset().await;
+    // One commit too few or too many, and not the head: as while GitHub catches up with a push,
+    // but for good.
+    let odd = "3333333333333333333333333333333333333333";
+    let commit = json!({ "sha": odd, "commit": { "message": "Odd", "author": null, "committer": null }, "author": null });
+    s.fake(
+        "POST",
+        "/faults/rewrite",
+        json!({ "endpoint": pr.github("/commits"), "count": 50, "raw": json!([commit]).to_string() }),
+    )
+    .await;
+    assert_eq!(select(&s, &b, &pr).await, 204);
+    for attempt in 2..=5 {
+        assert_eq!(told(&mut tab, "fetch", &pr).await["attempt"], attempt);
+    }
+    let p = until_read(&s, &b, &pr).await;
+    assert!(!files(&s, &b, &pr, &p).await.is_empty());
+    assert_eq!(commits(&s, &b, &pr, &p).await, [odd]);
+    // And that's settled: another selection asks only whether the PR moved.
+    let reads = quiet(&s).await;
+    assert_eq!(select(&s, &b, &pr).await, 204);
+    assert_eq!(quiet(&s).await - reads, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn selecting_a_pr_says_nothing_of_another_repos_pr_with_its_number() {
+    let s = start_with(|c| {
+        c.repo_store.retry_waits = vec![Duration::from_secs(60)];
+    })
+    .await;
+    let b = tomsj(&s).await;
+    let (web, docs) = (
+        open_prs(&s, &b, "repo:acme/web").await,
+        open_prs(&s, &b, "repo:acme/docs").await,
+    );
+    let (one, other) = web
+        .iter()
+        .find_map(|w| Some((w, docs.iter().find(|d| d.number == w.number)?)))
+        .expect("two open PRs with one number");
+    let mut tab = s.stream(&b).await;
+    tab.reset().await;
+    fail(&s, json!({ "endpoint": one.github(""), "status": 502 })).await;
+    assert_eq!(select(&s, &b, one).await, 204);
+    told(&mut tab, "fetch", one).await;
+    // The other's is read, and the failing one's retry is only its own selection's to tell.
+    assert_eq!(select(&s, &b, other).await, 204);
+    let events = tab.events_for(Duration::from_secs(3)).await;
+    assert!(events.iter().any(|e| e.event == "pull"), "{events:?}");
+    assert!(events.iter().all(|e| e.event != "fetch"), "{events:?}");
+    assert_eq!(select(&s, &b, one).await, 204);
+    told(&mut tab, "fetch", one).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -667,10 +773,7 @@ async fn two_accounts_share_one_store_and_losing_access_closes_it() {
         "nothing is read for the second"
     );
     let file_list = pr.api(&format!("files/{}", p["digest"].as_str().unwrap()));
-    let commit_list = pr.api(&format!(
-        "commits/{}?base=main",
-        p["head"].as_str().unwrap()
-    ));
+    let commit_list = commits_at(&pr, &p);
 
     // One of them can't see the repo any more.
     s.fake(
@@ -699,6 +802,47 @@ async fn two_accounts_share_one_store_and_losing_access_closes_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_account_still_importing_a_repo_closes_nobody_elses_prs() {
+    let s = start_fresh_with(|c| {
+        ahead(c);
+        // The store is gone over often, and a PR taken to be closed goes at once.
+        c.repo_store.tend_every = Duration::from_millis(200);
+        c.repo_store.closed_kept_for = Duration::ZERO;
+    })
+    .await;
+    let member = s.sign_in("ilze-k").await;
+    pick(&s, &member, Some(&["acme/web"])).await;
+    imported(&s, &member).await;
+    let all = open_prs(&s, &member, "repo:acme/web").await;
+    for pr in &all {
+        until_read(&s, &member, pr).await;
+    }
+    // The first account by its ID is the one a store is compared with, and its import is slow.
+    let first = tomsj(&s).await;
+    s.fake(
+        "POST",
+        "/faults/latency",
+        json!({ "endpoint": "POST /graphql", "ms": 1500, "count": 1000 }),
+    )
+    .await;
+    pick(&s, &first, Some(&["acme/web"])).await;
+    let importing = || async {
+        let (_, me) = s.api(&mut first.clone(), "/api/me").await;
+        !me["import"].is_null()
+    };
+    let mut looked = 0;
+    while importing().await && looked < 8 {
+        for pr in &all {
+            assert!(!section(&s, &member, pr).await.is_null(), "{pr:?}");
+        }
+        looked += 1;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(looked > 3, "the import was over at once");
+    s.fake("DELETE", "/faults", json!({})).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_repo_only_a_dormant_account_synced_loses_its_store() {
     let mut s = start_with(ahead).await;
     let b = tomsj(&s).await;
@@ -720,11 +864,7 @@ async fn a_repo_only_a_dormant_account_synced_loses_its_store() {
     // Back from away: their PRs are read again.
     s.restart_with(ahead).await;
     let b = tomsj(&s).await;
-    until(3.0 * WAIT, "the import", || async {
-        let (_, me) = s.api(&mut b.clone(), "/api/me").await;
-        (me["import"].is_null() && !me["repos"].as_array()?.is_empty()).then_some(())
-    })
-    .await;
+    imported(&s, &b).await;
     until_read(&s, &b, &pr).await;
 }
 

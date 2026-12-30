@@ -164,6 +164,7 @@ refused either way.
 | `GITHUB_WEB_URL` | no | Default `https://github.com`. It serves the OAuth pages. |
 | `GITHUB_ATTACHMENTS_URL` | no | Default `https://private-user-images.githubusercontent.com`: where the attachment URLs GitHub mints into a post's HTML point. The attachment route fetches from nowhere else. Dev and CI point it at Fake GitHub's `/private-user-images`. |
 | `BEGHU_DEV_IMAGE_HOSTS` | no, dev only | Loopback `ip:port`s, comma-separated, that the image proxy may fetch from despite its address guard: Fake GitHub's stand-in for the web's image hosts. beghu refuses to start with it set unless `GITHUB_API_URL` is on this machine. Never set it in production. |
+| `BEGHU_DEV_UNPACED` | no, dev only | `1` lets beghu read PRs ahead as fast as Fake GitHub answers, without the pace that keeps it inside GitHub's limits: for making the dev stack's pristine repo stores. beghu refuses to start with it set unless `GITHUB_API_URL` is on this machine. |
 | `BEGHU_DEV_WRITABLE_REPOS` | no, dev only | `owner/name`s, comma-separated: the only repos beghu writes to. Any other write is refused before it reaches GitHub. `./dev-ctl start --github` sets it to `AdvanGrid/beghu-sandbox`. Leave it unset in production. |
 | `BEGHU_MIRROR_CONNECTIONS` | no | The cap on open mirror connections across all accounts. Default 256. |
 

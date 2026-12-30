@@ -7,10 +7,12 @@
 //!   it closes, and when someone selects it and GitHub's head isn't the one read.
 //! - **How it's read** (`queue.rs`): a line per installation, a selected PR's reads first; the
 //!   rest, newest-updated PR first, only while more than a fifth of the installation's hour is
-//!   left. Each PR gets five attempts, and the accounts with it selected see the waits (`fetch`).
+//!   left, and no faster than GitHub's own limits allow (`pace.rs`). Each PR gets five attempts,
+//!   and the accounts with it selected see the waits (`fetch`).
 //! - **Finding what's missing** ([`catch_up`]): a repo's open PRs in a mirror compared with the
-//!   store, at startup, after an import, for a store made empty, and hourly. A push whose webhook
-//!   came is read at once ([`changed`]), after the PR's own read-back (`pulls.rs`).
+//!   store, at startup, after an import, for a store made empty, once a sweep brought a PR's change
+//!   whose webhook didn't come, and hourly. A push whose webhook came is read at once
+//!   ([`changed`]), after the PR's own read-back (`pulls.rs`).
 //! - **Who sees it** ([`RepoStore::read`], the only way out of a store): an account that syncs the
 //!   repo and has at least Read on it, as its mirror says. A PR's detail carries its totals
 //!   ([`section`]); the file list and the commits have addresses of their own (`serve.rs`).
@@ -20,6 +22,7 @@
 
 mod folders;
 mod generated;
+mod pace;
 mod queue;
 mod read;
 mod serve;
@@ -35,7 +38,7 @@ pub(crate) use read::{Facts, Target};
 use repo_db::{Connection, QueryResult, RepoStores};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// How many PRs an account's tabs are taken to have open at once: the last it selected.
@@ -46,6 +49,7 @@ pub struct RepoStore {
     stores: RepoStores,
     cfg: RepoStoreConfig,
     queue: queue::Queue,
+    pace: pace::Pace,
     /// The PRs each account last selected, newest last: who hears of a PR's `fetch`.
     selected: Mutex<HashMap<i64, VecDeque<(i64, i64)>>>,
     /// The reads GitHub is failing, by PR, as `fetch` last told of them: for a tab that opens, or
@@ -72,10 +76,25 @@ impl Failing {
     }
 }
 
+/// A repo whose store an account may read.
+pub(crate) struct Readable {
+    pub id: i64,
+    /// As GitHub spells them.
+    pub owner: String,
+    pub name: String,
+}
+
+/// The one rule on who may read a repo's store: an account that syncs the repo and has at least
+/// Read on it, as its mirror says. A role not read yet is no role.
+fn may_read(synced: bool, role: Option<&str>) -> bool {
+    synced && role.and_then(Role::parse).is_some()
+}
+
 impl RepoStore {
     pub fn new(dir: &Path, cfg: RepoStoreConfig) -> RepoStore {
         RepoStore {
             stores: RepoStores::new(dir, cfg.files.clone()),
+            pace: pace::Pace::new(cfg.ahead_per_minute),
             cfg,
             queue: queue::Queue::default(),
             selected: Mutex::default(),
@@ -84,8 +103,32 @@ impl RepoStore {
         }
     }
 
-    /// The one way anything read for an account comes out of a store: `f` runs only if the
-    /// account syncs the repo and has at least Read on it, as its mirror says. `None` otherwise.
+    /// `owner/name`, if `account` may read its store ([`may_read`]): what a request that names a
+    /// repo starts with, whether it reads the store or has something read into it.
+    pub(crate) async fn readable(
+        app: &App,
+        account: i64,
+        owner: &str,
+        name: &str,
+    ) -> Result<Option<Readable>, dbrt::Error> {
+        let (o, n) = (owner.to_owned(), name.to_owned());
+        let access = app
+            .mirrors()
+            .read(account, Caller::Request, move |c| {
+                mirror_db::q::repo_access_named(c, &o, &n)
+            })
+            .await?;
+        Ok(access
+            .filter(|r| may_read(r.synced, r.role.as_deref()))
+            .map(|r| Readable {
+                id: r.id,
+                owner: r.owner,
+                name: r.name,
+            }))
+    }
+
+    /// The one way anything read for an account comes out of a store: `f` runs only if it may
+    /// read it ([`may_read`]). `None` otherwise.
     pub async fn read<T, F>(
         &self,
         app: &App,
@@ -103,10 +146,7 @@ impl RepoStore {
                 mirror_db::q::repo_access(c, repo)
             })
             .await?;
-        // A role not read yet is no role.
-        let allowed =
-            access.is_some_and(|r| r.synced && r.role.as_deref().and_then(Role::parse).is_some());
-        if !allowed {
+        if !access.is_some_and(|r| may_read(r.synced, r.role.as_deref())) {
             return Ok(None);
         }
         self.stores.read(repo, Caller::Request, f).await.map(Some)
@@ -141,6 +181,12 @@ impl RepoStore {
         prs.filter_map(|pr| failing.get(pr))
             .map(Failing::event)
             .collect()
+    }
+
+    /// The PR's failing read, if GitHub is failing one.
+    fn failing(&self, repo: i64, number: i64) -> Option<StreamFetch> {
+        let failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
+        failing.get(&(repo, number)).map(Failing::event)
     }
 
     fn set_failing(&self, pr: (i64, i64), now: Option<Failing>) {
@@ -261,9 +307,10 @@ async fn prune(app: &App, repo: i64) {
     }
 }
 
-/// Queues the reads repo `repo`'s store is missing: every open PR of the first active mirror that
-/// syncs it whose head or base branch isn't the one the store was read at, newest-updated first.
-/// A PR that closed meanwhile is marked so.
+/// Queues the reads repo `repo`'s store is missing: every open PR whose head or base branch isn't
+/// the one the store was read at, newest-updated first. A PR that closed meanwhile is marked so.
+/// It goes by the first active mirror that has the whole repo: one still importing it has only
+/// some of its PRs, and says nothing of the rest.
 pub async fn catch_up(app: &App, repo: i64) {
     let s = app.repo_store();
     if !s.cfg.read_ahead {
@@ -274,24 +321,27 @@ pub async fn catch_up(app: &App, repo: i64) {
             .control()
             .read(move |c| control_db::q::fan_out_targets(c, repo))
             .await?;
-        let Some(&account) = who.first() else {
+        if who.is_empty() {
             return Ok(None);
-        };
+        }
         // Someone syncs it (again).
         s.stores.revive(repo);
         let held = s
             .stores
             .read(repo, Caller::Sweep, repo_db::q::pull_heads)
             .await?;
-        let gaps = app.mirrors().read(account, Caller::Sweep, move |c| {
+        let held: HashMap<i64, _> = held.into_iter().map(|p| (p.number, p)).collect();
+        let held = Arc::new(held);
+        let gaps_in = move |c: &mirror_db::Connection,
+                            held: &HashMap<i64, repo_db::q::PullHeadsRow>| {
             use mirror_db::q;
-            let Some(r) = q::repo_installation(c, repo)?.filter(|r| r.synced) else {
+            let whole = |r: &q::RepoInstallationRow| r.synced && !r.importing;
+            let Some(r) = q::repo_installation(c, repo)?.filter(whole) else {
                 return Ok(None);
             };
             let Some(installation) = r.installation_id else {
                 return Ok(None);
             };
-            let held: HashMap<i64, _> = held.into_iter().map(|p| (p.number, p)).collect();
             let open = q::open_pulls(c, repo)?;
             let numbers: HashSet<i64> = open.iter().map(|p| p.number).collect();
             // Newest-updated first, as the query orders them.
@@ -308,16 +358,27 @@ pub async fn catch_up(app: &App, repo: i64) {
                 .collect();
             let mut closed = Vec::new();
             for h in held.values() {
-                if h.closed_at.is_none() && !numbers.contains(&h.number) {
-                    closed.push((
-                        h.number,
-                        q::pull_head(c, repo, h.number)?.and_then(|p| p.closed_at),
-                    ));
+                // A PR the mirror doesn't have at all isn't known to have closed.
+                if h.closed_at.is_none()
+                    && !numbers.contains(&h.number)
+                    && let Some(p) = q::pull_head(c, repo, h.number)?
+                {
+                    closed.push((h.number, p.closed_at));
                 }
             }
             Ok(Some((r.owner, r.name, installation, missing, closed)))
-        });
-        gaps.await
+        };
+        for account in who {
+            let held = held.clone();
+            let found = app
+                .mirrors()
+                .read(account, Caller::Sweep, move |c| gaps_in(c, &held))
+                .await?;
+            if found.is_some() {
+                return Ok(found);
+            }
+        }
+        Ok(None)
     };
     let (owner, name, installation, missing, closed) = match gaps.await {
         Ok(Some(found)) => found,
@@ -351,8 +412,7 @@ pub async fn catch_up(app: &App, repo: i64) {
     }
 }
 
-/// A PR read back from GitHub (`pulls.rs`), as every webhook about it and every sweep that finds
-/// it changed does: its store follows. One that closed gets a last read; a closed one the store
+/// A PR read back from GitHub (`pulls.rs`), as every webhook about it has it: its store follows. One that closed gets a last read; a closed one the store
 /// doesn't hold is left out of it.
 pub(crate) async fn changed(app: &App, target: Target, updated_at: i64, facts: Facts) {
     let s = app.repo_store();

@@ -15,6 +15,8 @@ CREATE TABLE pulls (
   commit_count INTEGER NOT NULL,
   -- Names the file list as the browser gets it: its address there, so a new list is a new one.
   files_digest TEXT NOT NULL,
+  -- The commits' too: a base branch that moves can give the same head other commits.
+  commits_digest TEXT NOT NULL,
   -- When GitHub says it closed; NULL while it's open.
   closed_at INTEGER,
   read_at INTEGER NOT NULL

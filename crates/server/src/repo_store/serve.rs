@@ -4,39 +4,44 @@
 //!   are at;
 //! - `GET /api/{owner}/{repo}/pulls/{n}/files/{digest}`: the file list, by folder
 //!   (`folders.rs`);
-//! - `GET /api/{owner}/{repo}/pulls/{n}/commits/{head}?base=<branch>`: the commits. The branch is
-//!   part of the address because another base gives the same head other commits.
+//! - `GET /api/{owner}/{repo}/pulls/{n}/commits/{digest}`: the commits.
 //!
-//! Both lists are `private, immutable`: a new list has a new address, and an old one is a `404`,
-//! which tells the tab to read the detail again.
+//! Both lists are `private, immutable`, so each is named by what's in it (the head alone doesn't
+//! name the commits: a base branch that moves gives it others) and by the version of the form it's
+//! sent in. A new list has a new address, and an old one is a `404`, which tells the tab to read the
+//! detail again.
 //!
 //! - `POST /api/{owner}/{repo}/pulls/{n}/select`: someone looks at the PR now. Its reads go first,
 //!   and GitHub's head is compared with the one read. Nothing on screen waits for it: `204` before
-//!   GitHub is asked anything.
+//!   GitHub is asked anything. It takes the same access as reading the store does.
 
 use super::folders::{self, PullFolder, RULES};
 use super::read::Target;
+use super::{Readable, RepoStore};
 use crate::App;
-use crate::analyses::runs::{pr_number, readable_repo};
+use crate::analyses::runs::pr_number;
 use crate::auth::Session;
 use crate::error::ApiError;
 use crate::live::Push;
 use axum::Json;
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use mirror_db::Caller;
 use repo_db::q;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use ts_rs::TS;
 
 const IMMUTABLE: &str = "private, max-age=31536000, immutable";
+/// The version of [`PullCommits`]'s form: part of the list's address, so one in an older form is
+/// never served from a cache. (A file list's is [`RULES`].)
+const COMMITS_FORM: u32 = 1;
 
 /// What a PR changes, all told: the detail's `pull` section.
 #[derive(Serialize, TS)]
 #[ts(export)]
 pub struct PullSection {
-    /// The head these were read at, which names the commits' list.
+    /// The head these were read at.
     pub head: String,
     pub files: i64,
     pub additions: i64,
@@ -44,6 +49,8 @@ pub struct PullSection {
     pub commits: i64,
     /// Names the file list.
     pub digest: String,
+    /// Names the commits' list.
+    pub commits_digest: String,
     /// `true` while they're behind a push, or a new base branch, that beghu knows of.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
@@ -78,13 +85,21 @@ pub async fn section(
         additions: p.additions,
         deletions: p.deletions,
         commits: p.commit_count,
-        digest: address(&p.files_digest),
+        digest: address(&p.files_digest, RULES),
+        commits_digest: address(&p.commits_digest, COMMITS_FORM),
     })
 }
 
-/// A list's address: what it holds, and the rules it's grouped by.
-fn address(digest: &str) -> String {
-    format!("{digest}-{RULES}")
+/// A list's address: what it holds, and the version of the form it's sent in.
+fn address(digest: &str, form: u32) -> String {
+    format!("{digest}-{form}")
+}
+
+/// The repo a request names, if its account may read the store; `404` otherwise.
+async fn readable(app: &App, s: &Session, owner: &str, name: &str) -> Result<Readable, ApiError> {
+    RepoStore::readable(app, s.account, owner, name)
+        .await?
+        .ok_or(ApiError::Gone)
 }
 
 /// The files a PR changes. GitHub lists 3,000 at most; the detail has the true total.
@@ -137,14 +152,14 @@ pub async fn files(
     Path((owner, name, number, digest)): Path<(String, String, String, String)>,
 ) -> Result<Response, ApiError> {
     let number = pr_number(&number)?;
-    let repo = readable_repo(&app, s.account, &owner, &name)
-        .await?
-        .ok_or(ApiError::Gone)?;
+    let repo = readable(&app, &s, &owner, &name).await?;
     let files = app
         .repo_store()
         .read(&app, s.account, repo.id, move |c| {
             match q::pull(c, number)? {
-                Some(p) if address(&p.files_digest) == digest => q::files(c, number).map(Some),
+                Some(p) if address(&p.files_digest, RULES) == digest => {
+                    q::files(c, number).map(Some)
+                }
                 _ => Ok(None),
             }
         })
@@ -156,27 +171,19 @@ pub async fn files(
     }))
 }
 
-#[derive(Deserialize)]
-pub struct CommitsQuery {
-    base: String,
-}
-
-/// `GET /api/{owner}/{repo}/pulls/{n}/commits/{head}?base=<branch>`.
+/// `GET /api/{owner}/{repo}/pulls/{n}/commits/{digest}`.
 pub async fn commits(
     State(app): State<App>,
     Extension(s): Extension<Session>,
-    Path((owner, name, number, head)): Path<(String, String, String, String)>,
-    Query(at): Query<CommitsQuery>,
+    Path((owner, name, number, digest)): Path<(String, String, String, String)>,
 ) -> Result<Response, ApiError> {
     let number = pr_number(&number)?;
-    let repo = readable_repo(&app, s.account, &owner, &name)
-        .await?
-        .ok_or(ApiError::Gone)?;
+    let repo = readable(&app, &s, &owner, &name).await?;
     let commits = app
         .repo_store()
         .read(&app, s.account, repo.id, move |c| {
             match q::pull(c, number)? {
-                Some(p) if p.head_sha == head && p.base_ref == at.base => {
+                Some(p) if address(&p.commits_digest, COMMITS_FORM) == digest => {
                     q::commits(c, number).map(Some)
                 }
                 _ => Ok(None),
@@ -208,9 +215,7 @@ pub async fn select(
     Path((owner, name, number)): Path<(String, String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let number = pr_number(&number)?;
-    let repo = readable_repo(&app, s.account, &owner, &name)
-        .await?
-        .ok_or(ApiError::Gone)?;
+    let repo = readable(&app, &s, &owner, &name).await?;
     let id = repo.id;
     let installation = app
         .mirrors()
@@ -227,8 +232,7 @@ pub async fn select(
     let store = app.repo_store();
     store.note_selected(s.account, (id, number));
     // It's being retried already: they hear of the wait it's in.
-    let failing = store.failing_for(s.account).into_iter();
-    for f in failing.filter(|f| f.number == number && f.wait.is_some()) {
+    if let Some(f) = store.failing(id, number).filter(|f| f.wait.is_some()) {
         app.hub().publish(s.account, Push::Fetch(f));
     }
     let target = Target {

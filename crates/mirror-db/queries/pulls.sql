@@ -1,10 +1,12 @@
 -- What the repo stores (the server's `repo_store`) need of a mirror: which PRs a repo has open,
 -- and at which head.
 
--- Whose token reads a repo, and whether the account syncs it.
+-- Whose token reads a repo, and whether the account syncs it and has all of it.
 -- name: repo_installation :opt
 -- param: id i64
-SELECT r.owner, r.name, r.installation_id, r.synced AS "synced: bool" FROM repos r WHERE r.id = :id;
+SELECT r.owner, r.name, r.installation_id, r.synced AS "synced: bool",
+       r.importing AS "importing: bool"
+FROM repos r WHERE r.id = :id;
 
 -- The repo's open PRs, the newest-updated first.
 -- name: open_pulls :many

@@ -98,6 +98,7 @@ async fn sync(fixture: &Path, server: &Path, work: &Path) -> Result<(), String> 
     let mut child = tokio::process::Command::new(server)
         .env("PORT", port.to_string())
         .env("BEGHU_BUILD_ID", "dev")
+        .env("BEGHU_DEV_UNPACED", "1")
         .env("BEGHU_PUBLIC_URL", &url)
         .env("BEGHU_DATA_DIR", &data)
         // 48 bytes, for this run only.

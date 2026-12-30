@@ -53,7 +53,8 @@ pub struct Pull {
     pub installation: i64,
 }
 
-/// `PullReadBack`: the PR's own fields and a page of the issues it closes.
+/// `PullReadBack`: the PR's own fields and a page of the issues it closes. Every field may be
+/// missing from the answer: a node that isn't a PR comes as `{}`.
 pub(crate) const QUERY: &str = concat!(
     "query PullReadBack($id: ID!, $after: String) {
   node(id: $id) {
@@ -86,11 +87,25 @@ struct Node {
     head_ref_oid: Option<String>,
     base_ref_name: Option<String>,
     review_decision: Option<String>,
-    changed_files: i64,
-    additions: i64,
-    deletions: i64,
-    commits: Total,
+    changed_files: Option<i64>,
+    additions: Option<i64>,
+    deletions: Option<i64>,
+    commits: Option<Total>,
     closing_issues_references: Option<Nodes>,
+}
+
+impl Node {
+    fn facts(&self, closed_at: Option<i64>) -> Option<Facts> {
+        Some(Facts {
+            head_sha: self.head_ref_oid.clone()?,
+            base_ref: self.base_ref_name.clone()?,
+            files: self.changed_files?,
+            additions: self.additions?,
+            deletions: self.deletions?,
+            commits: self.commits.as_ref()?.total_count,
+            closed_at,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -103,7 +118,7 @@ struct Total {
 /// (`None` when GitHub left `closingIssuesReferences` null: unknown, so the links stay).
 struct Read {
     item: ItemData,
-    /// Its code, for the repo store; `None` if GitHub named no head.
+    /// Its code, for the repo store; `None` if GitHub left any of it out.
     facts: Option<Facts>,
     closes: Option<edges::Fetched>,
 }
@@ -244,17 +259,7 @@ async fn read(inner: &Inner, p: &Pull) -> Result<Option<Read>, Failure> {
             let Some(pr_id) = node.database_id else {
                 return Ok(None);
             };
-            if let (Some(head), Some(base)) = (&node.head_ref_oid, &node.base_ref_name) {
-                facts = Some(Facts {
-                    head_sha: head.clone(),
-                    base_ref: base.clone(),
-                    files: node.changed_files,
-                    additions: node.additions,
-                    deletions: node.deletions,
-                    commits: node.commits.total_count,
-                    closed_at: item.closed,
-                });
-            }
+            facts = node.facts(item.closed);
             item.pr = Some(PrData {
                 pr_id,
                 draft: node.is_draft,
