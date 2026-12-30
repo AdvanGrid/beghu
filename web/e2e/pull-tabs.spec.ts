@@ -379,6 +379,131 @@ test("the tab stays from PR to PR, and another PR starts with its folders closed
   await expect(by(page, "file")).toHaveCount(0);
 });
 
+test("coming back to Files finds it where it was left; a folder opened from Brief is at its top", async ({ page }) => {
+  const d = await open(page, LARGE);
+  await intoPanel(page);
+  await page.keyboard.press("g");
+  await showsTab(page, "files");
+  await page.keyboard.press("Shift+E");
+  await expect(by(page, "file").first()).toBeVisible();
+  await page.keyboard.press("Shift+J");
+  const row = (await selected(page).getAttribute("data-row"))!;
+  const top = () => by(page, "detail").evaluate((el) => el.scrollTop);
+  /** Two frames on: whatever the tab does as it opens is done. */
+  const settled = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await by(page, "detail").evaluate((el) => (el.scrollTop = 5000));
+  await expect.poll(top).toBe(5000);
+  await settled();
+  await page.keyboard.press("4");
+  await showsTab(page, "commits");
+  await page.keyboard.press("2");
+  await showsTab(page, "files");
+  await settled();
+  expect(await top()).toBe(5000);
+  // The selected row has the focus again, out of view as it was.
+  await expect(selected(page)).toHaveAttribute("data-row", row);
+  await expect(selected(page)).toBeFocused();
+  await expect(selected(page)).not.toBeInViewport();
+
+  // With the focus on the tabs, it stays there.
+  await tab(page, "brief").click();
+  await page.keyboard.press("ArrowRight");
+  await showsTab(page, "files");
+  await settled();
+  await expect(tab(page, "files")).toBeFocused();
+  expect(await top()).toBe(5000);
+
+  await page.keyboard.press("1");
+  const { path } = d.pull.busiest[1]!;
+  await page.locator(`[data-perf="busy-folder"][data-path="${path}"]`).click();
+  await expect(folder(page, path)).toBeFocused();
+  await expect(folder(page, path)).toBeInViewport();
+});
+
+test("`j` with the focus in a tab keeps it in the panel, on each tab", async ({ page }) => {
+  await openList(page);
+  for (const [key, inIt] of [["2", "folder"], ["4", "commit"], ["1", "last-commit"]] as const) {
+    await test.step(inIt, async () => {
+      await page.locator(`[data-perf="row"][href*="/pull/${LARGE}"]`).click();
+      await expect(by(page, "pull-tabs")).toBeVisible(SHOWS);
+      await page.keyboard.press(key);
+      await by(page, inIt).first().focus();
+      const id = (await by(page, "detail").getAttribute("data-id"))!;
+      // Whichever way the list has another PR.
+      const at = await rows(page).evaluateAll((els, n) => [els.findIndex((el) => el.getAttribute("href")!.includes(`/pull/${n}`)), els.length], LARGE);
+      await page.keyboard.press(at[0]! < at[1]! - 1 ? "j" : "k");
+      await expect(by(page, "detail")).not.toHaveAttribute("data-id", id);
+      await expect(by(page, "detail")).toBeFocused();
+      await expect(hints(page)).toHaveAttribute("data-area", "panel");
+    });
+  }
+});
+
+test("a push that takes the row with the focus leaves it on the one in its place", async ({ page }) => {
+  const dir = `taken-${crypto.randomUUID().slice(0, 8)}`;
+  const [a, b, c] = ["a.md", "b.md", "c.md"].map((f) => `${dir}/${f}`) as [string, string, string];
+  await push(TYPICAL, { changes: [a, b, c].map((path) => ({ path, text: "one\n" })) });
+  await expect.poll(async () => (await filesOf(page, TYPICAL)).some((f) => f.path === dir), SHOWS).toBe(true);
+  await open(page, TYPICAL);
+  await intoPanel(page);
+  await page.keyboard.press("g");
+  await folder(page, dir).click();
+  await page.keyboard.press("Shift+J");
+  await page.keyboard.press("Shift+J");
+  await expect(file(page, b)).toBeFocused();
+  await push(TYPICAL, { changes: [{ path: b, remove: true }] });
+  await expect(file(page, b)).toHaveCount(0, SHOWS);
+  await expect(file(page, c)).toBeFocused();
+  await expect(selected(page)).toHaveAttribute("data-path", c);
+  await expect(hints(page)).toHaveAttribute("data-area", "panel");
+  // Back again, it's a row like any other: the selection stays with the focus.
+  await push(TYPICAL, { changes: [{ path: b, text: "one\n" }] });
+  await expect(file(page, b)).toBeVisible(SHOWS);
+  await expect(file(page, c)).toBeFocused();
+  await expect(selected(page)).toHaveAttribute("data-path", c);
+
+  // A force push takes the newest commit.
+  await page.keyboard.press("4");
+  await showsTab(page, "commits");
+  const [first, second] = await by(page, "commit").evaluateAll((els) => els.map((el) => el.getAttribute("href")!));
+  await by(page, "commit").first().focus();
+  await push(TYPICAL, { undo: true, force: true });
+  await expect(page.locator(`[data-perf="commit"][href="${first}"]`)).toHaveCount(0, SHOWS);
+  await expect(page.locator(`[data-perf="commit"][href="${second}"]`)).toBeFocused();
+});
+
+test("a commit with the focus keeps it however far the panel scrolls", async ({ page }) => {
+  await open(page, LARGE);
+  await page.keyboard.press("4");
+  const first = by(page, "commit").first();
+  await first.focus();
+  const href = (await first.getAttribute("href"))!;
+  await by(page, "detail").evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(page.locator('[data-perf="commit-list"] [aria-posinset="250"]')).toBeInViewport();
+  await expect(page.locator('[data-perf="commit-list"] [aria-posinset="100"]')).toHaveCount(0);
+  await expect(page.locator(`[data-perf="commit"][href="${href}"]`)).toBeFocused();
+});
+
+test("a PR that changes no files says so, and `o` goes into its panel", async ({ page }) => {
+  await push(SMALL, { files: [] });
+  try {
+    await expect.poll(async () => (await detailOf(page, SMALL)).pull.files, SHOWS).toBe(0);
+    await openList(page);
+    await page.locator(`[data-perf="row"][href*="/pull/${SMALL}"]`).click();
+    await expect(by(page, "pull-waiting")).toHaveText("", SHOWS);
+    await page.keyboard.press("g");
+    await expect(by(page, "nothing")).toHaveText("No files changed");
+    await expect(by(page, "all-folders")).toHaveCount(0);
+    await expect(page.getByRole("tree")).toHaveCount(0);
+    await page.keyboard.press("o");
+    await expect(by(page, "detail")).toBeFocused();
+    await expect(hints(page)).toHaveAttribute("data-area", "panel");
+  } finally {
+    await push(SMALL, { undo: true, force: true });
+    await expect.poll(async () => (await detailOf(page, SMALL)).pull.files, SHOWS).toBeGreaterThan(0);
+  }
+});
+
 test("a push reaches each tab while it's open, and the rows under a pointer wait behind a line", async ({ page }) => {
   await open(page, TYPICAL);
   const total = async () => (await detailOf(page, TYPICAL)).pull;
@@ -508,6 +633,15 @@ test("the hint line follows the tab, and the overlay has the PR's keys", async (
   }
   await expect(overlay.getByText("PR", { exact: true })).toHaveCount(1);
   await expect(overlay.getByText("PR's files", { exact: true })).toHaveCount(1);
+  // On Files the scroll keys are the tree's, so the Issue section leaves them out; on the Brief they scroll.
+  const section = (name: string) => overlay.locator("section").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  await expect(section("PR's files").getByText("Next folder or file")).toHaveCount(1);
+  await expect(section("Issue").getByText(/folder or file|Scroll the issue/)).toHaveCount(0);
+  await expect(section("Issue").getByText("Assignees")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("1");
+  await page.keyboard.press("?");
+  await expect(section("Issue").getByText(/Scroll the issue/)).toHaveCount(2);
   await page.keyboard.press("Escape");
   // And the setup page has a row for each.
   await page.goto("/prefs");
