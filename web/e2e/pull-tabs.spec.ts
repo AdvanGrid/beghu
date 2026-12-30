@@ -443,10 +443,10 @@ test("a push that takes the row with the focus leaves it on the one in its place
   const dir = `taken-${crypto.randomUUID().slice(0, 8)}`;
   const [a, b, c] = ["a.md", "b.md", "c.md"].map((f) => `${dir}/${f}`) as [string, string, string];
   await push(TYPICAL, { changes: [a, b, c].map((path) => ({ path, text: "one\n" })) });
-  await expect.poll(async () => (await filesOf(page, TYPICAL)).some((f) => f.path === dir), SHOWS).toBe(true);
   await open(page, TYPICAL);
   await intoPanel(page);
   await page.keyboard.press("g");
+  await expect(folder(page, dir)).toBeVisible(SHOWS);
   await folder(page, dir).click();
   await page.keyboard.press("Shift+J");
   await page.keyboard.press("Shift+J");
@@ -563,9 +563,9 @@ test("a push reaches each tab while it's open, and the rows under a pointer wait
   await test.step("Commits", async () => {
     await page.keyboard.press("4");
     await showsTab(page, "commits");
-    const was = await by(page, "commit").count();
+    const was = Number(await by(page, "commit-list").getAttribute("data-rows"));
     await push(TYPICAL);
-    await expect(by(page, "commit")).toHaveCount(was + 1, SHOWS);
+    await expect(by(page, "commit-list")).toHaveAttribute("data-rows", String(was + 1), SHOWS);
     const newest = (await commitsOf(page, TYPICAL)).at(-1)!;
     await expect(by(page, "commit").first()).toHaveAttribute("href", `https://github.com/${REPO}/pull/${TYPICAL}/commits/${newest.sha}`);
   });

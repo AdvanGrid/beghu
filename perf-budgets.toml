@@ -392,7 +392,7 @@ reason = "Recalibrated +5% from 93.62 KB for the owner's feedback round on the p
 
 [gates."browser.pr-panel.kb"]
 max = 12.1
-measured = 11.5
+measured = 11.93
 target = 20
 reason = "What a PR's panel adds to an issue's, gzip as served: src/Pull.tsx's chunk, its tabs in src/pull/ included, and later the merge controls (#245). The Analyse chunk and the key names, which the PR view loads too, are counted in browser.pr-view.kb."
 
