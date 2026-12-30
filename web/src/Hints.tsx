@@ -218,6 +218,9 @@ function Help() {
   let back: HTMLElement | null = null;
   const rank = (sec: (typeof SECTIONS)[number]) => (sec.areas.includes(from) ? 2 : 0) + (sec.pull && available("prTab1") ? 1 : 0);
   const order = () => [...SECTIONS].sort((a, b) => rank(b) - rank(a));
+  /** A section's keys, but those another's have taken over for now, for the same area (`only`). */
+  const actionsOf = (sec: (typeof SECTIONS)[number]) =>
+    sec.actions.filter((a) => sec.only || !SECTIONS.some((o) => o.only && available(o.only.action) && o.only.does[a] !== undefined && o.areas[0] === sec.areas[0]));
   const [shown, setShown] = createSignal(false);
   touch("help", () => {
     if (dialog.open) return;
@@ -256,7 +259,7 @@ function Help() {
                       </tr>
                     )}
                   </For>
-                  <For each={sec.actions}>
+                  <For each={actionsOf(sec)}>
                     {(a) => {
                       const keys = () => keysOf(a, sec.areas[0]!);
                       // Dimmed: nothing offers it (not built yet, or a PR's write keys), the role
