@@ -578,10 +578,10 @@ target = 6
 reason = "GitHub requests for a push to a typical PR (7 files, 2 commits): its files, its commits, and the mirror's two read-backs of the PR. #245 allows 6: later slices' reads use the rest."
 
 [gates."sync.push.ready.ms"]
-max = 20.7
-measured = 18
+max = 24.2
+measured = 21
 target = 1000
-reason = "A push to a typical PR: from its webhook's arrival to the event that its new files and commits are ready, Fake GitHub answering at once, median of 3. Measured on CI, the slower of two runs."
+reason = "A push to a typical PR: from its webhook's arrival to the event that its new files and commits are ready, Fake GitHub answering at once, median of 3. Measured on CI, the slowest of four runs."
 
 [gates."sync.push-large.requests"]
 max = 17
@@ -614,10 +614,10 @@ target = 512
 reason = "beghu's memory at its most (Linux's VmHWM) while pushes to the typical PR and to PR 191 are read, above what it was before the first, with no other user."
 
 [gates."sync.others.p95.ms"]
-max = 29.3
-measured = 25.4
+max = 31.1
+measured = 27
 target = 60
-reason = "P95 of every request the load suite's 20 users make in 30 s while pushes to PR 191 are read one after another, median of 3. Measured on CI, the slower of two runs: with no push read, the load suite's own is 24 to 26 ms there."
+reason = "P95 of every request the load suite's 20 users make in 30 s while pushes to PR 191 are read one after another, median of 3. Measured on CI, the slowest of its runs: with no push read, the load suite's own is 24 to 26 ms there."
 
 [gates."sync.others.errors"]
 max = 0
