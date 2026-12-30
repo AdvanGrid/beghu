@@ -29,12 +29,14 @@ pub use serve::{PullSection, commits, files, section, select};
 use crate::App;
 use crate::config::RepoStoreConfig;
 use crate::github::Role;
+use crate::live::StreamFetch;
 use mirror_db::Caller;
 pub(crate) use read::{Facts, Target};
 use repo_db::{Connection, QueryResult, RepoStores};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Instant;
 
 /// How many PRs an account's tabs are taken to have open at once: the last it selected.
 const SELECTED: usize = 8;
@@ -46,8 +48,28 @@ pub struct RepoStore {
     queue: queue::Queue,
     /// The PRs each account last selected, newest last: who hears of a PR's `fetch`.
     selected: Mutex<HashMap<i64, VecDeque<(i64, i64)>>>,
+    /// The reads GitHub is failing, by PR, as `fetch` last told of them: for a tab that opens, or
+    /// selects the PR, after that.
+    failing: Mutex<HashMap<(i64, i64), Failing>>,
     /// The `pull` events held back so a PR has at most one a second (`read.rs`).
     told: read::Told,
+}
+
+/// A read GitHub is failing: what `fetch` said, and when the next attempt comes.
+struct Failing {
+    told: StreamFetch,
+    next: Option<Instant>,
+}
+
+impl Failing {
+    /// The event as of now.
+    fn event(&self) -> StreamFetch {
+        let left = |at: Instant| at.saturating_duration_since(Instant::now());
+        StreamFetch {
+            wait: self.next.map(|at| left(at).as_secs_f64().ceil() as u64),
+            ..self.told.clone()
+        }
+    }
 }
 
 impl RepoStore {
@@ -57,6 +79,7 @@ impl RepoStore {
             cfg,
             queue: queue::Queue::default(),
             selected: Mutex::default(),
+            failing: Mutex::default(),
             told: read::Told::default(),
         }
     }
@@ -108,6 +131,24 @@ impl RepoStore {
         if prs.len() > SELECTED {
             prs.pop_front();
         }
+    }
+
+    /// The failing reads of the PRs `account` has selected, for a tab whose stream just opened.
+    pub fn failing_for(&self, account: i64) -> Vec<StreamFetch> {
+        let selected = self.selected.lock().unwrap_or_else(|e| e.into_inner());
+        let failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
+        let prs = selected.get(&account).into_iter().flatten();
+        prs.filter_map(|pr| failing.get(pr))
+            .map(Failing::event)
+            .collect()
+    }
+
+    fn set_failing(&self, pr: (i64, i64), now: Option<Failing>) {
+        let mut failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
+        match now {
+            Some(f) => failing.insert(pr, f),
+            None => failing.remove(&pr),
+        };
     }
 
     /// The migration walker's step (`walker.rs`).

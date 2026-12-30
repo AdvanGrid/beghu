@@ -20,6 +20,7 @@ use crate::App;
 use crate::analyses::runs::{pr_number, readable_repo};
 use crate::auth::Session;
 use crate::error::ApiError;
+use crate::live::Push;
 use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -225,6 +226,11 @@ pub async fn select(
         .ok_or(ApiError::Gone)?;
     let store = app.repo_store();
     store.note_selected(s.account, (id, number));
+    // It's being retried already: they hear of the wait it's in.
+    let failing = store.failing_for(s.account).into_iter();
+    for f in failing.filter(|f| f.number == number && f.wait.is_some()) {
+        app.hub().publish(s.account, Push::Fetch(f));
+    }
     let target = Target {
         repo: id,
         owner: repo.owner,

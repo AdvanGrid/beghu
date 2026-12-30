@@ -36,7 +36,8 @@
 //!   per PR. A tab with that PR open reads those parts again.
 //! - `fetch` (`{"repo":…,"number":…,"path"?:…,"attempt":…,"of":…,"wait":…}`): GitHub failed a read
 //!   of a PR the account has selected, and attempt `attempt` of `of` comes in `wait` seconds;
-//!   `null` once the last one failed. `path` is the file it's for, when it's for one.
+//!   `null` once the last one failed. `path` is the file it's for, when it's for one. A stream
+//!   that opens hears of those reads as they are then, after its `status`.
 //! - A heartbeat comment every 15 s keeps the connection alive through the edge.
 //! - An open stream is its account's use: it moves `last_active_at` hourly, so an account with a
 //!   tab open never goes dormant (accounts.rs).
@@ -459,11 +460,16 @@ pub async fn stream(
     let health = app.github().health();
     let draining = app.drain_watch();
     let (imports, account) = (app.clone(), s.account);
-    /// Where a stream is: its opening `reset`, the status slot's state, GitHub's state, then
-    /// whatever comes; every later `reset` is followed by the status slot's state too.
+    /// Where a stream is: its opening `reset`, the status slot's state, the reads GitHub is
+    /// failing of PRs the account has selected, GitHub's state, then whatever comes; every later
+    /// `reset` is followed by the status slot's state and those reads too.
     enum Step {
         Reset,
         Status {
+            opening: bool,
+        },
+        Fetches {
+            left: Vec<StreamFetch>,
             opening: bool,
         },
         GitHub,
@@ -471,6 +477,11 @@ pub async fn stream(
         /// After a `switched`: the stream ends.
         End,
     }
+    let fetches = |left: Vec<StreamFetch>, opening| match (left.is_empty(), opening) {
+        (false, opening) => Step::Fetches { left, opening },
+        (true, true) => Step::GitHub,
+        (true, false) => Step::Live,
+    };
     // An open stream is the account's use: it moves `last_active_at` every `activity_every`
     // (not more often than a minute), so an account with a tab open never goes dormant.
     let touch_every = app.cfg().activity_every.max(MIN_TOUCH_GAP);
@@ -485,8 +496,12 @@ pub async fn stream(
                     Step::Reset => (reset_event(&imports), Step::Status { opening: true }),
                     Step::Status { opening } => (
                         status_event(&imports, account, None).await,
-                        if opening { Step::GitHub } else { Step::Live },
+                        fetches(imports.repo_store().failing_for(account), opening),
                     ),
+                    Step::Fetches { mut left, opening } => {
+                        let ev = left.pop().map(|f| event(&Push::Fetch(f)));
+                        (ev.unwrap_or_default(), fetches(left, opening))
+                    }
                     Step::GitHub => (github_event(*health.borrow_and_update()), Step::Live),
                     Step::End => return None,
                     Step::Live => {

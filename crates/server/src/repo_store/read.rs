@@ -9,6 +9,7 @@
 //! that end so are read again in smaller ones. It lists 3,000 files at most, and the newest 250
 //! commits.
 
+use super::Failing;
 use crate::App;
 use crate::github::{CallError, Fetched};
 use crate::installations::Scope;
@@ -99,9 +100,13 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
     let waits = &app.repo_store().cfg.retry_waits;
     let of = waits.len() as u32 + 1;
     let mut facts = want.facts;
+    let pr = (t.repo, t.number);
+    // A read that gave up before is over: this is another.
+    app.repo_store().set_failing(pr, None);
     for attempt in 1.. {
         let failed = match attempt_read(app, t, facts.take(), want.selected).await {
             Ok(wrote) => {
+                app.repo_store().set_failing(pr, None);
                 // Whoever heard of the attempts before hears that they're over.
                 if attempt > 1 && !wrote {
                     tell(app, t, &["head"]);
@@ -147,6 +152,12 @@ fn tell_failed(app: &App, t: &Target, attempt: u32, of: u32, wait: Option<Durati
         of,
         wait: wait.map(|w| w.as_secs_f64().ceil() as u64),
     };
+    let failing = Failing {
+        told: told.clone(),
+        next: wait.map(|w| Instant::now() + w),
+    };
+    app.repo_store()
+        .set_failing((t.repo, t.number), Some(failing));
     for account in app.repo_store().selecting(t.repo, t.number) {
         app.hub().publish(account, Push::Fetch(told.clone()));
     }

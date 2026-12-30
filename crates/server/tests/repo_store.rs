@@ -599,8 +599,18 @@ async fn after_five_attempts_a_read_gives_up_until_the_pr_is_selected_again() {
         "{ev}"
     );
     assert!(section(&s, &b, &pr).await.is_null());
+    // A tab that opens now hears so too.
+    let mut late = s.stream(&b).await;
+    late.reset().await;
+    let ev = told(&mut late, "fetch", &pr).await;
+    assert_eq!(ev["wait"], Value::Null, "{ev}");
     assert_eq!(select(&s, &b, &pr).await, 204);
     until_read(&s, &b, &pr).await;
+    // And one that opens once it's read, nothing.
+    let mut later = s.stream(&b).await;
+    later.reset().await;
+    let events = later.events_for(Duration::from_secs(2)).await;
+    assert!(events.iter().all(|e| e.event != "fetch"), "{events:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
