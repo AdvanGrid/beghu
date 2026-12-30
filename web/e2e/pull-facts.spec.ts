@@ -122,18 +122,42 @@ test("a wait GitHub asked for counts down", async ({ page }) => {
   await expect(waiting(page)).toHaveText("", SHOWS);
 });
 
+/** Closed PRs of acme/web that beghu has read nothing of: a closed PR isn't read until someone looks. */
+async function unread(page: Page, n: number): Promise<number[]> {
+  const res = await page.request.get(`/api/issues?q=${encodeURIComponent("is:pr is:closed repo:acme/web")}`);
+  const out: number[] = [];
+  for (const r of ((await res.json()) as { rows: { number: number }[] }).rows) {
+    if (out.length < n && (await factsOf(page, "acme/web", r.number)) === null) out.push(r.number);
+  }
+  expect(out, "closed PRs nobody selected in the last day").toHaveLength(n);
+  return out;
+}
+
+test("a wait before the first attempt is one GitHub asked for, however short", async ({ page }) => {
+  await signIn(page);
+  const [one, other] = await unread(page, 2);
+  const to = (number: number) =>
+    page.evaluate((href) => {
+      const a = document.createElement("a");
+      a.href = href;
+      document.body.append(a);
+      a.click();
+      a.remove();
+    }, `/acme/web/pull/${number}`);
+  // GitHub tells beghu to slow down over one PR, and another's read then waits before it has asked
+  // for anything: for less than the 8 s of beghu's own longest wait.
+  await fake("/faults/fail", { endpoint: `GET /repos/acme/web/pulls/${one}`, status: 403, limit: "secondary", retry_after: 14 });
+  await to(one!);
+  await expect(waiting(page)).toHaveText(/^GitHub asked beghu to slow down, retrying in [4-7] s$/, SHOWS);
+  await to(other!);
+  await expect(page).toHaveURL(new RegExp(`/pull/${other}$`));
+  await expect(waiting(page)).toHaveText(/^GitHub asked beghu to slow down, retrying/);
+  await expect(totals(page)).toBeVisible(SHOWS);
+});
+
 test("a PR nothing is read of yet says it's being read, and offers Retry once beghu gave up", async ({ page }) => {
   await signIn(page);
-  // A closed PR isn't read until someone looks at it.
-  const res = await page.request.get(`/api/issues?q=${encodeURIComponent("is:pr is:closed repo:acme/web")}`);
-  let number: number | undefined;
-  for (const r of ((await res.json()) as { rows: { number: number }[] }).rows) {
-    if ((await factsOf(page, "acme/web", r.number)) === null) {
-      number = r.number;
-      break;
-    }
-  }
-  expect(number, "a closed PR nobody selected in the last day").toBeDefined();
+  const [number] = await unread(page, 1);
   // Its first request takes longer than the page's own loading.
   await fake("/faults/latency", { endpoint: `GET /repos/acme/web/pulls/${number}`, ms: 8000, count: 1 });
   await fake("/faults/fail", { endpoint: `GET /repos/acme/web/pulls/${number}/commits`, status: 500, count: 5 });
@@ -149,6 +173,7 @@ test("a PR nothing is read of yet says it's being read, and offers Retry once be
 });
 
 test("a click selects a PR at once, a rested pointer or key once, and passing by not at all", async ({ page }) => {
+  await page.clock.install();
   await signIn(page);
   await page.goto(`/issues?q=${encodeURIComponent(`is:pr is:open repo:${REPO}`)}`);
   const rows = page.locator('[data-perf="row"]');
@@ -174,12 +199,20 @@ test("a click selects a PR at once, a rested pointer or key once, and passing by
   await page.mouse.move(0, 0);
   expect(seen).toEqual([refs[0]]);
 
-  // Keys passing over two PRs select only the one they rest on; the neighbours they preload
-  // aren't selected.
+  // Keys passing over a PR select only the one they rest on; the neighbours they preload aren't
+  // selected. The page's clock stands still meanwhile, a few ms let through at a time: on a loaded
+  // machine a step takes longer than the rest does.
   seen.length = 0;
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 200));
   await page.keyboard.press("j");
   await page.keyboard.press("j");
+  await expect(async () => {
+    await page.clock.runFor(2);
+    expect(decodeURIComponent(new URL(page.url()).pathname).replace("/pull/", "#").slice(1)).toBe(refs[2]);
+  }).toPass({ intervals: [50] });
+  expect(seen).toEqual([]);
+  await page.clock.runFor(160);
   await expect.poll(() => seen).toEqual([refs[2]]);
-  await page.waitForTimeout(500);
+  await page.clock.runFor(500);
   expect(seen).toEqual([refs[2]]);
 });
