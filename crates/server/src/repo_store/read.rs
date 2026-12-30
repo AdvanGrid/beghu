@@ -235,7 +235,7 @@ async fn attempt_read(ask: Ask<'_>, facts: Option<Facts>) -> Result<bool, Failed
     }
     let (files, commits) = (files.items, commits.items);
     let (files_digest, commits_digest) = (files_digest(&files), commits_digest(&commits));
-    let busiest = folders::kept(&folders::busiest(files.iter().map(Listed::row).collect()));
+    let busiest = folders::kept(files.iter().map(Listed::row).collect());
     let write = {
         let facts = facts.clone();
         move |tx: &repo_db::Transaction| {
@@ -250,7 +250,7 @@ async fn attempt_read(ask: Ask<'_>, facts: Option<Facts>) -> Result<bool, Failed
                 facts.commits,
                 &files_digest,
                 &commits_digest,
-                &busiest,
+                busiest.as_deref(),
                 facts.closed_at,
                 crate::now(),
             )?;

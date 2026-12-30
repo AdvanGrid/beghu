@@ -110,6 +110,9 @@ pub fn group(files: Vec<FilesRow>) -> Vec<PullFolder> {
 
 /// How many folders the Brief shows.
 const BUSIEST: usize = 5;
+/// A PR with no more files than this has its busiest folders worked out each time it's asked for:
+/// that costs little, and most PRs then take no room in the store for them.
+const FEW_FILES: usize = 50;
 
 /// One of the folders a PR changes most, as its Brief shows it.
 #[derive(Serialize, Deserialize, TS)]
@@ -141,9 +144,11 @@ pub fn busiest(files: Vec<FilesRow>) -> Vec<PullBusyFolder> {
         .collect()
 }
 
-/// The busiest folders as the store keeps them, with the rules they were grouped by.
-pub fn kept(folders: &[PullBusyFolder]) -> String {
-    serde_json::to_string(&(RULES, folders)).expect("plain data")
+/// The busiest folders as the store keeps them, with the rules they were grouped by; `None` for a
+/// PR of few files.
+pub fn kept(files: Vec<FilesRow>) -> Option<String> {
+    (files.len() > FEW_FILES)
+        .then(|| serde_json::to_string(&(RULES, busiest(files))).expect("plain data"))
 }
 
 /// What [`kept`] kept; `None` if other rules grouped it.

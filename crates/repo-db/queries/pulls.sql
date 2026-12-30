@@ -20,7 +20,7 @@ SELECT number, head_sha, base_ref, closed_at FROM pulls ORDER BY number;
 -- param: commit_count i64
 -- param: files_digest &str
 -- param: commits_digest &str
--- param: busiest &str
+-- param: busiest Option<&str>
 -- param: closed_at Option<i64>
 -- param: read_at i64
 INSERT INTO pulls (number, head_sha, base_ref, file_count, additions, deletions, commit_count,

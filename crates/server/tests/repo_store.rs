@@ -376,7 +376,7 @@ async fn the_detail_has_the_busiest_folders_and_the_last_commits() {
     assert_eq!(p["last_commits"].as_array().unwrap().len(), 1);
 
     let file = |path: &str, add: i64, del: i64| json!({ "filename": path, "status": "modified", "additions": add, "deletions": del });
-    let paths = [
+    let mut changed = vec![
         file("a/one/x.rs", 1, 0),
         file("a/two/x.rs", 2, 0),
         file("a/three/x.rs", 3, 0),
@@ -388,7 +388,7 @@ async fn the_detail_has_the_busiest_folders_and_the_last_commits() {
         file("b/six/yarn.lock", 300, 0),
         file("README.md", 40, 2),
     ];
-    push(&s, &pr, json!({ "files": paths, "commits": 4 })).await;
+    push(&s, &pr, json!({ "files": changed, "commits": 4 })).await;
     let p = until_section(&s, &b, &pr, "the push", |p| p["files"] == 9).await;
     let folder = |path: &str, files: i64, additions: i64, deletions: i64, written: i64| json!({ "path": path, "files": files, "additions": additions, "deletions": deletions, "written": written });
     assert_eq!(
@@ -417,6 +417,14 @@ async fn the_detail_has_the_busiest_folders_and_the_last_commits() {
     assert_eq!(newest.len(), 3);
     assert_eq!(newest[0]["sha"], p["head"]);
     assert_eq!(p["last_commits"], json!(newest));
+
+    // A PR of many files keeps its folders from when it was read, and they're no different.
+    let before = p["busiest"].as_array().unwrap().clone();
+    changed.extend((0..60).map(|i| file(&format!("c/many/{i}.rs"), 1, 0)));
+    push(&s, &pr, json!({ "files": changed })).await;
+    let p = until_section(&s, &b, &pr, "the second push", |p| p["files"] == 69).await;
+    let many = folder("c/many", 60, 60, 0, 60);
+    assert_eq!(p["busiest"], json!([&[many], &before[..4]].concat()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
