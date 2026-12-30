@@ -37,17 +37,16 @@ async fn setup(s: &Stack) -> (Browser, i64) {
         .await;
     assert_eq!(status, 200, "{page}");
     let number = page["rows"][0]["number"].as_i64().unwrap();
-    let id = page["rows"][0]["id"].as_i64().unwrap();
     let description = sample()["pr"]["description"].as_str().unwrap().to_owned();
-    s.edit(json!({ "repo": "acme/web", "number": number, "body": description }))
+    // Each at a time of its own, so the mirror's says which of them it has.
+    let now = now();
+    s.edit(json!({ "repo": "acme/web", "number": number, "body": description, "at": now - 20 }))
         .await;
-    let mut st = s.stream(&b).await;
-    st.reset().await;
     s.fake(
         "POST",
         "/push",
         json!({
-            "repo": "acme/web", "number": number, "sha": HEAD,
+            "repo": "acme/web", "number": number, "sha": HEAD, "at": now - 10,
             "files": [
                 { "filename": "api/main.go", "status": "modified", "additions": 1, "deletions": 0 },
                 { "filename": "api/orders/refund.go", "status": "added", "additions": 21, "deletions": 0 },
@@ -55,16 +54,31 @@ async fn setup(s: &Stack) -> (Browser, i64) {
         }),
     )
     .await;
-    // The mirror has the push: its read-back names the PR.
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        assert!(std::time::Instant::now() < deadline, "the push's read-back");
-        match st.event_within(Duration::from_millis(500)).await {
-            Some(e) if e.event == "ids" && common::ids_of(&e).contains(&id) => break,
-            _ => {}
-        }
-    }
+    mirrored(s, &b, number, now - 10).await;
     (b, number)
+}
+
+/// Unix seconds.
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+/// Waits until the mirror has the PR as a push at `at` left it: its read-back writes the time it
+/// was updated together with its head. Read from the list, since the detail would start the count.
+async fn mirrored(s: &Stack, b: &Browser, number: i64, at: i64) {
+    until(10.0, "the push's read-back", || async {
+        let mut b = b.clone();
+        let q = "/api/issues?q=is%3Apr%20is%3Aopen%20repo%3Aacme%2Fweb";
+        let (status, page) = s.api(&mut b, q).await;
+        assert_eq!(status, 200, "{page}");
+        let mut rows = page["rows"].as_array().unwrap().iter();
+        rows.any(|r| r["number"] == number && r["updated_at"] == at)
+            .then_some(())
+    })
+    .await;
 }
 
 /// The PR's own fields in its detail, as the panel reads them.
@@ -604,8 +618,6 @@ async fn a_count_read_while_github_is_down_is_made_once_its_back() {
     .await;
     let (mut b, number) = setup(&s).await;
     analysed(&s, &b, number).await;
-    let (_, d) = s.api(&mut b, &format!("/api/at/acme/web/{number}")).await;
-    let id = d["id"].as_i64().unwrap();
     let mut st = s.stream(&b).await;
     st.reset().await;
     assert_eq!(
@@ -613,15 +625,14 @@ async fn a_count_read_while_github_is_down_is_made_once_its_back() {
         Some("up")
     );
     // The mirror has the push, unread by the panel.
-    push(&s, number, false).await;
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        assert!(std::time::Instant::now() < deadline, "the push's read-back");
-        match st.event_within(Duration::from_millis(500)).await {
-            Some(e) if e.event == "ids" && common::ids_of(&e).contains(&id) => break,
-            _ => {}
-        }
-    }
+    let at = now();
+    s.fake(
+        "POST",
+        "/push",
+        json!({ "repo": "acme/web", "number": number, "at": at }),
+    )
+    .await;
+    mirrored(&s, &b, number, at).await;
     // GitHub goes down: the stream's poller finds it so.
     s.fake("POST", "/faults/down", json!({ "down": true }))
         .await;
