@@ -156,12 +156,11 @@ pub async fn files(
     let files = app
         .repo_store()
         .read(&app, s.account, repo.id, move |c| {
-            match q::pull(c, number)? {
-                Some(p) if address(&p.files_digest, RULES) == digest => {
-                    q::files(c, number).map(Some)
-                }
-                _ => Ok(None),
-            }
+            // The list first: if a push is stored between the two, the address is the old list's no
+            // more, and nothing wrong is kept for good.
+            let files = q::files(c, number)?;
+            let at = q::pull(c, number)?.map(|p| address(&p.files_digest, RULES));
+            Ok((at.as_deref() == Some(&*digest)).then_some(files))
         })
         .await?
         .flatten()
@@ -182,12 +181,11 @@ pub async fn commits(
     let commits = app
         .repo_store()
         .read(&app, s.account, repo.id, move |c| {
-            match q::pull(c, number)? {
-                Some(p) if address(&p.commits_digest, COMMITS_FORM) == digest => {
-                    q::commits(c, number).map(Some)
-                }
-                _ => Ok(None),
-            }
+            // The list first: if a push is stored between the two, the address is the old list's no
+            // more, and nothing wrong is kept for good.
+            let commits = q::commits(c, number)?;
+            let at = q::pull(c, number)?.map(|p| address(&p.commits_digest, COMMITS_FORM));
+            Ok((at.as_deref() == Some(&*digest)).then_some(commits))
         })
         .await?
         .flatten()

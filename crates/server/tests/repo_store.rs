@@ -676,6 +676,30 @@ async fn a_failing_read_is_tried_again_and_whoever_selected_the_pr_sees_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn while_github_asks_beghu_to_wait_a_selection_sends_nothing_and_says_so() {
+    let s = start_with(|_| {}).await;
+    let b = tomsj(&s).await;
+    let prs = open_prs(&s, &b, "repo:acme/web").await;
+    let (one, other) = (&prs[0], &prs[1]);
+    let mut tab = s.stream(&b).await;
+    tab.reset().await;
+    fail(
+        &s,
+        json!({ "endpoint": one.github(""), "status": 403, "limit": "secondary", "retry_after": 4 }),
+    )
+    .await;
+    assert_eq!(select(&s, &b, one).await, 204);
+    told(&mut tab, "fetch", one).await;
+    let before = pull_reads(&s).await;
+    assert_eq!(select(&s, &b, other).await, 204);
+    let ev = told(&mut tab, "fetch", other).await;
+    assert_eq!(ev["attempt"], 1, "none was spent: {ev}");
+    assert!((1..=4).contains(&ev["wait"].as_i64().unwrap()), "{ev}");
+    assert_eq!(pull_reads(&s).await, before, "no request during the wait");
+    told(&mut tab, "pull", other).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn after_five_attempts_a_read_gives_up_until_the_pr_is_selected_again() {
     let s = start_with(|c| {
         ahead(c);

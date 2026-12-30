@@ -118,7 +118,15 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
     let pr = (t.repo, t.number);
     // A read that gave up before is over: this is another.
     app.repo_store().set_failing(pr, None);
+    let mut told = false;
     for attempt in 1.. {
+        // GitHub asked the installation to wait, maybe over another PR: a request sent before then
+        // only makes it wait longer.
+        while let Some(wait) = app.reconcile().budget(t.installation).paused() {
+            tell_failed(app, t, attempt, of, Some(wait));
+            told = true;
+            tokio::time::sleep(wait).await;
+        }
         let ask = Ask {
             app,
             t,
@@ -129,7 +137,7 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
             Ok(wrote) => {
                 app.repo_store().set_failing(pr, None);
                 // Whoever heard of the attempts before hears that they're over.
-                if attempt > 1 && !wrote {
+                if told && !wrote {
                     tell(app, t, &["head"]);
                 }
                 return;
@@ -157,6 +165,7 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
             t.owner, t.name, t.number
         );
         tell_failed(app, t, (attempt + 1).min(of), of, wait);
+        told = true;
         let Some(wait) = wait else { return };
         tokio::time::sleep(wait).await;
     }
