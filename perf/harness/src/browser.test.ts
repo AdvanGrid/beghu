@@ -37,6 +37,23 @@ test("view modules inlined into the entry count, and the view's own chunk unfetc
   }
 });
 
+test("the PR panel's own modules count too, and an issue panel's don't", () => {
+  const web = build({
+    "assets/index-a.js": ["src/main.tsx", "src/pull/Files.tsx", "src/IssuePanel.tsx"],
+    "assets/Pull-d.js": ["src/Pull.tsx", "src/pull/Tabs.tsx"],
+    "assets/View-b.js": ["src/pr-view/View.tsx"],
+  });
+  try {
+    assert.deepEqual(viewModulesIn(web, ["/assets/index-a.js", "/assets/Pull-d.js"])?.found, [
+      "/assets/index-a.js: src/pull/Files.tsx",
+      "/assets/Pull-d.js: src/Pull.tsx",
+      "/assets/Pull-d.js: src/pull/Tabs.tsx",
+    ]);
+  } finally {
+    rmSync(web, { recursive: true });
+  }
+});
+
 test("a clean cold load finds none; a build without the list leaves the gate unmeasured", () => {
   const web = build({ "assets/index-a.js": ["src/main.tsx", "src/analysis.ts"], "assets/View-b.js": ["src/pr-view/View.tsx"] });
   const old = build(undefined);
