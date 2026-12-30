@@ -31,7 +31,8 @@ type Top = Where & { id: number };
 async function twoTopIssues(page: Page): Promise<[Top, Top]> {
   const res = await page.request.get("/api/issues");
   const p = (await res.json()) as { rows: (Top & { comments: number })[] };
-  const top = p.rows.slice(0, 14).map((r, index) => ({ ...r, index })).filter((r) => r.comments >= 2);
+  // Not PRs, which open on their Brief.
+  const top = p.rows.slice(0, 14).map((r, index) => ({ ...r, index })).filter((r) => r.kind === "issue" && r.comments >= 2);
   const other = top.find((r) => r.index >= top[0]!.index + 3);
   if (!other) throw new Error("no two issues with comments at the top of the list, rows apart");
   return [top[0]!, other];
