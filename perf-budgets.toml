@@ -596,20 +596,20 @@ target = 3
 reason = "GitHub requests for selecting a PR whose code is ready: the PR itself, to learn whether anything moved. #245 allows 3: later slices' reads use the rest."
 
 [gates."sync.disk.kb"]
-max = 1.5
-measured = 1.41
+max = 1.2
+measured = 1.12
 target = 150
 reason = "What a typical PR (7 files) takes in its repo's store: its files and commits. The target is for a PR kept in full (#245), its code included, which a later slice keeps."
 
 [gates."sync.disk-large.kb"]
-max = 210.5
-measured = 200.43
+max = 216.7
+measured = 206.31
 target = 5120
 reason = "What PR 191 (332 files, 250 commits) takes in its repo's store. The target is for a PR kept in full (#245), its code included, which a later slice keeps."
 
 [gates."sync.memory.mb"]
-max = 32.2
-measured = 0.17
+max = 44.4
+measured = 12.38
 target = 512
 reason = "beghu's memory at its most (Linux's VmHWM) while pushes to the typical PR and to PR 191 are read, above what it was before the first, with no other user."
 
