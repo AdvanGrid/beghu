@@ -4,7 +4,7 @@
 // makes. Measured at beghu: how long after a push's webhook the PR's new facts are ready, the
 // memory it takes above idle, the disk each PR takes, and what 20 other users wait meanwhile.
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Session, settle } from "./http.ts";
 import { loadProbe } from "./load.ts";
@@ -45,12 +45,15 @@ async function askedSince(stack: Stack, before: Map<string, number>): Promise<{ 
   return { n: total(each), each: each.map(([k, n]) => `${n} × ${k}`) };
 }
 
-/** beghu's memory, in MB. */
-function resident(stack: Stack): number {
-  const kb = /^VmRSS:\s+(\d+) kB/m.exec(readFileSync(`/proc/${stack.serverPid}/status`, "utf8"))?.[1];
-  if (!kb) throw new Error("no VmRSS for beghu: this gate reads Linux's /proc");
+/** beghu's memory in MB: now, or the most it was since `forgetPeak`. */
+function resident(stack: Stack, field: "VmRSS" | "VmHWM"): number {
+  const kb = new RegExp(`^${field}:\\s+(\\d+) kB`, "m").exec(readFileSync(`/proc/${stack.serverPid}/status`, "utf8"))?.[1];
+  if (!kb) throw new Error(`no ${field} for beghu: this gate reads Linux's /proc`);
   return Number(kb) / 1024;
 }
+
+/** The most memory beghu has had is counted from now (proc_pid_clear_refs(5)). */
+const forgetPeak = (stack: Stack) => writeFileSync(`/proc/${stack.serverPid}/clear_refs`, "5");
 
 /** What PR `number` takes in its repo's store, in KB. */
 function disk(stack: Stack, number: number): number {
@@ -72,6 +75,9 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
   const s = new Session(stack.url);
   await s.signIn("tomsj");
   await settle(s);
+  // Before anything is read: what a read takes, the server mostly keeps for the next one, so
+  // memory compared with just before a read would show only the first one's.
+  const idle = resident(stack, "VmRSS");
   const abort = new AbortController();
   const ready: { number: number; at: number }[] = [];
   await s.stream(abort.signal, (event, data, at) => {
@@ -128,15 +134,9 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
       name: "sync.memory",
       gates: ["sync.memory.mb"],
       async sample(): Promise<Sample> {
-        const idle = resident(stack);
-        let peak = idle;
-        const watch = setInterval(() => (peak = Math.max(peak, resident(stack))), 10);
-        try {
-          await push(LARGE);
-        } finally {
-          clearInterval(watch);
-        }
-        return { values: { "sync.memory.mb": peak - idle } };
+        forgetPeak(stack);
+        await push(LARGE);
+        return { values: { "sync.memory.mb": resident(stack, "VmHWM") - idle } };
       },
     },
     await loadProbe(stack, {

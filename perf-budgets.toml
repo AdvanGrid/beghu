@@ -611,7 +611,7 @@ reason = "What PR 191 (332 files, 250 commits) takes in its repo's store. The ta
 max = 32.2
 measured = 0.17
 target = 512
-reason = "beghu's memory above idle at its most while a push to PR 191 is read, median of 3. Measured on the dev host at load 40: recalibrate from CI's first run."
+reason = "beghu's memory at its most while a push to PR 191 is read (Linux's VmHWM), above what it was before the suite had anything read, median of 3: the server keeps most of what one read takes for the next."
 
 [gates."sync.others.p95.ms"]
 max = 60
