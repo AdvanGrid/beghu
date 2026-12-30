@@ -1,7 +1,7 @@
 //! What a browser gets of a PR's code, for an account that may read it ([`super::RepoStore::read`]):
 //!
-//! - the detail's `pull` section ([`section`]): GitHub's totals, and the names the two lists below
-//!   are at;
+//! - the detail's `pull` section ([`section`]): GitHub's totals, the busiest folders and the last
+//!   commits (the panel's Brief), and the names the two lists below are at;
 //! - `GET /api/{owner}/{repo}/pulls/{n}/files/{digest}`: the file list, by folder
 //!   (`folders.rs`);
 //! - `GET /api/{owner}/{repo}/pulls/{n}/commits/{digest}`: the commits.
@@ -15,7 +15,7 @@
 //!   and GitHub's head is compared with the one read. Nothing on screen waits for it: `204` before
 //!   GitHub is asked anything. It takes the same access as reading the store does.
 
-use super::folders::{self, PullFolder, RULES};
+use super::folders::{self, PullBusyFolder, PullFolder, RULES};
 use super::read::Target;
 use super::{Readable, RepoStore};
 use crate::App;
@@ -36,6 +36,9 @@ const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 /// The version of [`PullCommits`]'s form: part of the list's address, so one in an older form is
 /// never served from a cache. (A file list's is [`RULES`].)
 const COMMITS_FORM: u32 = 1;
+/// How many commits the Brief shows, and how much of each one's title.
+const LAST_COMMITS: i64 = 3;
+const TITLE_MAX: usize = 200;
 
 /// What a PR changes, all told: the detail's `pull` section.
 #[derive(Serialize, TS)]
@@ -51,10 +54,41 @@ pub struct PullSection {
     pub digest: String,
     /// Names the commits' list.
     pub commits_digest: String,
+    /// The five folders with the most changed lines, most first: ranked as the file list is.
+    pub busiest: Vec<PullBusyFolder>,
+    /// The last three commits, newest first.
+    pub last_commits: Vec<PullLastCommit>,
     /// `true` while they're behind a push, or a new base branch, that beghu knows of.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub updating: bool,
+}
+
+/// One of a PR's last commits, as its Brief shows it.
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct PullLastCommit {
+    pub sha: String,
+    /// Its message's first line, cut at 200 characters.
+    pub title: String,
+    pub author: PullCommitAuthor,
+    /// When it was authored (Unix seconds).
+    pub at: i64,
+}
+
+impl PullLastCommit {
+    fn of(c: q::LastCommitsRow) -> PullLastCommit {
+        let title = c.message.lines().next().unwrap_or("");
+        PullLastCommit {
+            sha: c.sha,
+            title: title.chars().take(TITLE_MAX).collect(),
+            author: PullCommitAuthor {
+                name: c.author_name,
+                login: c.author_login,
+            },
+            at: c.authored_at,
+        }
+    }
 }
 
 /// PR `number`'s section, for a detail whose mirror has it at `head` on branch `base`: `None`
@@ -69,9 +103,19 @@ pub async fn section(
 ) -> Option<PullSection> {
     let held = app
         .repo_store()
-        .read(app, account, repo, move |c| q::pull(c, number))
+        .read(app, account, repo, move |c| {
+            let Some(p) = q::pull(c, number)? else {
+                return Ok(None);
+            };
+            let commits = q::last_commits(c, number, LAST_COMMITS)?;
+            let busiest = match p.busiest.as_deref().and_then(folders::from_kept) {
+                Some(kept) => kept,
+                None => folders::busiest(q::files(c, number)?),
+            };
+            Ok(Some((p, busiest, commits)))
+        })
         .await;
-    let p = match held {
+    let (p, busiest, commits) = match held {
         Ok(p) => p.flatten()?,
         Err(e) => {
             eprintln!("repo store: reading PR {number} of repo {repo}: {e}");
@@ -87,6 +131,8 @@ pub async fn section(
         commits: p.commit_count,
         digest: address(&p.files_digest, RULES),
         commits_digest: address(&p.commits_digest, COMMITS_FORM),
+        busiest,
+        last_commits: commits.into_iter().map(PullLastCommit::of).collect(),
     })
 }
 

@@ -9,7 +9,7 @@
 
 use super::generated::is_generated;
 use repo_db::q::FilesRow;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
@@ -106,4 +106,48 @@ pub fn group(files: Vec<FilesRow>) -> Vec<PullFolder> {
         .collect();
     folders.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.path.cmp(&y.path)));
     folders.into_iter().map(|(_, f)| f).collect()
+}
+
+/// How many folders the Brief shows.
+const BUSIEST: usize = 5;
+
+/// One of the folders a PR changes most, as its Brief shows it.
+#[derive(Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PullBusyFolder {
+    /// The folder's path, as in the file list; empty for the files in the root.
+    pub path: String,
+    pub files: i64,
+    pub additions: i64,
+    pub deletions: i64,
+    /// Its changed lines without the generated files': what the folders are ranked by.
+    pub written: i64,
+}
+
+/// The folders with the most changed lines, in the file list's order.
+pub fn busiest(files: Vec<FilesRow>) -> Vec<PullBusyFolder> {
+    let folders = group(files).into_iter().take(BUSIEST);
+    folders
+        .map(|PullFolder { path, files }| {
+            let written = files.iter().filter(|f| !f.generated);
+            PullBusyFolder {
+                path,
+                files: files.len() as i64,
+                additions: files.iter().map(|f| f.additions).sum(),
+                deletions: files.iter().map(|f| f.deletions).sum(),
+                written: written.map(|f| f.additions + f.deletions).sum(),
+            }
+        })
+        .collect()
+}
+
+/// The busiest folders as the store keeps them, with the rules they were grouped by.
+pub fn kept(folders: &[PullBusyFolder]) -> String {
+    serde_json::to_string(&(RULES, folders)).expect("plain data")
+}
+
+/// What [`kept`] kept; `None` if other rules grouped it.
+pub fn from_kept(kept: &str) -> Option<Vec<PullBusyFolder>> {
+    let (rules, folders): (u32, _) = serde_json::from_str(kept).ok()?;
+    (rules == RULES).then_some(folders)
 }
