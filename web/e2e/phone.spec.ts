@@ -49,18 +49,20 @@ const viewOf = (page: Page) =>
     const st = (el as HTMLElement).style;
     return { x: Math.round(parseFloat(st.getPropertyValue("--tx"))), y: Math.round(parseFloat(st.getPropertyValue("--ty"))), z: Number(Number(st.getPropertyValue("--z")).toFixed(3)) };
   });
-/** Waits for the map's view to stop moving, and returns it. */
+/** Waits for the map's view to stop moving, and returns it: the same at two reads far enough
+ * apart that a pan under way (300 ms) shows between them. */
 async function steadyView(page: Page) {
   // A tap's placement waits out the double tap it may begin (350 ms), then pans (300 ms).
   await page.waitForTimeout(450);
   let last = await viewOf(page);
   await expect
     .poll(async () => {
+      await page.waitForTimeout(150);
       const now = await viewOf(page);
       const same = JSON.stringify(now) === JSON.stringify(last);
       last = now;
       return same;
-    }, { intervals: [150, 150, 250, 400] })
+    }, { intervals: [0] })
     .toBe(true);
   return last;
 }
@@ -232,6 +234,9 @@ test("the drawer is at half from its first frames on a load, with no glide up to
   // A change after that still glides: the handle's tap down to 150 px.
   await page.locator('[data-perf="phone-grip"]').tap();
   await expect.poll(() => height(page)).toBe(150);
+  // The height is set at the tap; the browser starts the glide, and says so, at its next frame.
+  await expect.poll(glidesSoFar).toBe(1);
+  await drawerAtRest(page);
   expect(await glidesSoFar()).toBe(1);
 });
 

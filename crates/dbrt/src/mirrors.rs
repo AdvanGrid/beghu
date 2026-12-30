@@ -21,6 +21,9 @@ pub struct Config {
     /// The indexes `pool::sample` analyzes in full when a writer closes: the schema's, not a
     /// setting.
     pub sampled_indexes: &'static [&'static str],
+    /// Whether a new file gets `auto_vacuum = INCREMENTAL`, so its deletes can give their pages
+    /// back (`PRAGMA incremental_vacuum`): the schema's too.
+    pub incremental_vacuum: bool,
 }
 
 impl Default for Config {
@@ -30,6 +33,7 @@ impl Default for Config {
             readers_per_account: 2,
             gate: gate::Config::default(),
             sampled_indexes: &[],
+            incremental_vacuum: false,
         }
     }
 }
@@ -500,10 +504,11 @@ impl Mirrors {
                     // Nothing of this account's is in use: the gate only creates on first use.
                     self.inner.shared.close_idle(LaneKey::Account(acct.id));
                     let (a, path, migs) = (acct.clone(), acct.path.clone(), self.inner.migs);
+                    let vacuums = self.inner.cfg.incremental_vacuum;
                     self.job(acct, async move {
                         let created = a.lane.replace(Patience::Wait, move || {
                             path.parent().map_or(Ok(()), std::fs::create_dir_all)?;
-                            migrations::create_fresh(&path, migs)
+                            migrations::create(&path, migs, vacuums)
                         });
                         Event::Created(created.await.map_err(migrations::classify_job))
                     })

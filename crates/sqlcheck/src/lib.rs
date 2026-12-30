@@ -14,6 +14,9 @@
 //! SELECT … WHERE i.state = :state;
 //! ```
 //!
+//! A `.rebuild.sql` migration may name the tables whose rows the new database keeps, because
+//! GitHub can't give them back: `-- keep: viewed, merges`, on a line of its own.
+//!
 //! Column overrides live in the alias, as in sqlx: `AS "x!"` not null, `AS "x?"` nullable,
 //! `AS "x: f64"` type, `AS "x!: f64"` both.
 #![allow(clippy::disallowed_methods)] // a database crate: raw rusqlite calls are allowed here
@@ -207,6 +210,7 @@ fn apply_migrations(
                 f.display()
             ));
         }
+        check_keeps(conn, f, &sql, rebuild, errs);
         let kind = if rebuild { "Rebuild" } else { "InPlace" };
         let _ = writeln!(
             list,
@@ -216,6 +220,40 @@ fn apply_migrations(
         );
     }
     offset + v
+}
+
+/// A rebuild may name tables whose rows the new database keeps (`-- keep: table, table`, read by
+/// `dbrt::Migration::keeps`): each is one the schema has once the migration has run. An in-place
+/// migration keeps everything anyway, so there the line is a mistake.
+fn check_keeps(conn: &Connection, file: &Path, sql: &str, rebuild: bool, errs: &mut Vec<String>) {
+    for (i, line) in sql.lines().enumerate() {
+        let Some(tables) = line.trim_start().strip_prefix("-- keep:") else {
+            continue;
+        };
+        let at = format!("{}:{}", file.display(), i + 1);
+        if !rebuild {
+            errs.push(format!(
+                "{at}: only a `.rebuild.sql` migration names tables to keep"
+            ));
+            continue;
+        }
+        if line.starts_with(char::is_whitespace) {
+            errs.push(format!("{at}: `-- keep:` starts its line"));
+        }
+        let names: Vec<&str> = tables.split(',').map(str::trim).collect();
+        for t in names {
+            let known = conn
+                .query_row(
+                    "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+                    [t],
+                    |_| Ok(()),
+                )
+                .is_ok();
+            if !known {
+                errs.push(format!("{at}: `-- keep:` names {t:?}, which isn't a table"));
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

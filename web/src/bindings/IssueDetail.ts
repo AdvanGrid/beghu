@@ -6,6 +6,7 @@ import type { Label } from "./Label";
 import type { MediaInfo } from "./MediaInfo";
 import type { Milestone } from "./Milestone";
 import type { PullDetail } from "./PullDetail";
+import type { PullSection } from "./PullSection";
 import type { RefTarget } from "./RefTarget";
 import type { Related } from "./Related";
 import type { Relationships } from "./Relationships";
@@ -77,6 +78,11 @@ comment_total: number, relationships: Relationships,
  * A PR's own fields; `null` for an issue.
  */
 pr: PullDetail | null, 
+/**
+ * What a PR changes, all told, read ahead of time (`repo_store/`); `null` for an issue, and
+ * for a PR beghu hasn't read yet.
+ */
+pull: PullSection | null, 
 /**
  * On a PR, the issues it closes when it merges ("Closes"); empty on an issue.
  */

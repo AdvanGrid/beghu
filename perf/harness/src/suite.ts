@@ -34,12 +34,12 @@ function add(into: Collected, s: Sample): void {
 }
 
 /**
- * Whether a gate takes the median of its samples: a timing, and two counts a busy machine moves
- * now and then (a scan a request waits on a background re-read for, a long task while scrolling),
- * whose regression shows in every sample. Every other value is the same each time on a fixed
+ * Whether a gate takes the median of its samples: a timing, memory, and three counts a busy machine
+ * moves now and then (a scan a request waits on a background re-read for, a long task while
+ * scrolling, a sweep's requests beside a push's), whose regression shows in every sample. Every other value is the same each time on a fixed
  * fixture, and takes the largest.
  */
-const byMedian = (gate: string) => unitOf(gate) === "ms" || gate.endsWith(".scan") || gate.endsWith(".long-tasks");
+const byMedian = (gate: string) => ["ms", "mb"].includes(unitOf(gate)) || gate.endsWith(".requests") || gate.endsWith(".scan") || gate.endsWith(".long-tasks");
 
 function aggregate(c: Collected): Record<string, Metric> {
   const out: Record<string, Metric> = {};

@@ -1,6 +1,7 @@
 //! The fixture accounts that can sign in to the fake, with different access and roles, and the
 //! App installation that holds the fixture's synced repos.
 
+use crate::code::Code;
 use fake_db::q;
 use rusqlite::Transaction;
 use std::path::{Path, PathBuf};
@@ -97,8 +98,12 @@ const NOTES_REPO: i64 = 9_000_200;
 const ORG_ID: i64 = 61_000_001;
 const INSTALLED_AT: i64 = 1_756_684_800; // 2025-09-01T00:00:00Z
 
-/// Fills the fake's tables in a fresh copy of the fixture.
-pub(crate) fn seed(tx: &Transaction) -> rusqlite::Result<()> {
+/// Fills the fake's tables in a fresh copy of the fixture, whose PRs' code is `code`.
+pub(crate) fn seed(code: Code) -> fake_db::Seed {
+    Box::new(move |tx| fill(tx, &code))
+}
+
+fn fill(tx: &Transaction, code: &Code) -> rusqlite::Result<()> {
     newcomer(tx)?;
     let repos = q::installed_repos(tx)?;
     let mut installations: Vec<(i64, &str)> = repos
@@ -129,7 +134,7 @@ pub(crate) fn seed(tx: &Transaction) -> rusqlite::Result<()> {
             }
         }
     }
-    crate::pulls::seed_recorded(tx)?;
+    crate::pulls::seed(tx, code)?;
     // The fixture's body history, for Diff mode to show.
     crate::history::seed(tx)?;
     Ok(())
@@ -219,7 +224,7 @@ fn newcomer(tx: &Transaction) -> rusqlite::Result<()> {
             pr.then_some("main"),
             pr.then_some("review_required"),
             (!pr && n % 2 == 0).then_some("Task"),
-            // Derived from its id, as for a PR the fixture names no head for (`pulls.rs`).
+            // Its code's head (`pulls.rs`).
             None,
             seq,
         )?;
@@ -259,9 +264,11 @@ pub async fn pristine_mirrors(
     let (fixture, db, dir) = (fixture.to_owned(), db.to_owned(), dir.to_owned());
     let truth = {
         let (fixture, db) = (fixture.clone(), db.clone());
-        tokio::task::spawn_blocking(move || fake_db::Truth::open(&db, &fixture, Box::new(seed)))
-            .await
-            .map_err(|_| fake_db::Error::Panicked)??
+        tokio::task::spawn_blocking(move || {
+            fake_db::Truth::open(&db, &fixture, seed(Code::new(&fixture, &db)))
+        })
+        .await
+        .map_err(|_| fake_db::Error::Panicked)??
     };
     let plan = truth
         .read(|c| {

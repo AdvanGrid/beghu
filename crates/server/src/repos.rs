@@ -294,6 +294,7 @@ pub async fn adopt_mirror_pick(app: &App, account: i64) -> Result<(), ApiError> 
         .read(account, Caller::Request, |c| q::synced_repos(c))
         .await?;
     let now = crate::now();
+    let repos: Vec<i64> = synced.iter().map(|r| r.id).collect();
     app.control()
         .write(move |tx| {
             for r in &synced {
@@ -302,6 +303,12 @@ pub async fn adopt_mirror_pick(app: &App, account: i64) -> Result<(), ApiError> 
             Ok(())
         })
         .await?;
+    // Nothing imports them, so what their stores are missing is looked for now.
+    app.spawn(move |app| async move {
+        for repo in repos {
+            crate::repo_store::catch_up(&app, repo).await;
+        }
+    });
     Ok(())
 }
 

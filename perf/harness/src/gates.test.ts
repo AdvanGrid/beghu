@@ -120,3 +120,26 @@ test("a response's bytes calibrate to at most the first flight, but the analysis
   assert.equal(calibrated("server.analysis.kb", 90), 94.5);
   assert.equal(calibrated("server.analysis-claims.kb", 140), 147);
 });
+
+test("a limit past its target needs the owner's acceptance beside it", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "budgets-")), "b.toml");
+  const gate = '[gates."sync.push.requests"]\nmax = 7\nmeasured = 7\ntarget = 6\nreason = "why"\n';
+  writeFileSync(path, gate);
+  assert.throws(() => loadBudgets(path), /sync\.push\.requests's max is past its target \(6\)/);
+  writeFileSync(path, `${gate}accepted = "2027-01-02: one more read"\n`);
+  assert.equal(loadBudgets(path).gates["sync.push.requests"]!.target, 6);
+});
+
+test("calibrating never writes a limit past the target, and leaves an accepted one alone", () => {
+  const gate = (name: string, target: number, more = "") => `[gates."${name}"]\nmax = 5\nmeasured = 5\ntarget = ${target}\n${more}reason = "why"\n`;
+  const text = gate("sync.push.requests", 6) + gate("sync.push.ready.ms", 1000) + gate("sync.select.requests", 3, 'accepted = "why"\n');
+  const out = recalibrate(text, { "sync.push.requests": 8, "sync.push.ready.ms": 100, "sync.select.requests": 9 });
+  const limits = [...out.text.matchAll(/^(?:max|measured) = (.*)$/gm)].map((m) => Number(m[1]));
+  assert.deepEqual(limits, [6, 8, 115, 100, 5, 9]);
+});
+
+test("memory calibrates with room for what the allocator keeps between runs", () => {
+  assert.equal(calibrated("sync.memory.mb", 0.2, 512), 32.2);
+  assert.equal(calibrated("sync.memory.mb", 300, 512), 345);
+  assert.equal(calibrated("sync.memory.mb", 500, 512), 512);
+});

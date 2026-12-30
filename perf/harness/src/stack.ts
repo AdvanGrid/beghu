@@ -3,10 +3,10 @@
 // release binary behind it, both on fresh ports. Fake GitHub's webhooks pass through a relay
 // here, which notes when each reaches beghu: the live gates time from there.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, type WriteStream } from "node:fs";
+import { constants, cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, type WriteStream } from "node:fs";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { sleep } from "./stats.ts";
 
 /** A built tree: its release binaries (`beghu`, `fake-github`, `fixture`) and its web build. */
@@ -22,6 +22,9 @@ export const ROOT = resolve(import.meta.dirname, "../../..");
 export const FIXTURES = join(ROOT, "perf", "data");
 /** The limits, owner-reviewed (CODEOWNERS). */
 export const BUDGETS = join(ROOT, "perf-budgets.toml");
+
+/** The fixture's state PRs the gates use (`./dev-ctl fake prs`, perf/fixture/src/state.rs): beghu's PR 191 at its real commits, and one of 7 files. */
+export const STATE_PRS = { repo: "AdvanGrid/beghu", large: 9101, typical: 9102 };
 
 /** The dev App and secrets the dev stack uses too (tools/dev-ctl/src/config.ts). Dev data only. */
 const DEV = {
@@ -45,12 +48,29 @@ export function fixtureFor(build: Build, scale: string, dir = FIXTURES): string 
 }
 
 /**
- * Pristine data for `fixture` in `dir` (Fake GitHub's truth and the accounts' mirrors), kept
- * between runs while the fixture is the same and `fresh` isn't asked for.
+ * The fixture's pristine repo stores, synced once by this build and then kept beside the fixture
+ * (crates/fake-github/src/pristine.rs); `undefined` for a main from before the repo stores.
+ */
+function reposFor(build: Build, fixture: string): string | undefined {
+  const fake = join(build.bin, "fake-github");
+  if (!spawnSync(fake, [], { encoding: "utf8" }).stderr.includes("pristine-repos")) return undefined;
+  const r = spawnSync(fake, ["pristine-repos", "--fixture", fixture, "--server", join(build.bin, "beghu-server"), "--dir", dirname(fixture)], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const path = r.stdout.trim().split("\n").at(-1);
+  if (r.status !== 0 || !path) throw new Error("making the pristine repo stores failed");
+  return path;
+}
+
+/**
+ * Pristine data for `fixture` in `dir` (Fake GitHub's truth, the accounts' mirrors and the repo
+ * stores), kept between runs while they're the same and `fresh` isn't asked for.
  */
 export function seed(build: Build, fixture: string, dir: string, fresh: boolean): void {
   const mark = join(dir, "seeded.json");
-  if (!fresh && existsSync(mark) && JSON.parse(readFileSync(mark, "utf8")).fixture === fixture) {
+  const seeded = JSON.stringify({ fixture, repos: reposFor(build, fixture) }) + "\n";
+  if (!fresh && existsSync(mark) && readFileSync(mark, "utf8") === seeded) {
     // A previous run's sessions and control DB go; the data stays.
     for (const f of ["control.db", "control.db-wal", "control.db-shm", "backups", "assets", "builds"]) rmSync(join(dir, f), { recursive: true, force: true });
     return;
@@ -61,7 +81,9 @@ export function seed(build: Build, fixture: string, dir: string, fresh: boolean)
     stdio: ["ignore", "ignore", "inherit"],
   });
   if (r.status !== 0) throw new Error("seeding the mirrors failed");
-  writeFileSync(mark, JSON.stringify({ fixture }) + "\n");
+  const { repos } = JSON.parse(seeded) as { repos?: string };
+  if (repos) cpSync(repos, join(dir, "repos"), { recursive: true, mode: constants.COPYFILE_FICLONE });
+  writeFileSync(mark, seeded);
 }
 
 export function freePort(): Promise<number> {
@@ -87,6 +109,10 @@ export interface Stack {
   label: string;
   build: Build;
   fixture: string;
+  /** beghu's data directory. */
+  data: string;
+  /** beghu's process. */
+  serverPid: number;
   /** beghu, as browsers reach it. */
   url: string;
   control: string;
@@ -144,7 +170,7 @@ export async function start(label: string, build: Build, fixture: string, data: 
     "--webhook-secret", DEV.webhookSecret,
     "--setup-url", `${url}/auth/setup`,
   ], {});
-  run("server", join(build.bin, "beghu-server"), [], {
+  const beghu = run("server", join(build.bin, "beghu-server"), [], {
     PORT: String(server),
     BEGHU_BUILD_ID: `perf-${label}`,
     BEGHU_PUBLIC_URL: url,
@@ -184,7 +210,7 @@ export async function start(label: string, build: Build, fixture: string, data: 
     }
     await sleep(200);
   }
-  return { label, build, fixture, url, control: `http://127.0.0.1:${control}`, deliveries, log, stop };
+  return { label, build, fixture, data, serverPid: beghu.pid!, url, control: `http://127.0.0.1:${control}`, deliveries, log, stop };
 }
 
 async function text(url: string): Promise<string | null> {

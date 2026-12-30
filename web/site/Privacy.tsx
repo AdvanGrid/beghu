@@ -32,6 +32,12 @@ export function Privacy() {
           can always be rebuilt from GitHub.
         </li>
         <li>
+          <strong>What your synced repos' open pull requests change</strong>: the names of the
+          files, how many lines each adds and removes, and the commits, with their messages and
+          authors. beghu keeps one copy per repo, and shows it only to people who can read the
+          repo on GitHub.
+        </li>
+        <li>
           <strong>Your browser session</strong>: which GitHub accounts are signed in on a browser.
           beghu stores only a hash of the session's id.
         </li>
@@ -66,6 +72,10 @@ export function Privacy() {
           GitHub.
         </li>
         <li>
+          A pull request's files and commits are deleted a day after it closes, and a repo's
+          altogether once nobody who used beghu in the last 30 days syncs it.
+        </li>
+        <li>
           Disconnecting an account (from the account menu) also revokes beghu's access on GitHub
           and deletes its tokens, preferences and CLI sign-ins.
         </li>
@@ -74,7 +84,7 @@ export function Privacy() {
           out, and with the account's copy after 30 days without use.
         </li>
         <li>
-          beghu backs up its account records, never the copy of your issues, and keeps the
+          beghu backs up its account records, never the copies of your issues and pull requests, and keeps the
           backups for up to a week.
         </li>
       </ul>

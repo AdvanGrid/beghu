@@ -74,6 +74,8 @@ struct Inner {
     used: BTreeMap<(String, Resource), (i64, i64)>,
     /// The fault: at most this many left, for every owner.
     cap: Option<i64>,
+    /// The hour's quota in place of [`LIMIT`].
+    limit: Option<i64>,
 }
 
 /// One owner's quota for one resource, as GitHub reports it.
@@ -102,13 +104,14 @@ impl Quotas {
             }
             w.0 += spend;
             let (used, reset) = *w;
-            let mut remaining = (LIMIT - used).max(0);
+            let limit = q.limit.unwrap_or(LIMIT);
+            let mut remaining = (limit - used).max(0);
             if let Some(cap) = q.cap {
                 remaining = remaining.min(cap.max(0));
             }
             Quota {
-                limit: LIMIT,
-                used: LIMIT - remaining,
+                limit,
+                used: limit - remaining,
                 remaining,
                 reset,
             }
@@ -122,6 +125,10 @@ impl Quotas {
 
     pub fn set_cap(&self, cap: Option<i64>) {
         self.with(|q| q.cap = cap);
+    }
+
+    pub fn set_limit(&self, limit: Option<i64>) {
+        self.with(|q| q.limit = limit);
     }
 
     pub fn clear(&self) {

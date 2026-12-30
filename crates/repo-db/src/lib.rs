@@ -1,0 +1,174 @@
+//! The repo store: what beghu reads of a repo's PRs with the installation's token, in
+//! `repos/<repo id>.db`, one file for every account that syncs the repo. The mirror holds what's
+//! an account's own. `q` is generated at build time from `queries/` by `sqlcheck`, against the
+//! schema `migrations/` builds; `MIGRATIONS` and `SCHEMA_VERSION` too. App code reads and writes
+//! the files only through `RepoStores` and those functions, and only the server's `repo_store`
+//! module holds one: it checks an account's access before every read made for it.
+//!
+//! The files are managed as the mirrors are (`dbrt::Mirrors`: opened and migrated on first use
+//! behind a gate each, one writer and two readers), under a connection budget of their own. It
+//! all comes from GitHub again, so a file is never backed up, and a `.rebuild.sql` migration may
+//! replace it with an empty one.
+#![allow(clippy::disallowed_methods)] // a database crate: raw rusqlite calls are allowed here
+
+include!(concat!(env!("OUT_DIR"), "/db.rs"));
+
+pub use dbrt::mirrors::{CatchUp, Config, Decision, Notice};
+pub use dbrt::{Caller, Error};
+/// The connection and result types `q`'s functions take and return.
+pub use rusqlite::{Connection, Result as QueryResult, Transaction};
+
+use rusqlite::TransactionBehavior;
+use std::path::{Path, PathBuf};
+
+/// A repo's GitHub id: the name of its file.
+pub type RepoId = i64;
+
+/// Every repo's store, under one directory (`<dir>/<repo id>.db`).
+#[derive(Clone)]
+pub struct RepoStores {
+    files: dbrt::Mirrors,
+    dir: PathBuf,
+}
+
+impl RepoStores {
+    /// Must be called inside a tokio runtime.
+    pub fn new(dir: impl Into<PathBuf>, cfg: Config) -> RepoStores {
+        let dir = dir.into();
+        // Pruning gives the space back: only a file made so can.
+        let cfg = Config {
+            incremental_vacuum: true,
+            ..cfg
+        };
+        RepoStores {
+            files: dbrt::Mirrors::new(&dir, MIGRATIONS, cfg),
+            dir,
+        }
+    }
+
+    pub fn path(&self, repo: RepoId) -> PathBuf {
+        self.files.path(repo)
+    }
+
+    /// The repos that have a file.
+    pub fn held(&self) -> std::io::Result<Vec<RepoId>> {
+        held(&self.dir)
+    }
+
+    /// A store made empty (`Notice::NeedsImport`): its PRs are to be read again.
+    pub fn notices(&self) -> tokio::sync::broadcast::Receiver<Notice> {
+        self.files.notices()
+    }
+
+    /// The migration walker's step (`dbrt::Mirrors::catch_up`).
+    pub async fn catch_up(&self, repo: RepoId) -> Result<CatchUp, Error> {
+        self.files.catch_up(repo).await
+    }
+
+    /// Deletes the repo's file if `check` says so once the work in flight on it is done
+    /// (`dbrt::Mirrors::delete_if`). Its next use after a [`RepoStores::revive`] makes an empty
+    /// one.
+    pub fn delete_if(
+        &self,
+        repo: RepoId,
+        check: impl Future<Output = bool> + Send + 'static,
+    ) -> impl Future<Output = Result<Decision, Error>> + Send + 'static {
+        self.files.delete_if(repo, check)
+    }
+
+    /// The repo may have a store again: someone syncs it.
+    pub fn revive(&self, repo: RepoId) {
+        self.files.revive(repo)
+    }
+
+    /// The drain's last step, as for the mirrors. The files that failed, and why.
+    pub async fn checkpoint(&self) -> Vec<(RepoId, Error)> {
+        self.files.checkpoint().await
+    }
+
+    /// Runs `f` on a `query_only` connection.
+    pub async fn read<T, F>(&self, repo: RepoId, caller: Caller, f: F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
+    {
+        self.files.read(repo, caller, f).await
+    }
+
+    /// Runs `f` in one `BEGIN IMMEDIATE` transaction on the repo's writer, after the writes
+    /// queued before it. `f`'s error rolls everything back.
+    pub async fn write<T, F>(&self, repo: RepoId, caller: Caller, f: F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Transaction) -> rusqlite::Result<T> + Send + 'static,
+    {
+        self.files
+            .write(repo, caller, move |conn| {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let out = f(&tx)?;
+                tx.commit()?;
+                Ok(out)
+            })
+            .await
+    }
+
+    /// Deletes the PRs that closed before `before` and that nobody has selected since, and gives
+    /// their pages back to the disk. The PRs it deleted.
+    pub async fn prune(&self, repo: RepoId, before: i64) -> Result<Vec<i64>, Error> {
+        self.files
+            .write(repo, Caller::Sweep, move |conn| {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let gone = q::prunable(&tx, before)?;
+                for number in &gone {
+                    q::drop_pull(&tx, *number)?;
+                }
+                q::drop_stale_selections(&tx, before)?;
+                tx.commit()?;
+                if !gone.is_empty() {
+                    // It answers a row per page freed.
+                    let mut freed = conn.prepare("PRAGMA incremental_vacuum")?;
+                    let mut rows = freed.query([])?;
+                    while rows.next()?.is_some() {}
+                }
+                Ok(gone)
+            })
+            .await
+    }
+}
+
+/// How many bytes PR `number` takes in the store at `path`: what's used less of a copy's pages
+/// without it (the perf gates on disk per PR). `scratch` is where the copy goes, which is removed.
+pub fn pull_disk(path: &Path, number: i64, scratch: &Path) -> rusqlite::Result<u64> {
+    let used = |c: &Connection| -> rusqlite::Result<i64> {
+        c.query_row("SELECT sum(pgsize - unused) FROM dbstat", [], |r| r.get(0))
+    };
+    let _ = std::fs::remove_file(scratch);
+    Connection::open(path)?.execute("VACUUM INTO ?1", [scratch.to_string_lossy()])?;
+    let measured = (|| {
+        let c = Connection::open(scratch)?;
+        c.pragma_update(None, "foreign_keys", true)?;
+        let with = used(&c)?;
+        q::drop_pull(&c, number)?;
+        c.execute_batch("VACUUM")?;
+        Ok((with - used(&c)?).max(0) as u64)
+    })();
+    let _ = std::fs::remove_file(scratch);
+    measured
+}
+
+/// The repos that have a file in `dir`; none when there's no such directory yet.
+pub fn held(dir: &Path) -> std::io::Result<Vec<RepoId>> {
+    let entries = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        r => r?,
+    };
+    let mut ids = Vec::new();
+    for e in entries {
+        let name = e?.file_name().to_string_lossy().into_owned();
+        if let Some(id) = name.strip_suffix(".db").and_then(|n| n.parse().ok()) {
+            ids.push(id);
+        }
+    }
+    ids.sort_unstable();
+    Ok(ids)
+}

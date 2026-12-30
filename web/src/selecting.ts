@@ -1,0 +1,114 @@
+// Selecting a PR: telling beghu someone looks at it now (`POST …/pulls/{n}/select`), so its reads
+// from GitHub go first and its head is compared with GitHub's. Nothing on screen waits for it, and
+// one that fails says nothing: the PR shows what beghu has.
+//
+// A click (any navigation but a keyed one) sends it at once, keys once they've rested as the
+// list's preloads do, and a pointer resting on a link to a PR after 65 ms. A keyboard neighbour's
+// preload never does.
+//
+// `fetchOf` is what beghu last said of a selected PR's read that GitHub is failing (a `fetch`
+// event, live.ts), until the PR's facts arrive (`pull`).
+import { createSignal, untrack } from "solid-js";
+import { accountHeaders } from "./account";
+import { atOfPath, atString, type At } from "./at";
+import type { StreamFetch } from "./bindings/StreamFetch";
+
+/** The rest a held key's repeats never reach (IssueList.tsx, `PRELOAD_REST_MS`). */
+const KEYS_REST_MS = 150;
+const HOVER_MS = 65;
+/** A hover and the click that follows it are one selection. */
+const ONE_SELECTION_MS = 5000;
+
+/** A read of a selected PR GitHub is failing: the next attempt, and when it comes. */
+export type Fetching = {
+  attempt: number;
+  of: number;
+  /** When the next attempt starts (`performance.now()`); `undefined` once beghu gave up. */
+  at?: number;
+  /** How long the whole wait is, in seconds. */
+  wait: number;
+};
+
+const [fetching, setFetching] = createSignal<ReadonlyMap<string, Fetching>>(new Map());
+
+const keyOf = (repo: string, number: number) => `${repo}/${number}`.toLowerCase();
+
+/** The failing read of the PR at `a`, if beghu says there's one. */
+export function fetchOf(a: At): Fetching | undefined {
+  return fetching().get(atString(a).toLowerCase());
+}
+
+/** A `fetch` event. */
+export function noteFetch(f: StreamFetch): void {
+  const next = new Map(untrack(fetching));
+  next.set(keyOf(f.repo, f.number), {
+    attempt: f.attempt,
+    of: f.of,
+    wait: f.wait ?? 0,
+    at: f.wait === null ? undefined : performance.now() + f.wait * 1000,
+  });
+  setFetching(next);
+}
+
+/** The PR's facts arrived, or (with no PR named) the stream missed whatever came. */
+export function forgetFetch(repo?: string, number?: number): void {
+  if (repo === undefined || number === undefined) {
+    setFetching(new Map());
+    return;
+  }
+  const next = new Map(untrack(fetching));
+  if (next.delete(keyOf(repo, number))) setFetching(next);
+}
+
+let last: { key: string; at: number } | undefined;
+
+/** Tells beghu the PR at `a` is selected; `again` whatever was sent of it before (Retry). */
+export function selectPull(a: At, again = false): void {
+  const key = atString(a).toLowerCase();
+  const now = performance.now();
+  if (!again && last?.key === key && now - last.at < ONE_SELECTION_MS) return;
+  last = { key, at: now };
+  if (again) forgetFetch(`${a.owner}/${a.repo}`, a.number);
+  const path = `/api/${encodeURIComponent(a.owner)}/${encodeURIComponent(a.repo)}/pulls/${a.number}/select`;
+  fetch(path, { method: "POST", headers: accountHeaders() }).catch(() => {
+    // Not sent: the next selection of it is another.
+    if (last?.key === key) last = undefined;
+  });
+}
+
+/** The PR a link or a page leads to: its own page, or its view. */
+const pullOf = (path: string): At | undefined => (path.includes("/pull/") ? atOfPath(path.replace(/\/view$/, "")) : undefined);
+
+/** Whether the last thing the user did was a key, and the selection waiting for its rest. */
+let keyed = false;
+let resting: ReturnType<typeof setTimeout> | undefined;
+
+/** The tab went to `path` (router.tsx): if it's a PR's, the PR is selected. */
+export function wentTo(path: string): void {
+  clearTimeout(resting);
+  const a = pullOf(path);
+  if (!a || Number.isNaN(a.number)) return;
+  if (keyed) resting = setTimeout(selectPull, KEYS_REST_MS, a);
+  else selectPull(a);
+}
+
+/** Watches the pointer and the keys, for the page's life. */
+export function watchSelecting(): void {
+  let over: Element | null = null;
+  let hovering: ReturnType<typeof setTimeout> | undefined;
+  addEventListener("keydown", () => (keyed = true), { capture: true, passive: true });
+  addEventListener("pointerdown", () => (keyed = false), { capture: true, passive: true });
+  addEventListener(
+    "pointerover",
+    (e) => {
+      const link = (e.target as Element | null)?.closest?.("a[href]") ?? null;
+      if (link === over) return;
+      over = link;
+      clearTimeout(hovering);
+      if (e.pointerType === "touch" || !(link instanceof HTMLAnchorElement) || link.origin !== location.origin) return;
+      const a = pullOf(link.pathname);
+      if (a) hovering = setTimeout(selectPull, HOVER_MS, a);
+    },
+    { passive: true },
+  );
+}

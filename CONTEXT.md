@@ -25,8 +25,16 @@ A connected account's permission on a synced repo: Read, Triage, or Write and up
 _Avoid_: Access level, permission set
 
 **Mirror**:
-The server-side copy of a connected account's GitHub data. It is disposable and can always be rebuilt from GitHub.
+The server-side copy of a connected account's GitHub data: its issues and PRs, their comments and what the account may do. What a PR's code changes is in the repo store instead. It is disposable and can always be rebuilt from GitHub.
 _Avoid_: Database, replica, backend store
+
+**Repo store**:
+The server-side copy of what a synced repo's PRs change: each open PR's totals, file list and commits, read with the installation's token before anyone opens it. One per repo, shared by every connected account that syncs it, and shown only to one whose role lets it read the repo. It is disposable, like a mirror, and goes when no account that isn't dormant syncs the repo.
+_Avoid_: Repo mirror, PR cache, diff store
+
+**Selecting a PR**:
+Looking at a PR: opening it, or resting the pointer on it. beghu then reads it from GitHub ahead of every other and checks that its head is the one the repo store has. Unlike a selection (below), it's something the server is told.
+_Avoid_: Focusing a PR, activating a PR
 
 **Relationship**:
 A link between two issues: a sub-issue (parent/child), a dependency (blocked by / blocking), or "relates to" (symmetric, no direction).
@@ -101,7 +109,7 @@ How a post shows a file attachment that isn't an image or video: a small link wi
 _Avoid_: File link, download button
 
 **Fake GitHub**:
-A stand-in for GitHub used in local dev and CI. It keeps its own copy of the fixture, answers the API calls beghu makes, signs in fixture users and sends webhooks back, with latency and failures set at runtime. Never used in production.
+A stand-in for GitHub used in local dev and CI. It keeps its own copy of the fixture, whose PRs are made of beghu's own merged commits, answers the API calls beghu makes, signs in fixture users and sends webhooks back, with latency and failures set at runtime. Never used in production.
 _Avoid_: Mock GitHub, GitHub stub, stand-in
 
 **Held change**:

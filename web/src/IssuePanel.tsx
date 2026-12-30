@@ -63,7 +63,7 @@ import { searchOf, type Term } from "./highlight";
 import { refusedKey, touch, type Action } from "./keys";
 import type { Can } from "./bindings/Can";
 import { editorOf, openEditor, type Field } from "./editing";
-import { cantReach, coalesced, onAnalysis, onPush, resetAt } from "./live";
+import { cantReach, coalesced, onAnalysis, onPull, onPush, resetAt } from "./live";
 import { overlay, type PickProp as Prop, type ShownComment, type ShownDetail } from "./overlay";
 import { focusOf, modeOf, queryOf, withMode } from "./query";
 import { at, atString, idAt, isAt, issuePath, parseAt } from "./at";
@@ -114,6 +114,7 @@ const Picker = lazy(
 /** What only a PR's panel shows: its own chunk, which an issue's panel never loads. */
 const PullBadge = lazy(() => import("./Pull"), { export: "PullBadge" });
 const PullBranches = lazy(() => import("./Pull"), { export: "PullBranches" });
+const PullFacts = lazy(() => import("./Pull"), { export: "PullFacts" });
 const OpenOnGitHub = lazy(() => import("./Pull"), { export: "OpenOnGitHub" });
 const ReviewsElsewhere = lazy(() => import("./Pull"), { export: "ReviewsElsewhere" });
 const AnalyseButton = lazy(() => import("./Pull"), { export: "AnalyseButton" });
@@ -176,6 +177,11 @@ const unsubscribeAnalysis = onAnalysis((a) => {
   if (openDetail?.pr === prKey(a.repo, a.number)) void refetchOpenIssue([openDetail.id]);
 });
 import.meta.hot?.dispose(unsubscribeAnalysis);
+// A `pull` push naming it does too: its line of facts, or the parts later added to it, changed.
+const unsubscribePull = onPull((p) => {
+  if (openDetail?.pr === prKey(p.repo, p.number)) void refetchOpenIssue([openDetail.id]);
+});
+import.meta.hot?.dispose(unsubscribePull);
 
 export function IssuePanel(props: RouteSectionProps) {
   const location = useLocation();
@@ -908,7 +914,14 @@ function Body(props: {
           </Errored>
         </Show>
         <div ref={titleEnd} />
-        <Show when={d().pr}>{(pr) => <PullBranches pr={pr()} />}</Show>
+        <Show when={d().pr}>
+          {(pr) => (
+            <>
+              <PullBranches pr={pr()} />
+              <PullFacts pull={d().pull} at={d()} />
+            </>
+          )}
+        </Show>
         <dl {...stylex.attrs(s.props)}>
           <PropRow prop="assignees" title="Assignees" d={d()} at={at()} open={picking() === "assignees"} setOpen={setOpen("assignees")} unit="assignees" cue={held.unitCue("assignees")} tint={held.unitTint("assignees")}>
             <For each={d().assignees} keyed={(u) => u.login} fallback={<span {...stylex.attrs(s.muted)}>No one</span>}>

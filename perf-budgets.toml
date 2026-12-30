@@ -12,6 +12,8 @@
 #   node perf/harness/src/main.ts calibrate perf-results/*.json
 # then review the diff and each reason. A limit moves only when a slower result is accepted on
 # purpose, never to get a PR through.
+# A gate's `target` (#245) is what a slice must come in under to merge. Its limit is never past it,
+# unless the owner accepted the number: when and why goes beside it, as `accepted`.
 
 [meta]
 scale = "50k"
@@ -266,6 +268,38 @@ reason = "The PR view's claims answer, brotli bytes as sent. Past the 14 KB firs
 max = 0
 measured = 0
 reason = "The PR view's claims answer: rows its statements stepped through with no index to seek on (x-beghu-scan-steps): none, the analysis read by its ID."
+
+[gates."server.pr-detail.ms"]
+max = 1.5
+measured = 1.22
+reason = "A PR's detail with its code (PR 191's: the mirror's answer, and the repo store's totals and list digest): its answer time, median of 10. Measured on CI, the slower of two runs."
+
+[gates."server.pr-detail.kb"]
+max = 0.8
+measured = 0.7
+target = 14
+reason = "A PR's detail with its code: its answer gzip as sent. The sections later slices add share the 14 KB (#245)."
+
+[gates."server.pr-detail.scan"]
+max = 0
+measured = 0
+reason = "A PR's detail with its code: rows its statements stepped through with no index to seek on (x-beghu-scan-steps), the repo store's counted too: none."
+
+[gates."server.pr-files.ms"]
+max = 1.6
+measured = 1.39
+reason = "PR 191's file list (332 files): its answer time, median of 10. Measured on CI, the slower of two runs."
+
+[gates."server.pr-files.kb"]
+max = 13.2
+measured = 12.52
+target = 30
+reason = "PR 191's file list (332 files): its answer gzip as sent. Its target is past the 14 KB first flight on purpose (#245): it's one request after the detail, kept by the browser under its digest."
+
+[gates."server.pr-files.scan"]
+max = 0
+measured = 0
+reason = "PR 191's file list: rows its statements stepped through with no index to seek on (x-beghu-scan-steps), the repo store's counted too: none."
 
 # ---- load: 20 users for 30 s (perf/harness/src/load.ts) ----
 
@@ -534,3 +568,58 @@ reason = "Every block open at 3x: its crossings (225 at 215c22f, 200 at d5ac9bc,
 max = 105317171
 measured = 105317171
 reason = "Every block open at 3x: its area (11,033.5 x 9,545.2 px, 40 px wider since #182 for the people and outside columns' frames: tall, because the recorded PR's crates column holds most of the open frames; 11,004.5 x 9,284 at 215c22f, taller now because one line, x2-crates-server to x2-web, passed under a column folded and still does, below that column's open frames; wider than at 154bfa4 for the gutters' tracks, see above)."
+
+# ---- sync: what keeping PRs' code ready costs (perf/harness/src/sync.ts) ----
+
+[gates."sync.push.requests"]
+max = 4
+measured = 4
+target = 6
+reason = "GitHub requests for a push to a typical PR (7 files, 2 commits): its files, its commits, and the mirror's two read-backs of the PR. #245 allows 6: later slices' reads use the rest."
+
+[gates."sync.push.ready.ms"]
+max = 24.2
+measured = 21
+target = 1000
+reason = "A push to a typical PR: from its webhook's arrival to the event that its new files and commits are ready, Fake GitHub answering at once, median of 3. Measured on CI, the slowest of four runs."
+
+[gates."sync.push-large.requests"]
+max = 17
+measured = 17
+target = 17
+reason = "GitHub requests for a push to PR 191 (332 files, GitHub's newest 250 commits): 12 pages of files, 3 of commits, and the mirror's two read-backs of the PR. #245 worked out the same 17."
+
+[gates."sync.select.requests"]
+max = 1
+measured = 1
+target = 3
+reason = "GitHub requests for selecting a PR whose code is ready: the PR itself, to learn whether anything moved. #245 allows 3: later slices' reads use the rest."
+
+[gates."sync.disk.kb"]
+max = 1.2
+measured = 1.12
+target = 150
+reason = "What a typical PR (7 files) takes in its repo's store: its files and commits. The target is for a PR kept in full (#245), its code included, which a later slice keeps."
+
+[gates."sync.disk-large.kb"]
+max = 216.7
+measured = 206.31
+target = 5120
+reason = "What PR 191 (332 files, 250 commits) takes in its repo's store. The target is for a PR kept in full (#245), its code included, which a later slice keeps."
+
+[gates."sync.memory.mb"]
+max = 44.4
+measured = 12.38
+target = 512
+reason = "beghu's memory at its most (Linux's VmHWM) while pushes to the typical PR and to PR 191 are read, above what it was before the first, with no other user."
+
+[gates."sync.others.p95.ms"]
+max = 31.1
+measured = 27
+target = 60
+reason = "P95 of every request the load suite's 20 users make in 30 s while pushes to PR 191 are read one after another, median of 3. Measured on CI, the slowest of its runs: with no push read, the load suite's own is 24 to 26 ms there."
+
+[gates."sync.others.errors"]
+max = 0
+measured = 0
+reason = "Requests that failed for the 20 users while PR 191 was read: none."

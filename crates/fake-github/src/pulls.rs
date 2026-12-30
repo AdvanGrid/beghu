@@ -14,22 +14,23 @@
 //!   `dismiss` for the latest approval or request for changes) bumps its `updated_at`, sets its
 //!   review decision as GitHub would ([`review`]: a null one stays null) and sends
 //!   `pull_request_review` (`submitted`, or `dismissed`) for the review, on the PR's head commit.
-//! - Its head, commits and changed files, which the PR view's analysis runs read through
-//!   `GET /repos/{owner}/{repo}/pulls/{number}`, `…/files` and `…/commits` ([`router`]): a
-//!   fixture PR derives them from its id (1 to 4 commits, 1 to 9 files), its head being the
-//!   fixture's head SHA for it (`headRefOid` in GraphQL); a push on the control port (`POST
-//!   /push`, [`push`]) adds a commit on top, moving the head and sending `pull_request`
-//!   `synchronize`, and may say which files the PR changes from then on, and where its base
-//!   branch's tip is (`base_sha`: `base.sha` only, as on GitHub, where main moving doesn't move
-//!   the commit the PR's first one sits on). The PR view's recorded PR (`fixture::recorded`)
-//!   starts at its v1 head, with v1's files and base, its first commit on that base
-//!   ([`seed_recorded`]). A force push replaces the PR's history, so its old commits leave its
-//!   commit list, and its new first commit sits on the base's tip, as after a rebase. The pulls API pages as GitHub's does (`per_page` up to 100,
-//!   default 30, with `Link` headers), and stops at GitHub's caps: 3,000 files and 250 commits.
+//! - Its code: a base, commits and changed files made by git from beghu's own merged PRs
+//!   (`fixture::code`), its head being the fixture's head SHA for it (`headRefOid` in GraphQL).
+//!   `GET /repos/{owner}/{repo}/pulls/{number}`, `…/files` and `…/commits` answer from the lists
+//!   the truth keeps ([`router`]).
+//! - A push on the control port (`POST /push`, [`push`]) makes real commits in the repo's git
+//!   (`code.rs`) and sends `pull_request` `synchronize`; what they change is git's answer too. A
+//!   push may instead name a commit no clone here holds (an analysis of a PR of another repo's,
+//!   tiled over the fixture's): the PR's commits and files are then only what the pushes say,
+//!   with no code behind them.
+//! - GitHub's limits: `…/files` pages 30 by default and stops at 3,000. A page past 1 MiB of
+//!   patches, or 20,000 lines of them, reports 0 and 0 for each file from there on
+//!   (docs/research/github-pr-reads.md). `…/commits` lists the newest 250, oldest first.
 //!   A number that isn't a PR, or a repo the token can't see, is a 404.
 
 use crate::Fake;
 use crate::api::{self, AnyToken, rfc3339};
+use crate::code::Code;
 use crate::events;
 use crate::repos::{Params, paged, visible_repo};
 use crate::webhooks::{Delivery, envelope, issue_json};
@@ -39,6 +40,7 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use fake_db::q;
+use fixture::git::{self, Edit, NewCommit, Parent};
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -48,6 +50,14 @@ use std::collections::BTreeSet;
 /// The most files GitHub lists for a PR (`GET …/pulls/{number}/files`: "Responses include a
 /// maximum of 3000 files").
 pub(crate) const MAX_FILES: i64 = 3_000;
+
+/// What one `/files` answer holds of patches before GitHub stops counting: bytes and lines.
+const PAGE_PATCH_BYTES: i64 = 1024 * 1024;
+const PAGE_PATCH_LINES: i64 = 20_000;
+/// A file whose patch is longer than either has none, keeps its counts and takes nothing of its
+/// page's (docs/research/github-pr-reads.md).
+const FILE_PATCH_BYTES: i64 = 100 * 1024;
+const FILE_PATCH_LINES: i64 = 3_000;
 
 /// The most commits GitHub lists for a PR (`GET …/pulls/{number}/commits`: "Lists a maximum of
 /// 250 commits for a pull request").
@@ -65,8 +75,7 @@ pub(crate) fn pr_json(c: &Connection, id: i64) -> rusqlite::Result<Value> {
     let p = q::pr_details(c, id)?;
     let r = q::repo(c, i.repo_id)?;
     let full = format!("{}/{}", r.owner, r.name);
-    let head = head(c, id)?;
-    let totals = file_totals(c, id)?;
+    let (head, totals) = code(c, id)?;
     let branch = |name: Option<&str>, sha: String| {
         let name = name.unwrap_or("main");
         json!({
@@ -76,7 +85,6 @@ pub(crate) fn pr_json(c: &Connection, id: i64) -> rusqlite::Result<Value> {
             "repo": crate::webhooks::repo_json(&r),
         })
     };
-    let base_ref = p.base_ref.as_deref().unwrap_or("main");
     Ok(json!({
         "url": format!("https://api.github.com/repos/{full}/pulls/{}", i.number),
         "id": p.pr_id,
@@ -106,7 +114,7 @@ pub(crate) fn pr_json(c: &Connection, id: i64) -> rusqlite::Result<Value> {
         "head": branch(p.head_ref.as_deref(), head.sha.clone()),
         "base": branch(
             p.base_ref.as_deref(),
-            head.base.clone().unwrap_or_else(|| base_sha(r.id, base_ref)),
+            head.base_sha.clone(),
         ),
         "author_association": issue["author_association"],
         "auto_merge": null,
@@ -129,150 +137,52 @@ fn derived_sha(what: &str) -> String {
     digest.iter().take(20).map(|b| format!("{b:02x}")).collect()
 }
 
-/// The tip of branch `name` of repo `repo`: the same for every PR on that base.
-fn base_sha(repo: i64, name: &str) -> String {
-    derived_sha(&format!("branch {repo} {name}"))
-}
-
-/// The `k`th commit (1-based) of PR `id` when no push named its SHA, after `rewrites` force
-/// pushes.
-fn commit_sha(id: i64, rewrites: i64, k: i64) -> String {
-    match rewrites {
-        0 => derived_sha(&format!("commit {id} {k}")),
-        r => derived_sha(&format!("commit {id} {k} r{r}")),
-    }
-}
-
-/// How many commits fixture PR `id` has before any push: 1 to 4.
-fn derived_commits(id: i64) -> i64 {
-    1 + id.rem_euclid(4)
-}
-
-/// How many files fixture PR `id` changes before a push names its own: 1 to 9.
-fn derived_files(id: i64) -> i64 {
-    1 + id.rem_euclid(9)
-}
-
-/// A PR's head: its SHA, how many commits it has, whether its files are stored (a push named
-/// them) or derive from its id, and how many force pushes rewrote its history.
+/// Where a PR's code stands.
+#[derive(Clone)]
 pub(crate) struct Head {
     pub sha: String,
     pub commits: i64,
-    files_set: bool,
-    rewrites: i64,
-    /// The base's tip, when the seed or a push named it rather than deriving it.
-    base: Option<String>,
-    /// The first commit's parent, when the seed or a force push put it on a base it named.
-    first_parent: Option<String>,
+    /// Its base branch's tip as GitHub reports it: where it was when the PR last changed.
+    base_sha: String,
+    /// The commit its own commits start from, which its files are compared with.
+    merge_base: String,
+    diff_id: i64,
+    /// The head before its last push.
+    before: Option<String>,
+    /// No clone here holds its head: its commits and files are what the pushes said.
+    named: bool,
 }
 
-/// PR `id`'s head. Before any push it's the fixture's head SHA for the PR (what the import reads
-/// as `headRefOid`), or one derived from its id for a PR the fixture names none for.
+/// PR `id`'s head.
 pub(crate) fn head(c: &Connection, id: i64) -> rusqlite::Result<Head> {
-    let base = derived_commits(id);
-    Ok(match q::pull_head(c, id)? {
-        Some(h) => Head {
-            sha: h.head_sha,
-            commits: base + h.pushes,
-            files_set: h.files_set,
-            rewrites: h.rewrites,
-            base: h.base_sha,
-            first_parent: h.first_parent,
+    Ok(match q::pull_code(c, id)? {
+        Some(p) => Head {
+            sha: p.head_sha,
+            commits: p.commits,
+            base_sha: p.base_sha,
+            merge_base: p.merge_base,
+            diff_id: p.diff_id,
+            before: p.before_sha,
+            named: p.named,
         },
+        // A PR of a repo the App isn't installed on has no code: nothing shows it.
         None => Head {
-            sha: match q::pr_details(c, id)?.head_sha {
-                Some(sha) => sha,
-                None => commit_sha(id, 0, base),
-            },
-            commits: base,
-            files_set: false,
-            rewrites: 0,
-            base: None,
-            first_parent: None,
+            sha: derived_sha(&format!("pull {id}")),
+            commits: 0,
+            base_sha: derived_sha(&format!("base {id}")),
+            merge_base: derived_sha(&format!("base {id}")),
+            diff_id: -1,
+            before: None,
+            named: true,
         },
     })
 }
 
-/// The SHA of PR `id`'s `k`th commit (1-based) with `head` as its head: the head itself, a pushed
-/// commit, the fixture's head while no force push replaced it, or one derived from the PR's id.
-fn commit_at(c: &Connection, id: i64, head: &Head, k: i64) -> rusqlite::Result<String> {
-    if k == head.commits {
-        return Ok(head.sha.clone());
-    }
-    if let Some(sha) = q::pull_commit(c, id, k)? {
-        return Ok(sha);
-    }
-    if head.rewrites == 0
-        && k == derived_commits(id)
-        && let Some(sha) = q::pr_details(c, id)?.head_sha
-    {
-        return Ok(sha);
-    }
-    Ok(commit_sha(id, head.rewrites, k))
-}
-
-/// One changed file, as the pulls API lists it.
-pub(crate) struct File {
-    pub filename: String,
-    pub previous_filename: Option<String>,
-    pub status: String,
-    pub additions: i64,
-    pub deletions: i64,
-}
-
-/// The `k`th (0-based) of a fixture PR's derived files: the first added, the rest modified.
-fn derived_file(id: i64, k: i64) -> File {
-    File {
-        filename: format!("src/pr{id}/file{k}.rs"),
-        previous_filename: None,
-        status: if k == 0 { "added" } else { "modified" }.into(),
-        additions: 3 + k * 2 + id.rem_euclid(5),
-        deletions: if k == 0 { 0 } else { k.rem_euclid(3) },
-    }
-}
-
-/// How many files the PR changes, and its lines added and removed, all told.
-pub(crate) struct Totals {
-    pub files: i64,
-    pub additions: i64,
-    pub deletions: i64,
-}
-
-fn file_totals(c: &Connection, id: i64) -> rusqlite::Result<Totals> {
-    if head(c, id)?.files_set {
-        let t = q::pull_file_totals(c, id)?;
-        return Ok(Totals {
-            files: t.files,
-            additions: t.additions,
-            deletions: t.deletions,
-        });
-    }
-    let all: Vec<File> = (0..derived_files(id))
-        .map(|k| derived_file(id, k))
-        .collect();
-    Ok(Totals {
-        files: all.len() as i64,
-        additions: all.iter().map(|f| f.additions).sum(),
-        deletions: all.iter().map(|f| f.deletions).sum(),
-    })
-}
-
-/// A page of the PR's files: `limit` from `offset`.
-fn files_page(c: &Connection, id: i64, limit: i64, offset: i64) -> rusqlite::Result<Vec<File>> {
-    if head(c, id)?.files_set {
-        return Ok(q::pull_files(c, id, limit, offset)?
-            .into_iter()
-            .map(|f| File {
-                filename: f.filename,
-                previous_filename: f.previous_filename,
-                status: f.status,
-                additions: f.additions,
-                deletions: f.deletions,
-            })
-            .collect());
-    }
-    let end = derived_files(id).min(offset + limit);
-    Ok((offset..end).map(|k| derived_file(id, k)).collect())
+/// PR `id`'s head, and what it changes all told.
+pub(crate) fn code(c: &Connection, id: i64) -> rusqlite::Result<(Head, q::DiffTotalsRow)> {
+    let head = head(c, id)?;
+    let totals = q::diff_totals(c, head.diff_id)?;
+    Ok((head, totals))
 }
 
 pub(crate) fn router() -> Router<Fake> {
@@ -346,10 +256,21 @@ async fn files(
         .truth
         .read(move |c| {
             let r = q::repo(c, q::issue(c, id)?.repo_id)?;
-            let head = head(c, id)?.sha;
-            Ok(files_page(c, id, limit, offset)?
+            let head = head(c, id)?;
+            let (mut bytes, mut lines) = (0, 0);
+            Ok(q::diff_files(c, head.diff_id, limit, offset)?
                 .into_iter()
-                .map(|f| file_json(&r, &head, &f))
+                .map(|f| {
+                    let too_long =
+                        f.patch_bytes > FILE_PATCH_BYTES || f.patch_lines > FILE_PATCH_LINES;
+                    if !too_long {
+                        bytes += f.patch_bytes;
+                        lines += f.patch_lines;
+                    }
+                    let counted =
+                        too_long || (bytes <= PAGE_PATCH_BYTES && lines <= PAGE_PATCH_LINES);
+                    file_json(&r, &head.sha, &f, counted)
+                })
                 .collect::<Vec<_>>())
         })
         .await;
@@ -359,17 +280,21 @@ async fn files(
     }
 }
 
-/// A changed file as the pulls API lists it. `patch` is left out, as GitHub leaves it out of a
-/// file too large or binary to diff.
-fn file_json(r: &q::RepoRow, head: &str, f: &File) -> Value {
+/// A changed file as the pulls API lists it; past the page's limits (not `counted`), with none of
+/// its lines. `patch` is left out, as GitHub leaves it out of a file too large or binary to diff.
+fn file_json(r: &q::RepoRow, head: &str, f: &q::DiffFilesRow, counted: bool) -> Value {
     let full = format!("{}/{}", r.owner, r.name);
+    let (additions, deletions) = match counted {
+        true => (f.additions, f.deletions),
+        false => (0, 0),
+    };
     let mut v = json!({
-        "sha": derived_sha(&format!("blob {head} {}", f.filename)),
+        "sha": f.sha,
         "filename": f.filename,
         "status": f.status,
-        "additions": f.additions,
-        "deletions": f.deletions,
-        "changes": f.additions + f.deletions,
+        "additions": additions,
+        "deletions": deletions,
+        "changes": additions + deletions,
         "blob_url": format!("https://github.com/{full}/blob/{head}/{}", f.filename),
         "raw_url": format!("https://github.com/{full}/raw/{head}/{}", f.filename),
         "contents_url": format!("https://api.github.com/repos/{full}/contents/{}?ref={head}", f.filename),
@@ -380,7 +305,7 @@ fn file_json(r: &q::RepoRow, head: &str, f: &File) -> Value {
     v
 }
 
-/// `GET /repos/{owner}/{repo}/pulls/{number}/commits`: oldest first, at most [`MAX_COMMITS`],
+/// `GET /repos/{owner}/{repo}/pulls/{number}/commits`: the newest [`MAX_COMMITS`], oldest first,
 /// the last one the PR's head.
 async fn commits(
     State(fake): State<Fake>,
@@ -399,35 +324,25 @@ async fn commits(
         .state()
         .truth
         .read(move |c| {
-            let i = q::issue(c, id)?;
-            let r = q::repo(c, i.repo_id)?;
+            let r = q::repo(c, q::issue(c, id)?.repo_id)?;
             let head = head(c, id)?;
-            let author = i
-                .author_id
-                .map(|a| q::user_row(c, a))
-                .transpose()?
-                .flatten();
-            let base = q::pr_details(c, id)?
-                .base_ref
-                .unwrap_or_else(|| "main".into());
-            let end = head.commits.min(MAX_COMMITS).min(offset + per_page);
+            let first = (head.commits - MAX_COMMITS).max(0) + offset;
+            let mut parent = match first {
+                0 => head.merge_base,
+                // The commit before the page's first.
+                n => q::pull_commits(c, id, 1, n - 1)?
+                    .pop()
+                    .map_or(head.merge_base, |c| c.sha),
+            };
             let mut out = Vec::new();
-            for k in offset + 1..=end {
-                let parent = if k == 1 {
-                    head.first_parent
-                        .clone()
-                        .unwrap_or_else(|| base_sha(r.id, &base))
-                } else {
-                    commit_at(c, id, &head, k - 1)?
-                };
-                out.push(commit_json(
-                    &r,
-                    &commit_at(c, id, &head, k)?,
-                    &parent,
-                    author.as_ref(),
-                    i.created_at.unwrap_or(0) + k * 60,
-                    k,
-                ));
+            for k in q::pull_commits(c, id, per_page, first)? {
+                let author = k
+                    .author_id
+                    .map(|a| q::user_row(c, a))
+                    .transpose()?
+                    .flatten();
+                out.push(commit_json(&r, &k, &parent, author.as_ref()));
+                parent = k.sha;
             }
             Ok(out)
         })
@@ -438,15 +353,14 @@ async fn commits(
     }
 }
 
-/// A commit as the pulls API lists it: made by the PR's author, unsigned.
+/// A commit as the pulls API lists it, unsigned.
 fn commit_json(
     r: &q::RepoRow,
-    sha: &str,
+    k: &q::PullCommitsRow,
     parent: &str,
     author: Option<&q::UserRowRow>,
-    at: i64,
-    k: i64,
 ) -> Value {
+    let (sha, at) = (&k.sha, k.at);
     let full = format!("{}/{}", r.owner, r.name);
     let api = format!("https://api.github.com/repos/{full}");
     let (name, user) = match author {
@@ -468,7 +382,7 @@ fn commit_json(
         "commit": {
             "author": person,
             "committer": person,
-            "message": format!("Commit {k}"),
+            "message": k.message,
             "tree": { "sha": tree, "url": format!("{api}/git/trees/{tree}") },
             "url": format!("{api}/git/commits/{sha}"),
             "comment_count": 0,
@@ -493,60 +407,112 @@ fn commit_json(
     })
 }
 
-/// The recorded PR at its v1 head, as its run pinned it: its head, its changed files and its
-/// base's tip (its real merge base), so a run against it pins what the recording's run did.
-pub(crate) fn seed_recorded(tx: &rusqlite::Transaction) -> rusqlite::Result<()> {
-    use fixture::recorded;
-    let Ok(repo) = crate::edits::find_repo(tx, recorded::REPO)? else {
-        // A fixture from before the recorded PR: nothing to seed.
-        return Ok(());
-    };
-    for v in recorded::versions().iter().filter(|v| v.version == 1) {
-        let Some(id) = q::any_item_id(tx, repo, i64::from(v.number))? else {
-            continue;
-        };
-        q::set_pull_head(tx, id, v.head_sha(), 0, true, 0)?;
-        q::set_pull_base(tx, id, Some(v.base_sha()))?;
-        q::set_pull_first_parent(tx, id, Some(v.base_sha()))?;
-        q::clear_pull_files(tx, id)?;
-        for (k, (path, previous, status, additions, deletions)) in v.files().iter().enumerate() {
-            q::add_pull_file(
-                tx,
-                id,
-                k as i64,
-                path,
-                previous.as_deref(),
-                status,
-                *additions,
-                *deletions,
-            )?;
+/// Every fixture PR's code, as `fixture::code` made it.
+pub(crate) fn seed(tx: &rusqlite::Transaction, code: &Code) -> rusqlite::Result<()> {
+    let made = code
+        .pristine()
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    for (diff, files) in made.diffs.iter().enumerate() {
+        add_diff(tx, diff as i64, files)?;
+    }
+    for p in &made.pulls {
+        let author = q::issue(tx, p.issue)?.author_id;
+        for (k, c) in p.commits.iter().enumerate() {
+            q::add_pull_commit(tx, p.issue, k as i64 + 1, &c.sha, &c.message, author, c.at)?;
         }
+        let head = p.commits.last().map_or(&p.base, |c| &c.sha);
+        q::set_pull_code(
+            tx,
+            p.issue,
+            head,
+            &p.base,
+            &p.base,
+            p.diff as i64,
+            None,
+            false,
+        )?;
     }
     Ok(())
 }
 
-/// `POST /push` on the control port: a push to a PR's head branch.
+fn add_diff(c: &Connection, diff: i64, files: &[git::File]) -> rusqlite::Result<()> {
+    for (k, f) in files.iter().enumerate() {
+        q::add_diff_file(
+            c,
+            diff,
+            k as i64,
+            &f.path,
+            f.previous.as_deref(),
+            &f.status,
+            f.additions,
+            f.deletions,
+            &f.sha,
+            f.patch_bytes,
+            f.patch_lines,
+        )?;
+    }
+    Ok(())
+}
+
+/// Why a push, or a new base, can't be: the control port answers 400 with the words.
+pub(crate) enum Refused {
+    Because(String),
+    Sql(rusqlite::Error),
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Refused {
+        Refused::Because(why)
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(why: &str) -> Refused {
+        Refused::Because(why.into())
+    }
+}
+
+impl From<rusqlite::Error> for Refused {
+    fn from(e: rusqlite::Error) -> Refused {
+        Refused::Sql(e)
+    }
+}
+
+/// `POST /push` on the control port: a push to a PR's head branch. With none of `sha`, `files`,
+/// `file_count`, `changes`, `undo` and `merge_base`, a line added to the first `touch` files of
+/// the PR.
 #[derive(Deserialize)]
 pub(crate) struct Push {
     /// `owner/name`, or a name that is unique.
     repo: String,
     number: i64,
-    /// The new head's SHA; derived when left out.
+    /// The new head, made elsewhere: a commit this clone holds, or one it doesn't (then the PR's
+    /// commits and files are only what the pushes say).
     sha: Option<String>,
     /// The base branch's tip from now on, as main moved meanwhile; left out, it stays. It moves
-    /// `base.sha` only: the PR's first commit stays on what it was on, unless the push is a force
+    /// `base.sha` only: the PR's commits stay on what they were on, unless the push is a force
     /// push.
     base_sha: Option<String>,
-    /// A force push: the PR's history is replaced by new commits (derived anew) under the new
-    /// head, so none of its old commits is in its list any more, the first of them on the base's
-    /// tip (after `base_sha`), as a rebase onto it puts it.
+    /// A force push: one new history replaces the PR's, so none of its old commits is in its list
+    /// any more. It starts from `base_sha` when that's given (a rebase).
     #[serde(default)]
     force: bool,
-    /// The files the PR changes from now on, in order; left out, they stay as they were.
+    /// The files the PR changes from now on, with generated content of these lengths. The base
+    /// branch moves to hold the old version of each, and the push merges it in.
     files: Option<Vec<PushedFile>>,
     /// Or this many generated files (`src/pushed/file{k}.rs`, one line added each), for a PR
     /// past GitHub's 3,000-file cap.
     file_count: Option<i64>,
+    /// What the push does to files it names; the PR's others stay as they are.
+    changes: Option<Vec<NamedChange>>,
+    /// How many of the PR's files the push adds a line to (one by default).
+    touch: Option<usize>,
+    /// The push takes back the one before it. With `force`, the head goes back to what it was.
+    #[serde(default)]
+    undo: bool,
+    /// The push merges the base branch's tip in.
+    #[serde(default)]
+    merge_base: bool,
     /// How many commits the push brings (one by default), the last being the new head: one
     /// `synchronize` for them all, as for a push of several. For a PR past GitHub's 250-commit
     /// list.
@@ -567,137 +533,116 @@ pub(crate) struct PushedFile {
     deletions: i64,
 }
 
-/// Adds a commit on top of the PR, as a push to its head branch does: its head moves to the new
-/// commit, its `updated_at` to `at` (never back), and its files are those the push names. A force push
-/// replaces its history first. GitHub sends `pull_request` `synchronize`, with the head before
-/// and after (`/webhooks/webhook-events-and-payloads#pull_request`), from the pusher: `login`,
-/// else the PR's author, else the fixture's first account.
+impl PushedFile {
+    fn lines(&self, what: &str, n: i64) -> String {
+        (1..=n)
+            .map(|i| format!("{what} {} {i}\n", self.filename))
+            .collect()
+    }
+
+    /// The lines both versions have; most of a renamed file, so git sees the rename.
+    fn kept(&self) -> String {
+        match self.status.as_str() {
+            "added" | "removed" => String::new(),
+            _ => self.lines("kept", 2 * (self.additions + self.deletions) + 10),
+        }
+    }
+
+    /// Where the base has the file; `None` for one the PR adds.
+    fn from(&self) -> Option<&str> {
+        match self.status.as_str() {
+            "added" => None,
+            _ => Some(self.previous_filename.as_ref().unwrap_or(&self.filename)),
+        }
+    }
+}
+
+/// What a push does to a file it names: `text` is its whole content from now on, `to` moves it,
+/// `remove` removes it, and with none of them it gets a line more (a new file, its first).
+#[derive(Deserialize)]
+struct NamedChange {
+    path: String,
+    text: Option<String>,
+    to: Option<String>,
+    #[serde(default)]
+    remove: bool,
+}
+
+/// Who pushes, and when.
+struct Pusher {
+    user: q::UserRowRow,
+    at: i64,
+}
+
+/// Pushes to the PR's head branch: its head, commits and files are the pushed ones, and its
+/// `updated_at` moves to `at` (never back). GitHub sends `pull_request` `synchronize`, with the
+/// head before and after (`/webhooks/webhook-events-and-payloads#pull_request`), from the pusher:
+/// `login`, else the PR's author, else the fixture's first account.
 /// Answers the PR's new head and counts, and the delivery.
 pub(crate) fn push(
     tx: &rusqlite::Transaction,
+    code: &Code,
     p: &Push,
     at: i64,
-) -> rusqlite::Result<Result<(Value, Delivery), String>> {
-    let repo = match crate::edits::find_repo(tx, &p.repo)? {
-        Ok(r) => r,
-        Err(why) => return Ok(Err(why)),
-    };
+) -> Result<(Value, Delivery), Refused> {
+    let repo = crate::edits::find_repo(tx, &p.repo)??;
     let id = match q::any_item_id(tx, repo, p.number)? {
         Some(id) if q::issue(tx, id)?.kind == "pr" => id,
-        _ => return Ok(Err(format!("{}#{} isn't a PR", p.repo, p.number))),
+        _ => return Err(format!("{}#{} isn't a PR", p.repo, p.number).into()),
     };
-    let brought = p.commits.unwrap_or(1);
-    if brought < 1 {
-        return Ok(Err("commits must be at least 1".into()));
+    if p.commits.is_some_and(|n| n < 1) {
+        return Err("commits must be at least 1".into());
     }
+    let hex = |s: &Option<String>| {
+        s.as_ref()
+            .is_none_or(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    if !hex(&p.sha) || !hex(&p.base_sha) {
+        return Err("sha and base_sha must be 40 hex digits".into());
+    }
+    if p.files.is_some() && p.file_count.is_some() {
+        return Err("give files or file_count, not both".into());
+    }
+    let i = q::issue(tx, id)?;
+    let r = q::repo(tx, i.repo_id)?;
+    let by = Pusher {
+        user: pusher(tx, p.login.as_deref(), i.author_id)?,
+        at,
+    };
     let before = head(tx, id)?;
-    let (rewrites, pushes) = match p.force {
-        true => (before.rewrites + 1, brought),
-        false => (
-            before.rewrites,
-            before.commits - derived_commits(id) + brought,
-        ),
+    let git = code.repo(&r.owner, &r.name)?;
+    let named = match &p.sha {
+        Some(sha) => !git.has_commit(sha)?,
+        None => before.named,
     };
-    let k = derived_commits(id) + pushes;
-    let sha = p.sha.clone().unwrap_or_else(|| commit_sha(id, rewrites, k));
-    let hex = |s: &str| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit());
-    if !hex(&sha) {
-        return Ok(Err("sha must be 40 hex digits".into()));
-    }
-    if p.base_sha.as_deref().is_some_and(|b| !hex(b)) {
-        return Ok(Err("base_sha must be 40 hex digits".into()));
-    }
-    let files: Option<Vec<File>> = match (&p.files, p.file_count) {
-        (Some(_), Some(_)) => return Ok(Err("give files or file_count, not both".into())),
-        (Some(list), None) => Some(
-            list.iter()
-                .map(|f| File {
-                    filename: f.filename.clone(),
-                    previous_filename: f.previous_filename.clone(),
-                    status: f.status.clone(),
-                    additions: f.additions,
-                    deletions: f.deletions,
-                })
-                .collect(),
-        ),
-        (None, Some(n)) => Some(
-            (0..n.max(0))
-                .map(|k| File {
-                    filename: format!("src/pushed/file{k}.rs"),
-                    previous_filename: None,
-                    status: "modified".into(),
-                    additions: 1,
-                    deletions: 0,
-                })
-                .collect(),
-        ),
-        (None, None) => None,
-    };
-    let files_set = before.files_set || files.is_some();
-    if let Some(files) = files {
-        // A PR whose files derived from its id keeps none of them: the push names them all.
-        q::clear_pull_files(tx, id)?;
-        for (k, f) in files.iter().enumerate() {
-            q::add_pull_file(
-                tx,
-                id,
-                k as i64,
-                &f.filename,
-                f.previous_filename.as_deref(),
-                &f.status,
-                f.additions,
-                f.deletions,
-            )?;
-        }
-    }
-    if p.force {
-        q::clear_pull_commits(tx, id)?;
-    }
-    q::add_pull_commit(tx, id, k, &sha)?;
-    q::set_pull_head(tx, id, &sha, pushes, files_set, rewrites)?;
-    if let Some(b) = p.base_sha.as_deref() {
-        q::set_pull_base(tx, id, Some(b))?;
-    }
-    if p.force {
-        // The new history sits on the base's tip (NULL: the derived one).
-        let tip = p.base_sha.as_deref().or(before.base.as_deref());
-        q::set_pull_first_parent(tx, id, tip)?;
+    if named {
+        push_named(tx, p, id, &before, &by)?;
+    } else {
+        let base_ref = q::pr_details(tx, id)?.base_ref;
+        let base_ref = format!("refs/heads/{}", base_ref.as_deref().unwrap_or("main"));
+        let (sha, base) = match &p.sha {
+            Some(sha) => (sha.clone(), None),
+            None => commit(tx, &git, p, &before, &base_ref, &by)?,
+        };
+        let base = p
+            .base_sha
+            .clone()
+            .or(base)
+            .unwrap_or(before.base_sha.clone());
+        settle(tx, &git, id, i.number, &before, &sha, &base, &by)?;
     }
     q::touch_pull(tx, id, at)?;
     let after = head(tx, id)?;
-    let totals = file_totals(tx, id)?;
-    let i = q::issue(tx, id)?;
-    let r = q::repo(tx, i.repo_id)?;
-    // GitHub always names who pushed.
-    let pusher = match p.login.as_deref() {
-        Some(login) => match q::account_by_login(tx, login)? {
-            Some(a) => q::user_row(tx, a.id)?,
-            None => return Ok(Err(format!("{login} isn't a fixture account"))),
-        },
-        None => match i
-            .author_id
-            .map(|a| q::user_row(tx, a))
-            .transpose()?
-            .flatten()
-        {
-            Some(u) => Some(u),
-            None => match q::accounts(tx)?.first() {
-                Some(a) => q::user_row(tx, a.id)?,
-                None => None,
-            },
-        },
-    };
-    let Some(u) = pusher else {
-        return Ok(Err("no fixture user to push as".into()));
-    };
-    let sender = crate::webhooks::user_json(u.id, &u.login, u.avatar_url.as_deref());
+    let totals = q::diff_totals(tx, after.diff_id)?;
+    let sender =
+        crate::webhooks::user_json(by.user.id, &by.user.login, by.user.avatar_url.as_deref());
     let mut d = envelope(&r, &sender);
     d["action"] = json!("synchronize");
     d["number"] = json!(i.number);
     d["before"] = json!(before.sha);
     d["after"] = json!(after.sha);
     d["pull_request"] = pr_json(tx, id)?;
-    Ok(Ok((
+    Ok((
         json!({
             "head": after.sha,
             "commits": after.commits,
@@ -706,7 +651,410 @@ pub(crate) fn push(
             "deletions": totals.deletions,
         }),
         Delivery::new("pull_request", d),
-    )))
+    ))
+}
+
+/// GitHub always names who pushed.
+fn pusher(
+    c: &Connection,
+    login: Option<&str>,
+    author: Option<i64>,
+) -> Result<q::UserRowRow, Refused> {
+    let account = match login {
+        Some(login) => Some(
+            q::account_by_login(c, login)?
+                .ok_or_else(|| format!("{login} isn't a fixture account"))?
+                .id,
+        ),
+        None => author,
+    };
+    if let Some(id) = account
+        && let Some(u) = q::user_row(c, id)?
+    {
+        return Ok(u);
+    }
+    let first = q::accounts(c)?.first().map(|a| a.id);
+    match first.map(|a| q::user_row(c, a)).transpose()?.flatten() {
+        Some(u) => Ok(u),
+        None => Err("no fixture user to push as".into()),
+    }
+}
+
+/// A push of a commit no clone here holds, or on top of one: the PR's commits get SHAs derived
+/// from the head before (the last one the push's own), and its files are the ones it names.
+fn push_named(
+    tx: &rusqlite::Transaction,
+    p: &Push,
+    id: i64,
+    before: &Head,
+    by: &Pusher,
+) -> Result<(), Refused> {
+    let diff_id = match named_files(p) {
+        None => before.diff_id,
+        Some(files) => {
+            let files: Vec<git::File> = files
+                .into_iter()
+                .map(|f| git::File {
+                    sha: derived_sha(&format!("blob {} {}", before.sha, f.filename)),
+                    path: f.filename,
+                    previous: f.previous_filename,
+                    status: f.status,
+                    additions: f.additions,
+                    deletions: f.deletions,
+                    patch_bytes: 0,
+                    patch_lines: 0,
+                })
+                .collect();
+            let diff = q::next_diff_id(tx)?;
+            add_diff(tx, diff, &files)?;
+            diff
+        }
+    };
+    let held = match p.force {
+        true => {
+            q::clear_pull_commits(tx, id)?;
+            0
+        }
+        false => before.commits,
+    };
+    let brought = p.commits.unwrap_or(1);
+    let mut sha = String::new();
+    for k in 1..=brought {
+        sha = match &p.sha {
+            Some(s) if k == brought => s.clone(),
+            _ => derived_sha(&format!("commit {id} {} {k}", before.sha)),
+        };
+        let message = format!("Commit {}", held + k);
+        q::add_pull_commit(tx, id, held + k, &sha, &message, Some(by.user.id), by.at)?;
+    }
+    let base = p.base_sha.as_ref().unwrap_or(&before.base_sha);
+    let merge_base = if p.force { base } else { &before.merge_base };
+    q::set_pull_code(
+        tx,
+        id,
+        &sha,
+        base,
+        merge_base,
+        diff_id,
+        Some(&before.sha),
+        true,
+    )?;
+    Ok(())
+}
+
+/// The PR's whole file list, when the push gives one.
+fn named_files(p: &Push) -> Option<Vec<PushedFile>> {
+    let generated = |k| PushedFile {
+        filename: format!("src/pushed/file{k}.rs"),
+        previous_filename: None,
+        status: "modified".into(),
+        additions: 1,
+        deletions: 0,
+    };
+    match (&p.files, p.file_count) {
+        (Some(files), _) => Some(
+            files
+                .iter()
+                .map(|f| PushedFile {
+                    filename: f.filename.clone(),
+                    previous_filename: f.previous_filename.clone(),
+                    status: f.status.clone(),
+                    ..*f
+                })
+                .collect(),
+        ),
+        (None, n) => n.map(|n| (0..n).map(generated).collect()),
+    }
+}
+
+/// Makes the push's commits. Answers the new head, and the base branch's tip when the push saw it.
+fn commit(
+    tx: &rusqlite::Transaction,
+    git: &git::Repo,
+    p: &Push,
+    before: &Head,
+    base_ref: &str,
+    by: &Pusher,
+) -> Result<(String, Option<String>), Refused> {
+    let tip = git
+        .resolve(base_ref)?
+        .unwrap_or_else(|| before.base_sha.clone());
+    let new = |message: &str, parents: Vec<Parent>, edits| NewCommit {
+        author: by.user.login.clone(),
+        at: by.at,
+        message: message.to_owned(),
+        parents,
+        edits,
+    };
+    let from = |sha: &str| Parent::Sha(sha.to_owned());
+    let changes = |a: &str, b: &str| -> git::Result<Vec<Edit>> {
+        Ok(git.changes(a, b)?.into_iter().map(Edit::from).collect())
+    };
+    let mut base = None;
+    // What the push's last commit does to the head's tree, and any second parent it has.
+    let mut merged = None;
+    let (message, mut edits) = if p.undo {
+        let back = before
+            .before
+            .as_deref()
+            .ok_or("nothing was pushed to undo")?;
+        if p.force {
+            return Ok((back.to_owned(), None));
+        }
+        ("Revert the last push", changes(&before.sha, back)?)
+    } else if p.merge_base {
+        let shared = git.merge_base(&tip, &before.sha)?;
+        if shared == tip {
+            return Err("the PR has all of its base branch already".into());
+        }
+        let tree = git
+            .merge_tree(&shared, &before.sha, &tip)?
+            .ok_or("the base branch conflicts with the PR")?;
+        (merged, base) = (Some(tip.clone()), Some(tip));
+        ("Merge the base branch", changes(&before.sha, &tree)?)
+    } else if let Some(files) = named_files(p) {
+        let (tip, edits) = rewrite(git, &files, &tip, base_ref, new)?;
+        let mut all = changes(&before.sha, &tip)?;
+        all.extend(edits);
+        (merged, base) = (Some(tip.clone()), Some(tip));
+        ("Change the PR's files", all)
+    } else if let Some(named) = &p.changes {
+        (
+            "Change the named files",
+            name_edits(git, named, &before.sha)?,
+        )
+    } else {
+        let k = p.touch.unwrap_or(1).max(1);
+        ("Address the review", touch(tx, git, before, k)?)
+    };
+    let mut parents = vec![from(&before.sha)];
+    parents.extend(merged.as_deref().map(from));
+    if p.force {
+        // One history in place of the old: everything the PR changed, on where it starts.
+        let onto = match (&merged, &p.base_sha) {
+            (Some(tip), _) => tip.clone(),
+            (None, Some(b)) if git.has_commit(b)? => b.clone(),
+            (None, _) => before.merge_base.clone(),
+        };
+        let tree = match onto == before.merge_base || merged.is_some() {
+            true => before.sha.clone(),
+            false => git
+                .merge_tree(&before.merge_base, &onto, &before.sha)?
+                .ok_or("the PR conflicts with base_sha")?,
+        };
+        let mut all = changes(&onto, &tree)?;
+        all.append(&mut edits);
+        (parents, edits) = (vec![from(&onto)], all);
+    }
+    let n = p.commits.unwrap_or(1) as usize;
+    let mut commits: Vec<NewCommit> = Vec::with_capacity(n);
+    for k in 1..n {
+        // The earlier ones change nothing: only how many there are matters.
+        let parents = match k {
+            1 => vec![parents[0].clone()],
+            _ => vec![Parent::Made(k - 2)],
+        };
+        commits.push(new(&format!("Step {k}"), parents, Vec::new()));
+    }
+    if n > 1 {
+        parents[0] = Parent::Made(n - 2);
+    }
+    commits.push(new(message, parents, edits));
+    let made = git.commit_all(&commits)?;
+    let head = made.last().cloned().ok_or("git made no commit")?;
+    Ok((head, base))
+}
+
+/// For a push that names the PR's whole file list: a commit on the base branch, from `tip`, with
+/// the version of each file the PR starts from, and what the PR then does to them.
+fn rewrite(
+    git: &git::Repo,
+    files: &[PushedFile],
+    tip: &str,
+    base_ref: &str,
+    new: impl Fn(&str, Vec<Parent>, Vec<Edit>) -> NewCommit,
+) -> Result<(String, Vec<Edit>), Refused> {
+    let there = git.paths(tip)?;
+    let (mut old, mut edits) = (Vec::new(), Vec::new());
+    let bytes = |path: &str, a: String, b: String| Edit::Bytes {
+        path: path.to_owned(),
+        bytes: (a + &b).into_bytes(),
+    };
+    for f in files {
+        let from = f.from();
+        if from != Some(&*f.filename) && there.contains(&f.filename) {
+            old.push(Edit::Remove {
+                path: f.filename.clone(),
+            });
+        }
+        if let Some(from) = from {
+            old.push(bytes(from, f.lines("old", f.deletions), f.kept()));
+            if from != f.filename || f.status == "removed" {
+                edits.push(Edit::Remove { path: from.into() });
+            }
+        }
+        if f.status != "removed" {
+            edits.push(bytes(&f.filename, f.lines("new", f.additions), f.kept()));
+        }
+    }
+    if old.is_empty() {
+        return Ok((tip.to_owned(), edits));
+    }
+    let made = git.commit_all(&[new(
+        "Start what the PR changes",
+        vec![Parent::Sha(tip.to_owned())],
+        old,
+    )])?;
+    git.set_ref(base_ref, &made[0])?;
+    Ok((made[0].clone(), edits))
+}
+
+fn name_edits(git: &git::Repo, named: &[NamedChange], head: &str) -> Result<Vec<Edit>, Refused> {
+    let mut edits = Vec::new();
+    for n in named {
+        let held = git.read(head, &n.path)?;
+        if held.is_none() && (n.remove || n.to.is_some()) {
+            return Err(format!("the PR's head has no file {}", n.path).into());
+        }
+        if n.remove {
+            edits.push(Edit::Remove {
+                path: n.path.clone(),
+            });
+            continue;
+        }
+        if let Some(to) = &n.to {
+            edits.push(Edit::Move {
+                from: n.path.clone(),
+                to: to.clone(),
+            });
+        }
+        let path = n.to.as_ref().unwrap_or(&n.path).clone();
+        match (&n.text, &n.to) {
+            (Some(text), _) => edits.push(Edit::Bytes {
+                path,
+                bytes: text.clone().into_bytes(),
+            }),
+            (None, Some(_)) => {}
+            (None, None) => edits.push(a_line_more(path, held.unwrap_or_default())),
+        }
+    }
+    Ok(edits)
+}
+
+/// A line more in the first `k` of the PR's files that have lines, or in new ones once it has no
+/// more of them.
+fn touch(c: &Connection, git: &git::Repo, head: &Head, k: usize) -> Result<Vec<Edit>, Refused> {
+    let mut edits = Vec::new();
+    for f in q::diff_files(c, head.diff_id, i64::MAX, 0)? {
+        if edits.len() == k {
+            break;
+        }
+        if f.status != "removed"
+            && let Some(bytes) = git.read(&head.sha, &f.filename)?
+            && !bytes.contains(&0)
+        {
+            edits.push(a_line_more(f.filename, bytes));
+        }
+    }
+    for n in edits.len()..k {
+        edits.push(a_line_more(format!("src/pushed/more{n}.rs"), Vec::new()));
+    }
+    Ok(edits)
+}
+
+fn a_line_more(path: String, mut bytes: Vec<u8>) -> Edit {
+    if bytes.last().is_some_and(|b| *b != b'\n') {
+        bytes.push(b'\n');
+    }
+    let n = bytes.iter().filter(|b| **b == b'\n').count() + 1;
+    bytes.extend(format!("// line {n}, pushed\n").bytes());
+    Edit::Bytes { path, bytes }
+}
+
+/// Reads the PR's commits and files from git, now that its head is `sha` and its base branch's tip
+/// `base`.
+#[allow(clippy::too_many_arguments)] // the PR's state before and after, spelled out
+fn settle(
+    tx: &rusqlite::Transaction,
+    git: &git::Repo,
+    id: i64,
+    number: i64,
+    before: &Head,
+    sha: &str,
+    base: &str,
+    by: &Pusher,
+) -> Result<(), Refused> {
+    let from = if git.has_commit(base)? {
+        base
+    } else {
+        &before.merge_base
+    };
+    // Git's part first: a push it refuses has written nothing.
+    let merge_base = git.merge_base(from, sha)?;
+    let commits = git.log(&merge_base, sha)?;
+    let files = git.files(&merge_base, sha)?;
+    git.set_ref(&format!("refs/pull/{number}/head"), sha)?;
+    let authors: std::collections::HashMap<String, Option<i64>> =
+        q::pull_commits(tx, id, i64::MAX, 0)?
+            .into_iter()
+            .map(|c| (c.sha, c.author_id))
+            .collect();
+    q::clear_pull_commits(tx, id)?;
+    for (k, (sha, at, message)) in commits.into_iter().enumerate() {
+        let author = authors.get(&sha).copied().unwrap_or(Some(by.user.id));
+        q::add_pull_commit(tx, id, k as i64 + 1, &sha, &message, author, at)?;
+    }
+    let diff = q::next_diff_id(tx)?;
+    add_diff(tx, diff, &files)?;
+    let last = (before.sha != sha).then_some(&*before.sha);
+    q::set_pull_code(
+        tx,
+        id,
+        sha,
+        base,
+        &merge_base,
+        diff,
+        last.or(before.before.as_deref()),
+        false,
+    )?;
+    Ok(())
+}
+
+/// Changes PR `id`'s base branch to `base`, as someone does on its page: its commits and files are
+/// then against that. Answers `pull_request` `edited`'s `changes`; `None` when it's its base
+/// already.
+pub(crate) fn retarget(
+    tx: &rusqlite::Transaction,
+    code: &Code,
+    id: i64,
+    base: &str,
+    at: i64,
+) -> Result<Option<Value>, Refused> {
+    let i = q::issue(tx, id)?;
+    let r = q::repo(tx, i.repo_id)?;
+    let was = q::pr_details(tx, id)?
+        .base_ref
+        .unwrap_or_else(|| "main".into());
+    if was == base {
+        return Ok(None);
+    }
+    let before = head(tx, id)?;
+    let git = code.repo(&r.owner, &r.name)?;
+    let tip = git
+        .resolve(&format!("refs/heads/{base}"))?
+        .ok_or_else(|| format!("{}/{} has no branch {base}", r.owner, r.name))?;
+    if !before.named {
+        let by = Pusher {
+            user: pusher(tx, None, i.author_id)?,
+            at,
+        };
+        settle(tx, &git, id, i.number, &before, &before.sha, &tip, &by)?;
+    }
+    q::set_base_ref(tx, id, base)?;
+    q::touch_pull(tx, id, at)?;
+    Ok(Some(json!({
+        "base": { "ref": { "from": was }, "sha": { "from": before.base_sha } },
+    })))
 }
 
 /// The issues `body`'s closing keywords name, in the PR's repo `repo` or another: `#12`,

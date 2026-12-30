@@ -824,6 +824,11 @@ async fn reread(inner: &Arc<Inner>, s: &Subject) -> Result<(), Failure> {
 }
 
 impl Inner {
+    /// The app, while there is one.
+    pub(crate) fn app(&self) -> Option<crate::App> {
+        self.app.get().and_then(crate::WeakApp::upgrade)
+    }
+
     /// Measures the images in `posts`, written to `account`'s mirror, in the background, as a
     /// webhook's are; what they find pushes `item` again. Nothing waits for them.
     pub(crate) fn measure(
@@ -832,7 +837,7 @@ impl Inner {
         item: i64,
         posts: Vec<crate::media::probe::Incoming>,
     ) {
-        let Some(app) = self.app.get().and_then(crate::WeakApp::upgrade) else {
+        let Some(app) = self.app() else {
             return;
         };
         self.jobs.spawn(async move {

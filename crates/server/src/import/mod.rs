@@ -359,9 +359,10 @@ async fn job(app: App, account: i64, stop: tokio_util::sync::CancellationToken) 
                 Outcome::default()
             }
         };
-        app.imports().update(&app, account, |a| {
+        let done = app.imports().update(&app, account, |a| {
+            let mut done = Vec::new();
             if stop.is_cancelled() {
-                return;
+                return done;
             }
             // A repo of the round is done, failed again, or no longer to import (unsynced, or
             // picked again: then it's pending).
@@ -372,11 +373,18 @@ async fn job(app: App, account: i64, stop: tokio_util::sync::CancellationToken) 
                     }
                     None => {
                         a.failed.remove(&id);
+                        done.push(id);
                     }
                 }
             }
             a.waits.clear();
+            done
         });
+        // Their open PRs' files and commits come next (`repo_store/`): the ones no other account
+        // that syncs the repo brought already.
+        for repo in done {
+            app.spawn(move |app| async move { crate::repo_store::catch_up(&app, repo).await });
+        }
     }
 }
 

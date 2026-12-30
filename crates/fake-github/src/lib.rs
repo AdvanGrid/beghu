@@ -22,6 +22,8 @@ mod accounts;
 mod api;
 mod app;
 mod attachments;
+mod calls;
+mod code;
 mod control;
 mod edits;
 mod events;
@@ -32,6 +34,7 @@ mod hook_deliveries;
 mod issue_edges;
 mod moves;
 mod oauth;
+mod pristine;
 mod pulls;
 mod quota;
 mod relationship_writes;
@@ -46,6 +49,7 @@ mod writes;
 pub use accounts::{ACCOUNTS, Role, pristine_mirrors};
 pub use api::rfc3339;
 pub use app::{DEV_APP_ID, DEV_APP_KEY, SLUG as APP_SLUG};
+pub use pristine::pristine_repos;
 pub use webhooks::{DELAY as WEBHOOK_DELAY, sign as sign_webhook};
 
 use std::path::PathBuf;
@@ -82,6 +86,10 @@ pub struct Fake(Arc<State>);
 
 pub(crate) struct State {
     truth: fake_db::Truth,
+    /// The PRs' code (`code.rs`).
+    code: code::Code,
+    /// How many requests came with each kind of token, per endpoint (`calls.rs`).
+    calls: calls::Calls,
     cfg: Config,
     setup_url: Mutex<Option<String>>,
     ttl: Mutex<Ttl>,
@@ -208,9 +216,15 @@ impl Ttl {
 impl Fake {
     /// Opens the truth, copying the fixture if needed. Blocks.
     pub fn open(cfg: Config) -> Result<Fake, fake_db::Error> {
-        let truth = fake_db::Truth::open(&cfg.db, &cfg.fixture, Box::new(accounts::seed))?;
+        let code = code::Code::new(&cfg.fixture, &cfg.db);
+        let truth = {
+            let seed = accounts::seed(code.clone());
+            fake_db::Truth::open(&cfg.db, &cfg.fixture, seed)?
+        };
         Ok(Fake(Arc::new(State {
             truth,
+            code,
+            calls: Default::default(),
             setup_url: Mutex::new(cfg.setup_url.clone()),
             ttl: Mutex::new(Ttl::of(&cfg)),
             webhooks: webhooks::Webhooks::new(cfg.webhook_url.clone(), cfg.webhook_secret.clone()),
@@ -261,6 +275,10 @@ impl Fake {
             .layer(axum::middleware::from_fn_with_state(
                 self.clone(),
                 attachments::count,
+            ))
+            .layer(axum::middleware::from_fn_with_state(
+                self.clone(),
+                calls::count,
             ))
             .with_state(self.clone());
         let api = faults::DownAware::new(api, self.clone());

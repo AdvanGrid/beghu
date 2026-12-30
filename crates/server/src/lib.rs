@@ -34,6 +34,7 @@ mod query;
 mod reconcile;
 mod relationship_writes;
 mod relationships;
+mod repo_store;
 mod repos;
 mod roles;
 mod shell;
@@ -46,8 +47,8 @@ mod webhook;
 
 pub use cli::{CliVersion, MIN_CLI};
 pub use config::{
-    CliConfig, Config, GitHubConfig, MediaConfig, MirrorsConfig, ReconcileConfig, RunLifetimes,
-    RunPause, RunPausePoint, default_accounts_check_every, default_activity_every,
+    CliConfig, Config, GitHubConfig, MediaConfig, MirrorsConfig, ReconcileConfig, RepoStoreConfig,
+    RunLifetimes, RunPause, RunPausePoint, default_accounts_check_every, default_activity_every,
     default_assets_kept_for, default_backup_every, default_dormant_after, default_drain_for,
     default_read_back_retries,
 };
@@ -108,6 +109,8 @@ struct Inner {
     cfg: Config,
     control: Arc<Control>,
     mirrors: Mirrors,
+    /// Every synced repo's PRs' files and commits, shared by the accounts that sync it.
+    repo_store: repo_store::RepoStore,
     github: github::GitHub,
     keys: Arc<crypto::Keys>,
     tokens: tokens::Tokens,
@@ -237,6 +240,7 @@ impl App {
         };
         let cli_version = cli.as_ref().map_or_else(cli::source_version, |b| b.version);
         let mirrors = Mirrors::new(cfg.mirrors_dir(), cfg.mirrors.clone());
+        let repo_store = repo_store::RepoStore::new(&cfg.repos_dir(), cfg.repo_store.clone());
         let analyses = analyses::Store::new(
             &cfg.analyses_dir(),
             cfg.analysis_tools.as_deref(),
@@ -291,6 +295,7 @@ impl App {
             cfg,
             control,
             mirrors,
+            repo_store,
             github,
             keys,
             tokens,
@@ -325,6 +330,8 @@ impl App {
         // Step 3: delete the mirror files of accounts that aren't active (they lost access, or
         // went dormant), before anything can open one.
         accounts::delete_unused_mirrors(&app).await?;
+        // And the stores of repos no active account syncs any more.
+        repo_store::delete_unused(&app).await;
         accounts::delete_gone_analyses(&app).await?;
         Ok(Opened {
             app,
@@ -413,6 +420,10 @@ impl App {
         &self.0.assignable
     }
 
+    fn repo_store(&self) -> &repo_store::RepoStore {
+        &self.0.repo_store
+    }
+
     fn reconcile(&self) -> &reconcile::Reconcile {
         &self.0.reconcile
     }
@@ -482,6 +493,7 @@ impl Opened {
         app.spawn(|app| follow_installations(app, installs));
         app.spawn(|app| accounts::follow_lost(app, lost));
         app.spawn(accounts::daily);
+        repo_store::start(&app);
         // Every live analysis run's timer: a restart lost them.
         app.spawn(analyses::runs::rearm);
         app.spawn(repos::keep_live_roles_fresh);
@@ -600,6 +612,18 @@ pub fn router(app: App) -> Router {
         .route(
             "/{owner}/{repo}/pulls/{number}/analysis/{id}/{version}/claims",
             get(analyses::serve::claims),
+        )
+        .route(
+            "/{owner}/{repo}/pulls/{number}/select",
+            post(repo_store::select),
+        )
+        .route(
+            "/{owner}/{repo}/pulls/{number}/files/{digest}",
+            get(repo_store::files),
+        )
+        .route(
+            "/{owner}/{repo}/pulls/{number}/commits/{digest}",
+            get(repo_store::commits),
         )
         .route("/cli/codes/{code}", get(cli::login::by_code))
         .route("/cli/codes/{code}/approve", post(cli::login::approve))
@@ -912,9 +936,10 @@ pub async fn serve_until(
 /// up none of the others within the budget. One a reader kept from completing says so
 /// (`CheckpointBusy`); its WAL stays beside it, whole, for the next start to replay.
 async fn checkpoint(app: &App) {
-    let (control, mirrors, analyses) = tokio::join!(
+    let (control, mirrors, repos, analyses) = tokio::join!(
         app.control().checkpoint(),
         app.mirrors().checkpoint(),
+        app.repo_store().checkpoint(),
         app.analyses().dbs.checkpoint()
     );
     if let Err(e) = control {
@@ -922,6 +947,9 @@ async fn checkpoint(app: &App) {
     }
     for (account, e) in mirrors {
         eprintln!("draining: checkpointing account {account}'s mirror: {e}");
+    }
+    for (repo, e) in repos {
+        eprintln!("draining: checkpointing repo {repo}'s store: {e}");
     }
     for (account, e) in analyses {
         eprintln!("draining: checkpointing account {account}'s analyses: {e}");

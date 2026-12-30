@@ -10,6 +10,8 @@ export const PID = join(DEV, "dev-ctl.pid");
 export const STATE = join(DEV, "dev-ctl.json");
 export const DATA = join(DEV, "data");
 export const MIRRORS = join(DATA, "mirrors");
+/** Each synced repo's PRs' files and commits (crates/server/src/config.rs, `repos_dir`). */
+export const REPO_STORES = join(DATA, "repos");
 /** Each account's `analyses.db` (crates/server/src/config.rs, `analyses_dir`). */
 export const ANALYSES = join(DATA, "analyses");
 export const FAKE_DB = join(DATA, "fake", "truth.db");
@@ -89,10 +91,11 @@ export type Scale = (typeof SCALES)[number];
 export const DEFAULT_SCALE: Scale = "50k";
 
 /**
- * `seeded.json`: the scale and the fixture file the pristine mirrors were copied from, or, after
- * `reset --fresh`, `fresh` (mirrors deleted, so the accounts import their own).
+ * `seeded.json`: the scale, the fixture file the pristine mirrors were copied from and the
+ * directory the pristine repo stores were, or, after `reset --fresh`, `fresh` (both deleted, so
+ * the accounts import their own).
  */
-export type Seeded = { scale: Scale; fixture?: string; fresh?: boolean };
+export type Seeded = { scale: Scale; fixture?: string; repos?: string; fresh?: boolean };
 
 /** The build the server runs after `deploy`, and the web build it serves (BEGHU_WEB_DIR). */
 export type Deployed = { build: string; web: string };

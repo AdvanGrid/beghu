@@ -164,6 +164,7 @@ refused either way.
 | `GITHUB_WEB_URL` | no | Default `https://github.com`. It serves the OAuth pages. |
 | `GITHUB_ATTACHMENTS_URL` | no | Default `https://private-user-images.githubusercontent.com`: where the attachment URLs GitHub mints into a post's HTML point. The attachment route fetches from nowhere else. Dev and CI point it at Fake GitHub's `/private-user-images`. |
 | `BEGHU_DEV_IMAGE_HOSTS` | no, dev only | Loopback `ip:port`s, comma-separated, that the image proxy may fetch from despite its address guard: Fake GitHub's stand-in for the web's image hosts. beghu refuses to start with it set unless `GITHUB_API_URL` is on this machine. Never set it in production. |
+| `BEGHU_DEV_UNPACED` | no, dev only | `1` lets beghu read PRs ahead as fast as Fake GitHub answers, without the pace that keeps it inside GitHub's limits: for making the dev stack's pristine repo stores. beghu refuses to start with it set unless `GITHUB_API_URL` is on this machine. |
 | `BEGHU_DEV_WRITABLE_REPOS` | no, dev only | `owner/name`s, comma-separated: the only repos beghu writes to. Any other write is refused before it reaches GitHub. `./dev-ctl start --github` sets it to `AdvanGrid/beghu-sandbox`. Leave it unset in production. |
 | `BEGHU_MIRROR_CONNECTIONS` | no | The cap on open mirror connections across all accounts. Default 256. |
 
@@ -200,6 +201,7 @@ What's on it:
 | `control.db` (with `-wal`, `-shm` while running) | Accounts, sessions, encrypted tokens, synced repos, webhook deliveries, preferences. The only state that can't be rebuilt. |
 | `backups/` | The control DB's backups. See [Backups and restore](#backups-and-restore). |
 | `mirrors/<github user id>.db` | Each account's mirror. It's disposable: it's rebuilt from GitHub if it's lost, and never backed up. |
+| `repos/<github repo id>.db` | A repo store: the totals, file lists and commits of the repo's open PRs, for every account that syncs it. Disposable as the mirrors are, and never backed up. A closed PR's rows go a day after it closed; the whole file goes once only dormant accounts, or none, sync the repo. |
 | `analyses/<github user id>.db` | Each account's PR view analysis runs and latest analyses. Not backed up (an analysis is made again by running the agent again); deleted with the mirror when the account goes dormant or disconnects. An account that loses access to a repo loses its analyses of that repo's PRs. An ended run is kept 30 days, to tell its agent why it ended, then pruned by the daily check. |
 | `assets/` | The web build's hashed assets, this build's and the ones still kept from earlier builds. |
 | `builds/<build id>.json` | Each build's asset list, and when a later build superseded it. |

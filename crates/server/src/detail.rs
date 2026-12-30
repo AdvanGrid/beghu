@@ -86,6 +86,9 @@ pub struct IssueDetail {
     pub relationships: Relationships,
     /// A PR's own fields; `null` for an issue.
     pub pr: Option<PullDetail>,
+    /// What a PR changes, all told, read ahead of time (`repo_store/`); `null` for an issue, and
+    /// for a PR beghu hasn't read yet.
+    pub pull: Option<crate::repo_store::PullSection>,
     /// On a PR, the issues it closes when it merges ("Closes"); empty on an issue.
     pub closes: Vec<Related>,
     /// On an issue, the PRs that close it when they merge ("Linked PRs"); empty on a PR.
@@ -379,6 +382,13 @@ async fn detail(
         },
         item.kind == "pr",
     );
+    let pull = match item.kind == "pr" {
+        false => None,
+        true => {
+            let (head, base) = (item.head_sha.as_deref(), item.base_ref.as_deref());
+            crate::repo_store::section(&app, account, item.repo_id, item.number, head, base).await
+        }
+    };
     let pr = match item.kind == "pr" {
         false => None,
         true => {
@@ -465,6 +475,7 @@ async fn detail(
         comment_total,
         relationships,
         pr,
+        pull,
         closes: linked.closes,
         linked_prs: linked.linked_prs,
         rules,

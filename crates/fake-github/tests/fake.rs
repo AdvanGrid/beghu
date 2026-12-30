@@ -161,8 +161,9 @@ impl Fake {
             .send()
             .await
             .unwrap();
-        assert!(res.status().is_success(), "{path}: {}", res.status());
-        res.json().await.unwrap()
+        let (status, answer) = (res.status(), res.text().await.unwrap());
+        assert!(status.is_success(), "{path}: {status} {answer}");
+        serde_json::from_str(&answer).unwrap()
     }
 
     async fn state(&self) -> Value {
@@ -5692,4 +5693,178 @@ async fn a_bodys_revisions_page_100_at_a_time_newest_first_from_the_body_as_crea
     let never = page(untouched_node.clone(), Value::Null).await;
     assert_eq!(never["includesCreatedEdit"], false);
     assert_eq!(never["userContentEdits"]["nodes"], json!([]));
+}
+
+/// The state PRs (`fixture::state`) and how a push changes one: real commits, so its files,
+/// counts and commits are what git makes of them.
+#[tokio::test]
+async fn a_push_changes_adds_moves_and_removes_the_files_it_names_and_one_takes_it_back() {
+    let fake = start().await;
+    let token = fake.sign_in("tomsj").await["access_token"].clone();
+    let prs: Value = fake
+        .http
+        .get(format!("{}/prs", fake.ctl))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let typical = prs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["title"].as_str().unwrap().starts_with("Typical"))
+        .expect("a typical PR is listed");
+    let number = typical["number"].as_i64().unwrap();
+    let base = format!("/repos/AdvanGrid/beghu/pulls/{number}");
+    let read = async || {
+        let pull: Value = fake.get(&base, &token).await.json().await.unwrap();
+        let files = all_pages(&fake, &format!("{base}/files"), &token).await;
+        let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap()).sum::<i64>();
+        assert_eq!(pull["changed_files"], files.len());
+        assert_eq!(pull["additions"], sum("additions"));
+        assert_eq!(pull["deletions"], sum("deletions"));
+        let commits = all_pages(&fake, &format!("{base}/commits"), &token).await;
+        assert_eq!(pull["commits"], commits.len());
+        assert_eq!(commits.last().unwrap()["sha"], pull["head"]["sha"]);
+        (pull, files, commits)
+    };
+    let push = async |more: Value| {
+        let mut body = json!({ "repo": "AdvanGrid/beghu", "number": number });
+        body.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        fake.control(reqwest::Method::POST, "/push", body).await
+    };
+    let named = |files: &[Value], name: &str| files.iter().find(|f| f["filename"] == name).cloned();
+
+    let (first, files, commits) = read().await;
+    assert_eq!((files.len(), commits.len()), (7, 2));
+    let kept = files.iter().find(|f| f["status"] == "modified").unwrap()["filename"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // One line more in a file it changes already, a new file, a moved one and a removed one.
+    push(json!({ "changes": [
+        { "path": kept },
+        { "path": "docs/new.txt", "text": "one\ntwo\n" },
+        { "path": "CONTEXT.md", "to": "docs/CONTEXT.md" },
+        { "path": "clippy.toml", "remove": true },
+    ] }))
+    .await;
+    let (_, now, after) = read().await;
+    assert_eq!(after.len(), 3);
+    let was = named(&files, &kept).unwrap();
+    let is = named(&now, &kept).unwrap();
+    assert_eq!(is["additions"], was["additions"].as_i64().unwrap() + 1);
+    assert_ne!(is["sha"], was["sha"]);
+    let new = named(&now, "docs/new.txt").unwrap();
+    assert_eq!(
+        (&new["status"], &new["additions"]),
+        (&json!("added"), &json!(2))
+    );
+    let moved = named(&now, "docs/CONTEXT.md").unwrap();
+    assert_eq!(moved["status"], "renamed");
+    assert_eq!(moved["previous_filename"], "CONTEXT.md");
+    assert_eq!(named(&now, "clippy.toml").unwrap()["status"], "removed");
+
+    // The next push takes that one back, with a commit of its own.
+    push(json!({ "undo": true })).await;
+    let (_, back, after) = read().await;
+    assert_eq!(back, {
+        // Only the head the links name differs.
+        let head = after.last().unwrap()["sha"].as_str().unwrap();
+        let old = first["head"]["sha"].as_str().unwrap();
+        serde_json::from_str::<Vec<Value>>(&json!(files).to_string().replace(old, head)).unwrap()
+    });
+    assert_eq!(after.len(), 4);
+
+    // A push that touches three of its files, and one that merges the base branch in: the PR
+    // changes the same files.
+    push(json!({ "touch": 3 })).await;
+    let (_, touched, _) = read().await;
+    let changed = touched
+        .iter()
+        .filter(|f| named(&files, f["filename"].as_str().unwrap()).unwrap()["sha"] != f["sha"])
+        .count();
+    assert_eq!((touched.len(), changed), (7, 3));
+
+    // Onto another base branch: the same head, the commits and files that one doesn't have.
+    let (before, ..) = read().await;
+    fake.edit(json!({ "repo": "AdvanGrid/beghu", "number": number, "base": "main" }))
+        .await;
+    let retargeted: Value = fake.get(&base, &token).await.json().await.unwrap();
+    assert_eq!(retargeted["base"]["ref"], "main");
+    assert_eq!(retargeted["head"]["sha"], before["head"]["sha"]);
+    for more in ["changed_files", "commits"] {
+        assert!(
+            retargeted[more].as_i64() > before[more].as_i64(),
+            "{more}: {}",
+            retargeted[more]
+        );
+    }
+    let files = all_pages(&fake, &format!("{base}/files"), &token).await;
+    assert_eq!(retargeted["changed_files"], files.len());
+}
+
+/// GitHub counts no line of a file past what one answer may hold, and lists a PR's newest 250
+/// commits (docs/research/github-pr-reads.md).
+#[tokio::test]
+async fn a_page_too_long_counts_nothing_for_its_last_files_and_only_250_commits_are_listed() {
+    let fake = start().await;
+    let token = fake.sign_in("tomsj").await["access_token"].clone();
+    let base = "/repos/AdvanGrid/beghu/pulls/9101";
+    let pull: Value = fake.get(base, &token).await.json().await.unwrap();
+    assert_eq!(pull["commits"], 289);
+    let commits = all_pages(&fake, &format!("{base}/commits?per_page=100"), &token).await;
+    assert_eq!(commits.len(), 250);
+    assert_eq!(commits.last().unwrap()["sha"], pull["head"]["sha"]);
+
+    let sum = |files: &[Value]| {
+        files
+            .iter()
+            .map(|f| f["additions"].as_i64().unwrap())
+            .sum::<i64>()
+    };
+    let large = all_pages(&fake, &format!("{base}/files?per_page=100"), &token).await;
+    assert!(sum(&large) < pull["additions"].as_i64().unwrap());
+    // Each file by itself has its own.
+    let small = all_pages(&fake, &format!("{base}/files?per_page=1"), &token).await;
+    assert_eq!(sum(&small), pull["additions"].as_i64().unwrap());
+}
+
+/// `/state` says what each kind of token asked for, per endpoint; and a quota can be made larger
+/// than GitHub's (for the sync that makes the pristine repo stores).
+#[tokio::test]
+async fn state_counts_requests_by_token_and_endpoint_and_the_quota_can_be_raised() {
+    let fake = start().await;
+    let user = fake.sign_in("tomsj").await["access_token"].clone();
+    let installation = fake.installation_token_value().await;
+    let files = "/repos/AdvanGrid/beghu/pulls/9102/files";
+    fake.get(files, &user).await;
+    fake.get(files, &installation).await;
+    fake.get(files, &installation).await;
+    let calls = fake.state().await["calls"].clone();
+    let endpoint = "GET /repos/{owner}/{repo}/pulls/{number}/files";
+    assert_eq!(calls["user"][endpoint], 1, "{calls}");
+    assert_eq!(calls["installation"][endpoint], 2, "{calls}");
+    assert_eq!(
+        calls["app"]["POST /app/installations/{installation_id}/access_tokens"], 1,
+        "{calls}"
+    );
+
+    let limit = async || header_i64(&fake.get(files, &installation).await, "x-ratelimit-limit");
+    assert_eq!(limit().await, 5000);
+    fake.control(
+        reqwest::Method::PUT,
+        "/quota",
+        json!({ "limit": 1_000_000 }),
+    )
+    .await;
+    assert_eq!(limit().await, 1_000_000);
+    fake.control(reqwest::Method::PUT, "/quota", json!({}))
+        .await;
+    assert_eq!(limit().await, 5000);
 }

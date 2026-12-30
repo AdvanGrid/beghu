@@ -1,7 +1,7 @@
 // The perf harness's command line.
 //
 //   run SUITE --bin DIR --web DIR [--scale 50k] [--data DIR] [--out FILE] [--iterations N] [--commit SHA] [--keep-data]
-//       One suite (server, load or browser) against a stack started from a release build (`--bin`
+//       One suite (server, load, browser or sync) against a stack started from a release build (`--bin`
 //       holds beghu, fake-github and fixture) and a web build (`--web`), on fresh data. Writes the
 //       results as JSON and prints the suite's verdicts; exits 1 if a gate fails. The layout suite
 //       (`run layout [--out FILE] [--iterations N] [--commit SHA]`) needs no build or stack: it
@@ -12,8 +12,8 @@
 //       comment) and a summary line; exits 1 if a gate fails.
 //   calibrate FILE...
 //       Sets every budgeted gate the results files measured to its measured value plus the
-//       margin (+15% timings, +5% bytes, counts exact; report-only limits stay), in
-//       perf-budgets.toml, keeping comments and reasons. Prints the gates with no budget yet.
+//       margin (+15% timings and memory, +5% bytes, counts exact; never past a gate's target;
+//       report-only and accepted limits stay), in perf-budgets.toml, keeping comments and reasons. Prints the gates with no budget yet.
 //   local [--full] [--fresh] [--build-only] [GLOB...]
 //       ./dev-ctl perf (local.ts).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

@@ -17,6 +17,10 @@
 //! read-backs' rules (an issue in a repo the account doesn't sync is kept only if the account
 //! may see it, as a stub). It reads with the installation's token, narrowed to what the import
 //! reads (PRs need Pull requests: read).
+//!
+//! It also reads what the PR changes, all told, and hands that to the repo store
+//! (`repo_store::changed`), which reads the files and commits again if they moved: so a push costs
+//! no second question about the PR.
 
 use crate::edges::{self, Failure, Inner, Kind, Nodes, PageInfo, Subject};
 use crate::github::CallError;
@@ -24,6 +28,7 @@ use crate::import::shapes::RestIssue;
 use crate::import::writes::{ItemData, PrData, write_item};
 use crate::installations::Scope;
 use crate::live::Push;
+use crate::repo_store::{Facts, Target};
 use crate::webhook::{self, parse_time};
 use mirror_db::{Caller, q};
 use serde::Deserialize;
@@ -48,12 +53,14 @@ pub struct Pull {
     pub installation: i64,
 }
 
-/// `PullReadBack`: the PR's own fields and a page of the issues it closes.
+/// `PullReadBack`: the PR's own fields and a page of the issues it closes. Every field may be
+/// missing from the answer: a node that isn't a PR comes as `{}`.
 pub(crate) const QUERY: &str = concat!(
     "query PullReadBack($id: ID!, $after: String) {
   node(id: $id) {
     ... on PullRequest {
       id databaseId isDraft mergedAt headRefName headRefOid baseRefName reviewDecision
+      changedFiles additions deletions commits { totalCount }
       closingIssuesReferences(first: 50, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes { ...End }
@@ -80,13 +87,39 @@ struct Node {
     head_ref_oid: Option<String>,
     base_ref_name: Option<String>,
     review_decision: Option<String>,
+    changed_files: Option<i64>,
+    additions: Option<i64>,
+    deletions: Option<i64>,
+    commits: Option<Total>,
     closing_issues_references: Option<Nodes>,
+}
+
+impl Node {
+    fn facts(&self, closed_at: Option<i64>) -> Option<Facts> {
+        Some(Facts {
+            head_sha: self.head_ref_oid.clone()?,
+            base_ref: self.base_ref_name.clone()?,
+            files: self.changed_files?,
+            additions: self.additions?,
+            deletions: self.deletions?,
+            commits: self.commits.as_ref()?.total_count,
+            closed_at,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Total {
+    total_count: i64,
 }
 
 /// What a read-back read: the PR, and the issues it closes as `(pr, issue, issue)` edges
 /// (`None` when GitHub left `closingIssuesReferences` null: unknown, so the links stay).
 struct Read {
     item: ItemData,
+    /// Its code, for the repo store; `None` if GitHub left any of it out.
+    facts: Option<Facts>,
     closes: Option<edges::Fetched>,
 }
 
@@ -101,6 +134,7 @@ pub(crate) async fn refetch(inner: &Inner, p: &Pull) -> Result<(), Failure> {
         .read(move |c| control_db::q::fan_out_targets(c, repo))
         .await
         .map_err(|e| Failure::Retry(format!("reading who syncs repo {repo} failed: {e}")))?;
+    let synced_by_any = !targets.is_empty();
     let read = Arc::new(read);
     for account in targets {
         let synced: HashSet<i64> = match inner
@@ -162,6 +196,18 @@ pub(crate) async fn refetch(inner: &Inner, p: &Pull) -> Result<(), Failure> {
             }
         }
     }
+    // The mirrors first: a tab then sees the PR's old totals as being updated, not as current.
+    if let (Some(facts), Some(app), true) = (&read.facts, inner.app(), synced_by_any) {
+        let target = Target {
+            repo,
+            owner: p.owner.clone(),
+            name: p.name.clone(),
+            number: p.number,
+            installation: p.installation,
+        };
+        let updated_at = read.item.updated;
+        crate::repo_store::changed(&app, target, updated_at, facts.clone()).await;
+    }
     Ok(())
 }
 
@@ -199,6 +245,7 @@ async fn read(inner: &Inner, p: &Pull) -> Result<Option<Read>, Failure> {
     let me = item.id;
     let mut after: Option<String> = None;
     let mut edges = Vec::new();
+    let mut facts = None;
     for page in 0.. {
         let vars = json!({ "id": issue.node_id, "after": after });
         let data: Data = gh
@@ -212,6 +259,7 @@ async fn read(inner: &Inner, p: &Pull) -> Result<Option<Read>, Failure> {
             let Some(pr_id) = node.database_id else {
                 return Ok(None);
             };
+            facts = node.facts(item.closed);
             item.pr = Some(PrData {
                 pr_id,
                 draft: node.is_draft,
@@ -223,7 +271,11 @@ async fn read(inner: &Inner, p: &Pull) -> Result<Option<Read>, Failure> {
             });
         }
         let Some(refs) = node.closing_issues_references else {
-            return Ok(Some(Read { item, closes: None }));
+            return Ok(Some(Read {
+                item,
+                facts,
+                closes: None,
+            }));
         };
         edges.extend(
             refs.nodes
@@ -250,6 +302,7 @@ async fn read(inner: &Inner, p: &Pull) -> Result<Option<Read>, Failure> {
     }
     Ok(Some(Read {
         item,
+        facts,
         closes: Some(edges::Fetched { edges }),
     }))
 }

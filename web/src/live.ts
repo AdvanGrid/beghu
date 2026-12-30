@@ -26,6 +26,10 @@
 // reads `/api/me` again (`rolesChanged`), and pushes `roles`, on which the open detail refetches
 // its `can` set and role line. Nothing typed is lost: drafts and editors live outside the reads.
 //
+// A `pull` event (what beghu keeps of a PR's code changed) goes to `onPull`, as `analysis` does to
+// `onAnalysis`: the open detail refetches the PR it names. A `fetch` event (GitHub is failing a
+// read of a PR the account selected) is kept in selecting.ts, which the PR's panel shows.
+//
 // `status` events say what the status slot shows besides: `importing()` is the account's import
 // while one runs, and `sync()` its sync state while it's degraded or resyncing. Every `reset`
 // (each stream open sends one) clears both and is followed by the current status, `null`s
@@ -37,12 +41,15 @@ import { accountHeaders, cookieAccount, noteActive, noteSignInAgain, noteSwitche
 import { noteBuild, noteBuildOf } from "./build";
 import type { ImportStatus } from "./bindings/ImportStatus";
 import type { StreamAnalysis } from "./bindings/StreamAnalysis";
+import type { StreamFetch } from "./bindings/StreamFetch";
 import type { StreamGitHub } from "./bindings/StreamGitHub";
 import type { StreamIds } from "./bindings/StreamIds";
+import type { StreamPull } from "./bindings/StreamPull";
 import type { StreamReset } from "./bindings/StreamReset";
 import type { StreamStatus } from "./bindings/StreamStatus";
 import type { StreamSwitched } from "./bindings/StreamSwitched";
 import type { SyncStatus } from "./bindings/SyncStatus";
+import { forgetFetch, noteFetch } from "./selecting";
 
 /**
  * A push. A `reset` with `restored` is the first of a stream opened again as the back-forward
@@ -116,6 +123,17 @@ export function onAnalysis(fn: (a: StreamAnalysis) => void): () => void {
   return () => analysisListeners.delete(fn);
 }
 
+const pullListeners = new Set<(p: StreamPull) => void>();
+
+/**
+ * Calls `fn` on every `pull` push (what beghu keeps of a PR's code changed) until the returned
+ * function is called. Not a `Push`, as an `analysis` isn't: the list shows none of it.
+ */
+export function onPull(fn: (p: StreamPull) => void): () => void {
+  pullListeners.add(fn);
+  return () => pullListeners.delete(fn);
+}
+
 function emit(p: Push): void {
   // Anything cached may be stale now: the next read of it fetches. After a reset, so may the
   // detail a hover remembered, whether or not the panel's code has loaded.
@@ -168,6 +186,8 @@ export function connectLive(): () => void {
       noteBuild((JSON.parse((e as MessageEvent<string>).data) as Partial<StreamReset>).build);
       setImporting(null);
       setSync(null);
+      // What was failing may have been read while the stream was away: the refetch says.
+      forgetFetch();
       emit(restoring ? { kind: "reset", restored: true } : { kind: "reset" });
       restoring = false;
     });
@@ -190,6 +210,13 @@ export function connectLive(): () => void {
       forgetPull(a.repo, a.number);
       for (const fn of [...analysisListeners]) fn(a);
     });
+    es.addEventListener("pull", (e) => {
+      const p = JSON.parse((e as MessageEvent<string>).data) as StreamPull;
+      forgetFetch(p.repo, p.number);
+      forgetPull(p.repo, p.number);
+      for (const fn of [...pullListeners]) fn(p);
+    });
+    es.addEventListener("fetch", (e) => noteFetch(JSON.parse((e as MessageEvent<string>).data) as StreamFetch));
     es.addEventListener("ids", (e) => {
       const { ids } = JSON.parse((e as MessageEvent<string>).data) as StreamIds;
       emit({ kind: "ids", ids });

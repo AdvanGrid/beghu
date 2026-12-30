@@ -36,4 +36,24 @@ pub async fn walk(app: App) {
     eprintln!(
         "migration walker: done; {ready} mirrors at this build's version, {left} left for their first use"
     );
+    // Then the repo stores, the same way: one a `.rebuild.sql` migration replaces is read again
+    // from GitHub on its first use, which reading ahead makes soon (`repo_store/`).
+    let repos = match app.repo_store().held().await {
+        Ok(repos) => repos,
+        Err(e) => {
+            eprintln!("migration walker: can't list the repo stores: {e}");
+            return;
+        }
+    };
+    let (mut ready, mut left) = (0, 0);
+    for repo in repos {
+        match app.repo_store().migrate(repo).await {
+            Ok(CatchUp::Ready) => ready += 1,
+            Ok(CatchUp::LeftForFirstUse) => left += 1,
+            Err(e) => eprintln!("migration walker: repo {repo}'s store: {e}; passed by"),
+        }
+    }
+    eprintln!(
+        "migration walker: {ready} repo stores at this build's version, {left} left for their first use"
+    );
 }

@@ -20,6 +20,8 @@ mirror-db = { workspace = true }
 # The images the fake serves: attachments and its stand-in for the web's image hosts.
 png = "0.18"
 rand = "0.9"
+# The repo stores' schema, and which PRs one has: the pristine stores (`pristine.rs`).
+repo-db = { workspace = true }
 reqwest = { workspace = true }
 # RS256, to check the App's JWTs: already in the build through rustls.
 ring = "0.17"
@@ -28,7 +30,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 serde_urlencoded = "0.7"
 sha2 = "0.10"
-tokio = { workspace = true, features = ["net", "signal"] }
+tokio = { workspace = true, features = ["net", "process", "signal"] }
 
 [dev-dependencies]
 reqwest = { workspace = true }

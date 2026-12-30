@@ -419,7 +419,8 @@ async fn rest_reads(http: &Http, c: &mut Checker, full: &str, t: &str) -> Result
             "GET /repos/{owner}/{repo}/issues/{number} (a PR)",
             &a,
         );
-        // What an analysis run pins (#176): the PR, its changed files and its commits.
+        // What an analysis run pins (#176), and the repo store keeps of every open PR (#259), read as
+        // the store does: the PR, its changed files and its commits.
         for (name, path, request) in [
             (
                 "rest.pull",
@@ -428,7 +429,7 @@ async fn rest_reads(http: &Http, c: &mut Checker, full: &str, t: &str) -> Result
             ),
             (
                 "rest.pull_files",
-                format!("{base}/pulls/{pr}/files?per_page=100"),
+                format!("{base}/pulls/{pr}/files?per_page=30"),
                 "GET /repos/{owner}/{repo}/pulls/{number}/files",
             ),
             (

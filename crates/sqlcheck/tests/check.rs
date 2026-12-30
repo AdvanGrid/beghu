@@ -127,6 +127,35 @@ fn the_control_schema_refuses_rebuild_migrations() {
 }
 
 #[test]
+fn a_rebuild_names_only_tables_the_schema_has_as_kept() {
+    let dir = schema(&[
+        ("migrations/0001_init.sql", ITEMS),
+        (
+            "migrations/0002_reset.rebuild.sql",
+            "-- keep: items\nSELECT 1;\n",
+        ),
+    ]);
+    assert!(check(dir.path(), &MIRROR).is_ok());
+    let dir = schema(&[
+        ("migrations/0001_init.sql", ITEMS),
+        (
+            "migrations/0002_reset.rebuild.sql",
+            "SELECT 1;\n-- keep: items, itmes\n",
+        ),
+        ("migrations/0003_more.sql", "-- keep: items\nSELECT 1;\n"),
+    ]);
+    let errs = errors(dir.path(), &MIRROR);
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(
+        errs[0]
+            .ends_with("0002_reset.rebuild.sql:2: `-- keep:` names \"itmes\", which isn't a table"),
+        "{}",
+        errs[0]
+    );
+    assert!(errs[1].contains("0003_more.sql:1: "), "{}", errs[1]);
+}
+
+#[test]
 fn params_must_be_declared_and_used_and_columns_listed_and_typed() {
     let dir = schema(&[
         ("migrations/0001_init.sql", ITEMS),

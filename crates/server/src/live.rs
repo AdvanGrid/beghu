@@ -31,6 +31,13 @@
 //!   minute), its "N behind" was counted, or an upload was accepted, when `analysis` names the
 //!   PR's new analysis (`analyses/`). The PR panel reads the PR's detail again; an open
 //!   PR view compares the ID with its own.
+//! - `pull` (`{"repo":…,"number":…,"parts":[…]}`): what beghu keeps of a PR's code changed
+//!   (`repo_store/`): its `head` (its totals and file list) or its `commits`. At most one a second
+//!   per PR. A tab with that PR open reads those parts again.
+//! - `fetch` (`{"repo":…,"number":…,"path"?:…,"attempt":…,"of":…,"wait":…}`): GitHub failed a read
+//!   of a PR the account has selected, and attempt `attempt` of `of` comes in `wait` seconds;
+//!   `null` once the last one failed. `path` is the file it's for, when it's for one. A stream
+//!   that opens hears of those reads as they are then, after its `status`.
 //! - A heartbeat comment every 15 s keeps the connection alive through the edge.
 //! - An open stream is its account's use: it moves `last_active_at` hourly, so an account with a
 //!   tab open never goes dormant (accounts.rs).
@@ -85,6 +92,41 @@ pub enum Push {
     Roles,
     /// A PR's analysis run or analysis changed (`analyses/`).
     Analysis(StreamAnalysis),
+    /// What beghu keeps of a PR's code changed (`repo_store/`).
+    Pull(StreamPull),
+    /// GitHub failed a read of a PR the account has selected.
+    Fetch(StreamFetch),
+}
+
+/// The `pull` event's data.
+#[derive(Serialize, TS, Debug, Clone, PartialEq)]
+#[ts(export)]
+pub struct StreamPull {
+    /// `owner/name`.
+    pub repo: String,
+    pub number: i64,
+    /// What changed: `head` (the totals and the file list), `commits`.
+    pub parts: Vec<String>,
+}
+
+/// The `fetch` event's data.
+#[derive(Serialize, TS, Debug, Clone, PartialEq)]
+#[ts(export)]
+pub struct StreamFetch {
+    /// `owner/name`.
+    pub repo: String,
+    pub number: i64,
+    /// The file being read, when it's one file's read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
+    /// The attempt that comes next, from 2; the last one, once it failed too.
+    pub attempt: u32,
+    /// How many attempts there are.
+    pub of: u32,
+    /// How many seconds until it; `null` once none is left.
+    #[ts(type = "number | null")]
+    pub wait: Option<u64>,
 }
 
 /// The `analysis` event's data.
@@ -332,6 +374,12 @@ fn event(push: &Push) -> Event {
         Push::Analysis(a) => Event::default()
             .event("analysis")
             .data(serde_json::to_string(a).expect("plain struct")),
+        Push::Pull(p) => Event::default()
+            .event("pull")
+            .data(serde_json::to_string(p).expect("plain struct")),
+        Push::Fetch(f) => Event::default()
+            .event("fetch")
+            .data(serde_json::to_string(f).expect("plain struct")),
         // Sent through `status_event`, which reads the sync state.
         Push::Status(_) | Push::Sync => Event::default().event("status").data("{}"),
         Push::Switched(sw) => Event::default()
@@ -412,11 +460,16 @@ pub async fn stream(
     let health = app.github().health();
     let draining = app.drain_watch();
     let (imports, account) = (app.clone(), s.account);
-    /// Where a stream is: its opening `reset`, the status slot's state, GitHub's state, then
-    /// whatever comes; every later `reset` is followed by the status slot's state too.
+    /// Where a stream is: its opening `reset`, the status slot's state, the reads GitHub is
+    /// failing of PRs the account has selected, GitHub's state, then whatever comes; every later
+    /// `reset` is followed by the status slot's state and those reads too.
     enum Step {
         Reset,
         Status {
+            opening: bool,
+        },
+        Fetches {
+            left: Vec<StreamFetch>,
             opening: bool,
         },
         GitHub,
@@ -424,6 +477,11 @@ pub async fn stream(
         /// After a `switched`: the stream ends.
         End,
     }
+    let fetches = |left: Vec<StreamFetch>, opening| match (left.is_empty(), opening) {
+        (false, opening) => Step::Fetches { left, opening },
+        (true, true) => Step::GitHub,
+        (true, false) => Step::Live,
+    };
     // An open stream is the account's use: it moves `last_active_at` every `activity_every`
     // (not more often than a minute), so an account with a tab open never goes dormant.
     let touch_every = app.cfg().activity_every.max(MIN_TOUCH_GAP);
@@ -438,8 +496,12 @@ pub async fn stream(
                     Step::Reset => (reset_event(&imports), Step::Status { opening: true }),
                     Step::Status { opening } => (
                         status_event(&imports, account, None).await,
-                        if opening { Step::GitHub } else { Step::Live },
+                        fetches(imports.repo_store().failing_for(account), opening),
                     ),
+                    Step::Fetches { mut left, opening } => {
+                        let ev = left.pop().map(|f| event(&Push::Fetch(f)));
+                        (ev.unwrap_or_default(), fetches(left, opening))
+                    }
                     Step::GitHub => (github_event(*health.borrow_and_update()), Step::Live),
                     Step::End => return None,
                     Step::Live => {

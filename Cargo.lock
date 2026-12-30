@@ -258,6 +258,7 @@ dependencies = [
  "md-ast",
  "mirror-db",
  "rand 0.9.5",
+ "repo-db",
  "reqwest",
  "ring",
  "rusqlite",
@@ -612,6 +613,7 @@ dependencies = [
  "mirror-db",
  "png",
  "rand 0.9.5",
+ "repo-db",
  "reqwest",
  "ring",
  "rusqlite",
@@ -687,6 +689,7 @@ dependencies = [
  "dbrt",
  "mirror-db",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -1618,6 +1621,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
 dependencies = [
  "bitflags",
+]
+
+[[package]]
+name = "repo-db"
+version = "0.0.0"
+dependencies = [
+ "dbrt",
+ "rusqlite",
+ "sqlcheck",
+ "tokio",
 ]
 
 [[package]]

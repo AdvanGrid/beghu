@@ -60,6 +60,7 @@
 
 use crate::Fake;
 use crate::api::{self, rfc3339};
+use crate::code::Code;
 use crate::control::bad_request;
 use crate::relationships;
 use crate::webhooks::{
@@ -103,6 +104,8 @@ pub(crate) struct Edit {
     remove_linked_issue: Option<String>,
     /// On a PR: a review by the sender, `approve`, `request_changes`, `comment` or `dismiss`.
     review: Option<String>,
+    /// On a PR: the branch it's to merge into from now on.
+    base: Option<String>,
     /// The issue is deleted, and nothing else in the edit is made.
     #[serde(default)]
     delete: bool,
@@ -152,7 +155,12 @@ pub(crate) async fn edit(State(fake): State<Fake>, axum::Json(e): axum::Json<Edi
         return bad_request("state is open or closed");
     }
     let now = e.at.unwrap_or_else(|| fake.now());
-    let done = fake.state().truth.write(move |tx| apply(tx, &e, now)).await;
+    let code = fake.state().code.clone();
+    let done = fake
+        .state()
+        .truth
+        .write(move |tx| apply(tx, &code, &e, now))
+        .await;
     match done {
         Ok(Ok((issue, deliveries))) => {
             let n = deliveries.len();
@@ -191,6 +199,7 @@ pub(crate) fn find_repo(
 /// Everything that can refuse it is checked before anything is written.
 fn apply(
     tx: &rusqlite::Transaction,
+    code: &Code,
     e: &Edit,
     now: i64,
 ) -> rusqlite::Result<Result<Edited, Refused>> {
@@ -243,11 +252,13 @@ fn apply(
         Err(why) => return refuse(why),
     };
     let pr = q::issue(tx, id)?.kind == "pr";
-    let pr_only =
-        e.add_linked_issue.is_some() || e.remove_linked_issue.is_some() || e.review.is_some();
+    let pr_only = e.add_linked_issue.is_some()
+        || e.remove_linked_issue.is_some()
+        || e.review.is_some()
+        || e.base.is_some();
     if pr_only && !pr {
         return refuse(format!(
-            "{}#{} is an issue: only a pull request links issues or takes reviews",
+            "{}#{} is an issue: only a pull request links issues, takes reviews or has a base",
             e.repo, e.number
         ));
     }
@@ -344,6 +355,14 @@ fn apply(
             }
         }
     }
+    let retargeted = match e.base.as_deref() {
+        None => None,
+        Some(base) => match crate::pulls::retarget(tx, code, id, base, now) {
+            Err(crate::pulls::Refused::Sql(e)) => return Err(e),
+            Err(crate::pulls::Refused::Because(why)) => return refuse(why),
+            Ok(changes) => changes,
+        },
+    };
     let Some(done) = change.apply(tx, &repo, id, sender, now)? else {
         return refuse("the sender isn't a user".into());
     };
@@ -372,6 +391,15 @@ fn apply(
     {
         deliveries.push(d);
         issue = crate::webhooks::issue_json(tx, id)?;
+    }
+    if let Some(changes) = retargeted {
+        let mut p = envelope(&repo, &sender_json);
+        p["action"] = json!("edited");
+        p["number"] = json!(e.number);
+        p["changes"] = changes;
+        p["pull_request"] = crate::pulls::pr_json(tx, id)?;
+        deliveries.push(Delivery::new("pull_request", p));
+        issue = issue_json(tx, id)?;
     }
     // A relationship change doesn't touch the issue's own fields, so the issue `done` read back
     // is still the issue afterwards.

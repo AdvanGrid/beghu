@@ -136,6 +136,11 @@ impl From<crate::github::CallError> for Error {
     }
 }
 
+/// Asks GitHub what's left of `installation`'s quota (`/rate_limit`, which costs nothing).
+pub(crate) async fn read_budget(app: &App, installation: i64) {
+    Sweeper::new(app.clone(), installation).read_budget().await;
+}
+
 /// How often one parent's sub-issue order is read back when it's opened.
 const OPENED_EVERY: Duration = Duration::from_secs(30);
 

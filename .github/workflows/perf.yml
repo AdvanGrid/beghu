@@ -1,6 +1,6 @@
 name: Perf
 
-# The perf gates (perf/harness, limits in perf-budgets.toml): three suites in parallel against
+# The perf gates (perf/harness, limits in perf-budgets.toml): four suites in parallel against
 # release builds at 50k, unthrottled, on loopback, each timing the median of 10 with one
 # confirming re-run, and the layout suite, which runs our layout (web/src/pr-view/layout/) in
 # Node on the committed synthetic graph with no build or stack. `perf` is the check to require: it always runs, and passes when no PR
@@ -59,11 +59,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [server, load, browser, layout]
+        suite: [server, load, browser, layout, sync]
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
+          # The fixture's PRs are made of this repo's own commits (perf/fixture/src/code.rs).
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: matrix.suite != 'layout'
         with:
@@ -71,7 +73,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: matrix.suite != 'layout'
         with:
-          # One release cache for the three suites.
+          # One release cache for the four suites.
           shared-key: perf-release
           save-if: ${{ matrix.suite == 'server' }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -91,13 +93,14 @@ jobs:
           npm --prefix perf/harness ci --ignore-scripts
 
       # The fixture is named by its generator's hash, so a stale cache only costs a regeneration.
-      # The key hashes what perf/fixture/build.rs hashes: keep the two lists in step.
+      # The key hashes what perf/fixture/build.rs hashes: keep the two lists in step. The repo
+      # stores synced from it are kept beside it, named by their schema too.
       - name: Fixture cache
         if: matrix.suite != 'layout'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: perf/data
-          key: perf-fixture-50k-${{ hashFiles('perf/fixture/**', 'crates/mirror-db/migrations/**', 'crates/mirror-db/queries/**', 'crates/mirror-db/src/lib.rs', 'crates/dbrt/src/stats.rs', 'fixtures/pr-view/beghu-*/**', 'crates/analysis/src/**', 'crates/analysis/Cargo.toml') }}
+          key: perf-fixture-50k-${{ hashFiles('perf/fixture/**', 'crates/repo-db/migrations/**', 'crates/mirror-db/migrations/**', 'crates/mirror-db/queries/**', 'crates/mirror-db/src/lib.rs', 'crates/dbrt/src/stats.rs', 'fixtures/pr-view/beghu-*/**', 'crates/analysis/src/**', 'crates/analysis/Cargo.toml') }}
           restore-keys: perf-fixture-50k-
 
       # `-p fixture` builds the generator and `pr-fixtures`, which tiles the recorded analysis
@@ -172,7 +175,7 @@ jobs:
         run: |
           npm --prefix perf/harness ci --ignore-scripts
           set +e
-          node perf/harness/src/main.ts report perf-results/*.json --md perf-comment.md --title "Perf gates" --expect server,load,browser,layout
+          node perf/harness/src/main.ts report perf-results/*.json --md perf-comment.md --title "Perf gates" --expect server,load,browser,layout,sync
           echo "code=$?" >> "$GITHUB_OUTPUT"
           cat perf-comment.md >> "$GITHUB_STEP_SUMMARY"
 

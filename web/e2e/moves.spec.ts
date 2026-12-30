@@ -112,10 +112,19 @@ test("an open issue transferred to another synced repo says where it went, and o
   await expect(page.locator(`[data-perf="rel-item"][data-id="${other.id}"]`)).toBeVisible();
 });
 
+/** An issue of acme/web with no parent (GitHub refuses a second one), claimed for this test. */
+async function claimParentless(page: Page) {
+  for (;;) {
+    const issue = await claimBelowTheTop(page, (r) => r.repo === "web", 600);
+    const { relationships } = (await (await page.request.get(`/api/issues/${issue.id}`)).json()) as { relationships: { parent: unknown } };
+    if (!relationships.parent) return issue;
+  }
+}
+
 test("an issue converted to a discussion shows closed and locked, and keeps its parent", async ({ page }) => {
   await signIn(page);
-  const parent = await claimBelowTheTop(page, (r) => r.repo === "web");
-  const issue = await claimBelowTheTop(page, (r) => r.repo === "web");
+  const parent = await claimParentless(page);
+  const issue = await claimParentless(page);
   devCtl(["fake", "edit", ref(parent), "--add-sub-issue", ref(issue)]);
   // In a view that keeps closed issues: under `is:open` the conversion's close takes it out of the
   // list, and the selection moves on to the issue that took its row (held.spec.ts).

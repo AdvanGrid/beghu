@@ -624,6 +624,7 @@ pub async fn daily(app: App) {
         crate::cli::prune(&app).await;
         crate::analyses::runs::heal_lost_repos(&app).await;
         dormancy(&app).await;
+        crate::repo_store::delete_unused(&app).await;
         tokio::time::sleep(app.cfg().accounts_check_every).await;
     }
 }

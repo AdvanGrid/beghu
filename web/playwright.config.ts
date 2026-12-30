@@ -26,7 +26,7 @@ export default defineConfig({
   // Full Chromium rather than the headless shell, in every project but WebKit's: a project's
   // `channel: undefined` doesn't undo a shared one, so it's set per project.
   projects: chromiumBut("webkit", [
-    { name: "browser", testIgnore: /(live|held|held-restore|held-detail|relationships|relationship-writes|tree|focus|writes|edits|markdown-style|media|diff|pickers|repos|sync|prs|analyse|pr-view|canvas|purposes|path|order|phone|touch|lost-access|moves|create|roles|prefs|deploy)\.spec\.ts$/ },
+    { name: "browser", testIgnore: /(live|held|held-restore|held-detail|relationships|relationship-writes|tree|focus|writes|edits|markdown-style|media|diff|pickers|repos|sync|prs|pull-facts|analyse|pr-view|canvas|purposes|path|order|phone|touch|lost-access|moves|create|roles|prefs|deploy)\.spec\.ts$/ },
     // The specs that edit (live.spec.ts with held.spec.ts, held-restore.spec.ts and held-detail.spec.ts,
     // relationships.spec.ts with relationship-writes.spec.ts, tree.spec.ts and focus.spec.ts, writes.spec.ts with
     // markdown-style.spec.ts, edits.spec.ts, media.spec.ts and diff.spec.ts, pickers.spec.ts, repos.spec.ts,
@@ -56,8 +56,10 @@ export default defineConfig({
     { name: "sync", testMatch: /sync\.spec\.ts$/, dependencies: ["repos"], timeout: 60_000 },
     // prs.spec.ts edits PRs and links them to issues, whose panels other specs read.
     { name: "prs", testMatch: /prs\.spec\.ts$/, dependencies: ["sync"], timeout: 60_000, workers: 1 },
+    // pull-facts.spec.ts pushes to PRs of AdvanGrid/beghu, and has Fake GitHub fail their reads.
+    { name: "pull-facts", testMatch: /pull-facts\.spec\.ts$/, dependencies: ["prs"], timeout: 90_000, workers: 1 },
     // analyse.spec.ts edits PRs' bodies and pushes to them, which moves them in every tab's list.
-    { name: "analyse", testMatch: /analyse\.spec\.ts$/, dependencies: ["prs"], timeout: 60_000, workers: 1 },
+    { name: "analyse", testMatch: /analyse\.spec\.ts$/, dependencies: ["pull-facts"], timeout: 60_000, workers: 1 },
     // pr-view.spec.ts uploads analyses of AdvanGrid/beghu#191 through ./dev-ctl, which moves the PR
     // between its recorded heads on Fake GitHub, to the top of every tab's list; and uses up
     // ilze-k's first analysis of it.
