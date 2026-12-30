@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { parse } from "smol-toml";
 
-export type Unit = "ms" | "kb" | "count";
+export type Unit = "ms" | "kb" | "mb" | "count";
 
 /** One measured value. Timings are the median of their samples. */
 export interface Metric {
@@ -38,6 +38,13 @@ export interface Budget {
    * the reason): over it warns beside the limit, and the limit still catches a regression.
    */
   spec?: number;
+  /**
+   * What the gate must come in under for its slice to merge (#245, for the PR data's gates). The
+   * limit is never past it, unless `accepted` says so, and `calibrate` never writes one that is.
+   */
+  target?: number;
+  /** The owner's acceptance of a limit past the target: when, and why. */
+  accepted?: string;
 }
 
 export interface Budgets {
@@ -47,10 +54,11 @@ export interface Budgets {
   gates: Record<string, Budget>;
 }
 
-/** A gate's unit, from its name's last part: `.ms` and `.kb`, else a count. */
+/** A gate's unit, from its name's last part: `.ms`, `.kb` and `.mb`, else a count. */
 export function unitOf(name: string): Unit {
   if (name.endsWith(".ms")) return "ms";
   if (name.endsWith(".kb")) return "kb";
+  if (name.endsWith(".mb")) return "mb";
   return "count";
 }
 
@@ -67,6 +75,9 @@ export function loadBudgets(path: string): Budgets {
   for (const [name, b] of Object.entries(gates)) {
     if (typeof b.max !== "number" || typeof b.measured !== "number" || typeof b.reason !== "string" || !b.reason.trim()) {
       throw new Error(`${path}: gate ${name} needs max, measured and a reason`);
+    }
+    if (b.target !== undefined && b.max > b.target && !b.accepted?.trim()) {
+      throw new Error(`${path}: gate ${name}'s max is past its target (${b.target}): the owner's acceptance goes beside it, as \`accepted\``);
     }
   }
   return {
@@ -93,6 +104,7 @@ export interface Row {
   limit: number | null;
   /** The spec's value, where the limit is looser. */
   spec?: number;
+  target?: number;
   verdict: Verdict;
   reason?: string;
   evidence?: string[];
@@ -123,6 +135,7 @@ export function check(results: readonly Results[], budgets: Budgets, globs: read
     if (m?.first !== undefined) row.first = m.first;
     if (b) row.reason = b.reason;
     if (b?.spec !== undefined) row.spec = b.spec;
+    if (b?.target !== undefined) row.target = b.target;
     if (!m) row.verdict = "missing";
     else if (!b) row.verdict = "unbudgeted";
     else if (m.value > b.max) row.verdict = b.report_only ? "warn" : "fail";
@@ -147,18 +160,35 @@ export const RESPONSE_KB = 14;
 
 /**
  * The bytes gates the first flight doesn't hold: the first load's total (a sum, not a response),
- * and the PR view's analysis answers (#152), which exceed it on purpose: the view is its own
- * route, never a first page, and the graph is the smallest answer that can draw.
+ * the PR view's analysis answers (#152), which exceed it on purpose: the view is its own
+ * route, never a first page, and the graph is the smallest answer that can draw; PR 191's file
+ * list, whose target is 30 KB (#245); and what PRs take on beghu's disk, which nobody downloads.
  */
-export const PAST_FIRST_FLIGHT = new Set(["browser.first-load.kb", "server.analysis.kb", "server.analysis-claims.kb"]);
+export const PAST_FIRST_FLIGHT = new Set([
+  "browser.first-load.kb",
+  "server.analysis.kb",
+  "server.analysis-claims.kb",
+  "server.pr-files.kb",
+  "sync.disk.kb",
+  "sync.disk-large.kb",
+]);
+
+/** What the allocator keeps or gives back between two runs of the same work, in MB. */
+const MEMORY_NOISE_MB = 32;
 
 /**
  * The limit a measured value calibrates to: +15% for a timing, +5% for bytes (a response's never
- * past 14 KB, but for `PAST_FIRST_FLIGHT`), a count exactly.
+ * past 14 KB, but for `PAST_FIRST_FLIGHT`), +15% for memory and at least `MEMORY_NOISE_MB`, a count
+ * exactly. Never past the gate's `target`.
  */
-export function calibrated(gate: string, value: number): number {
+export function calibrated(gate: string, value: number, target = Infinity): number {
+  return Math.min(target, margin(gate, value));
+}
+
+function margin(gate: string, value: number): number {
   const unit = unitOf(gate);
   if (unit === "ms") return Math.ceil(value * 1.15 * 10) / 10;
+  if (unit === "mb") return Math.ceil(Math.max(value * 1.15, value + MEMORY_NOISE_MB) * 10) / 10;
   if (unit === "kb") {
     const kb = Math.ceil(value * 1.05 * 10) / 10;
     return PAST_FIRST_FLIGHT.has(gate) ? kb : Math.min(RESPONSE_KB, kb);
@@ -168,14 +198,15 @@ export function calibrated(gate: string, value: number): number {
 
 /**
  * The budget file's text with each gate in `values` recalibrated: its `measured` set to the value
- * and its `max` to `calibrated` (a report-only gate keeps its `max`). Comments, reasons and every
+ * and its `max` to `calibrated` (a report-only gate keeps its `max`, and so does one whose limit
+ * the owner accepted past its target). Comments, reasons and every
  * other line stay as they were. Gates with no section are returned as `unknown`.
  */
 export function recalibrate(text: string, values: Record<string, number>): { text: string; unknown: string[] } {
   const lines = text.split("\n");
   const seen = new Set<string>();
   let gate: string | null = null;
-  let reportOnly = false;
+  let keeps = false;
   const sections: { gate: string; start: number; end: number }[] = [];
   for (let i = 0; i < lines.length; i++) {
     const m = /^\[gates\."([^"]+)"\]/.exec(lines[i]!);
@@ -189,10 +220,12 @@ export function recalibrate(text: string, values: Record<string, number>): { tex
     const v = values[sec.gate];
     if (v === undefined) continue;
     seen.add(sec.gate);
-    reportOnly = lines.slice(sec.start, sec.end).some((l) => /^report_only\s*=\s*true/.test(l));
+    const own = lines.slice(sec.start, sec.end);
+    keeps = own.some((l) => /^(report_only\s*=\s*true|accepted\s*=)/.test(l));
+    const target = own.map((l) => /^target\s*=\s*([\d.]+)/.exec(l)?.[1]).find((t) => t !== undefined);
     for (let i = sec.start; i < sec.end; i++) {
       if (/^measured\s*=/.test(lines[i]!)) lines[i] = `measured = ${v}`;
-      else if (/^max\s*=/.test(lines[i]!) && !reportOnly) lines[i] = `max = ${calibrated(sec.gate, v)}`;
+      else if (/^max\s*=/.test(lines[i]!) && !keeps) lines[i] = `max = ${calibrated(sec.gate, v, target === undefined ? undefined : Number(target))}`;
     }
   }
   return { text: lines.join("\n"), unknown: Object.keys(values).filter((g) => !seen.has(g)).sort() };

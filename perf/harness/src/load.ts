@@ -1,7 +1,8 @@
 // The server concurrency suite: 20 users at once for 30 s, each on their own session (tomsj
 // and ilze-k, two mirrors), holding the stream open and doing what the app does: a cold load
 // (me, facets and the list together), then views, search typed a key at a time, issues opened
-// and next pages, with think time between. The gate is the p95 of every request.
+// and next pages, with think time between. The gate is the p95 of every request. The sync suite
+// (sync.ts) runs the same users while beghu reads a PR.
 import { Session } from "./http.ts";
 import { ENDPOINTS } from "./server.ts";
 import type { Stack } from "./stack.ts";
@@ -11,7 +12,18 @@ import { percentile, seeded, sleep } from "./stats.ts";
 export const USERS = 20;
 export const SECONDS = 30;
 
-export async function loadProbe(stack: Stack, users = USERS, seconds = SECONDS): Promise<Probe> {
+export interface LoadOpts {
+  /** The probe's name, and the prefix of its gates. */
+  name?: string;
+  users?: number;
+  seconds?: number;
+  /** What goes on beside the users, until `over`. */
+  meanwhile?(over: () => boolean): Promise<void>;
+  done?(): Promise<void>;
+}
+
+export async function loadProbe(stack: Stack, opts: LoadOpts = {}): Promise<Probe> {
+  const { name = "load", users = USERS, seconds = SECONDS, meanwhile, done } = opts;
   const sessions = await Promise.all(
     Array.from({ length: users }, async (_, u) => {
       const s = new Session(stack.url);
@@ -21,8 +33,9 @@ export async function loadProbe(stack: Stack, users = USERS, seconds = SECONDS):
   );
   let round = 0;
   return {
-    name: "load",
-    gates: ["load.p95.ms", "load.errors"],
+    name,
+    gates: [`${name}.p95.ms`, `${name}.errors`],
+    done,
     async sample(): Promise<Sample> {
       const times: number[] = [];
       const errors: string[] = [];
@@ -40,8 +53,9 @@ export async function loadProbe(stack: Stack, users = USERS, seconds = SECONDS):
         }
       };
       round++;
-      await Promise.all(
-        sessions.map(async (s, u) => {
+      await Promise.all([
+        meanwhile?.(() => Date.now() >= end),
+        ...sessions.map(async (s, u) => {
           const rand = seeded(1000 * round + u);
           await sleep(rand() * 1000);
           await s.stream(abort.signal, () => {}).catch((e: Error) => errors.push(`stream: ${e.message}`));
@@ -70,11 +84,11 @@ export async function loadProbe(stack: Stack, users = USERS, seconds = SECONDS):
             await sleep(500 + rand() * 1000);
           }
         }),
-      );
+      ]);
       abort.abort();
-      const out: Sample = { values: { "load.p95.ms": percentile(times, 95), "load.errors": errors.length } };
-      if (errors.length) out.evidence = { "load.errors": [...new Set(errors)].slice(0, 8) };
-      console.log(`load: ${times.length} requests from ${users} users in ${seconds} s, ${errors.length} errors`);
+      const out: Sample = { values: { [`${name}.p95.ms`]: percentile(times, 95), [`${name}.errors`]: errors.length } };
+      if (errors.length) out.evidence = { [`${name}.errors`]: [...new Set(errors)].slice(0, 8) };
+      console.log(`${name}: ${times.length} requests from ${users} users in ${seconds} s, ${errors.length} errors`);
       return out;
     },
   };

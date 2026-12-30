@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { uploadTiles } from "./analyses.ts";
 import { Session, settle } from "./http.ts";
-import { scanEvidence, type Stack } from "./stack.ts";
+import { scanEvidence, STATE_PRS, type Stack } from "./stack.ts";
 import type { Probe, Sample } from "./suite.ts";
 
 /** The list views and endpoints the gates time, by gate name: the app's own URLs. */
@@ -56,6 +56,18 @@ export async function serverProbes(stack: Stack, opts: { quick?: boolean } = {})
     ["detail", `/api/issues/${detail.id}`],
     ["next-page", `/api/issues?after=${encodeURIComponent(first.next)}`],
   ];
+  // A PR's detail and its file list (#259), at PR 191's real commits: its rows are the repo
+  // store's, whose statements the scan count takes in too. Not in quick mode, which also runs
+  // against a main from before them.
+  if (!opts.quick) {
+    const { repo, large: LARGE } = STATE_PRS;
+    const path = `/api/${repo}/pulls/${LARGE}`;
+    const a = await s.get(`/api/at/${repo}/${LARGE}`);
+    if (a.status !== 200) throw new Error(`PR ${LARGE}: ${a.status}`);
+    const d = JSON.parse(a.body.toString()) as { id: number; pull: { digest: string } | null };
+    if (!d.pull) throw new Error(`the repo store doesn't hold PR ${LARGE}`);
+    endpoints.push(["pr-detail", `/api/issues/${d.id}`], ["pr-files", `${path}/files/${d.pull.digest}`]);
+  }
   const probes: Probe[] = endpoints.map(([name, path]) => ({
     name: `server.${name}`,
     gates: [`server.${name}.ms`, `server.${name}.kb`, `server.${name}.scan`],

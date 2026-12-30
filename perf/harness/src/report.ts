@@ -2,7 +2,7 @@
 import type { Row, Unit } from "./gates.ts";
 
 const fmt = (v: number | null | undefined, unit: Unit) =>
-  v === null || v === undefined ? "–" : unit === "ms" ? `${v.toFixed(1)} ms` : unit === "kb" ? `${v.toFixed(1)} KB` : String(v);
+  v === null || v === undefined ? "–" : unit === "ms" ? `${v.toFixed(1)} ms` : unit === "kb" ? `${v.toFixed(1)} KB` : unit === "mb" ? `${v.toFixed(1)} MB` : String(v);
 
 const MARK: Record<Row["verdict"], string> = {
   pass: "✅ pass",
@@ -42,7 +42,8 @@ export function markdown(rows: readonly Row[], meta: Meta): string {
   out.push(meta.vsMain ? "|---|---:|---:|---:|---:|---|" : "|---|---:|---:|---|");
   for (const r of rows) {
     const value = r.first !== undefined ? `${fmt(r.value, r.unit)} (first ${fmt(r.first, r.unit)})` : fmt(r.value, r.unit);
-    const limit = r.spec === undefined ? fmt(r.limit, r.unit) : `${fmt(r.limit, r.unit)} (spec ${fmt(r.spec, r.unit)})`;
+    const beside = r.spec !== undefined ? ` (spec ${fmt(r.spec, r.unit)})` : r.target !== undefined ? ` (target ${fmt(r.target, r.unit)})` : "";
+    const limit = fmt(r.limit, r.unit) + beside;
     const cells = [`\`${r.gate}\``, value, limit];
     if (meta.vsMain) cells.push(fmt(r.main, r.unit), r.slower === undefined ? "–" : `${r.slower >= 0 ? "+" : ""}${(r.slower * 100).toFixed(1)}%`);
     cells.push(MARK[r.verdict]);
