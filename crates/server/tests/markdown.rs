@@ -236,7 +236,11 @@ async fn unsafe_html_in_a_body_never_reaches_the_wire() {
     let t = page["rows"][0].clone();
     let tid = t["id"].as_i64().unwrap();
     // (`<script>`, `<style>` and the like make a post plain text, the next test shows.)
-    let md = "<img src=x onerror=alert(2)> [a](javascript:alert(3)) <b style=\"x\" onclick=\"alert(4)\">ok</b>";
+    // The `math` is RUSTSEC-2026-0716's example, in which ammonia before 4.2.7 could keep the link.
+    let md = "<img src=x onerror=alert(2)> [a](javascript:alert(3)) \
+         <math xmlns=\"http://www.w3.org/1998/Math/MathML\">\
+         <set href=\"javascript:alert(1)\"><mi>x</mi></set></math> \
+         <b style=\"x\" onclick=\"alert(4)\">ok</b>";
     s.edit(json!({ "repo": t["repo"], "number": t["number"], "body": md }))
         .await;
     let d = until_detail(&s, &mut b, tid, |d| {

@@ -49,7 +49,7 @@ pub use media::{Image, Source, attachment_url, uuid};
 use serde_json::Value;
 
 /// Bumped whenever the same Markdown would render to a different AST: part of a cache key.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// How deep a post may nest, in elements, and still render: deeper, it shows as plain text. (A
 /// browser's HTML parser stops nesting at 512; a GitHub post never needs a tenth of that.)
