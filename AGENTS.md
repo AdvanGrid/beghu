@@ -1,7 +1,8 @@
 # AGENTS.md
 
-beghu v1 is being built to the spec in issue #86, and the PR view to the spec in issue #174 and
-its sub-issues. Read `CONTEXT.md` for the glossary and use its terms.
+beghu v1 is being built to the spec in issue #86, the PR view to the spec in issue #174 and
+its sub-issues, and the PR controls to the spec in issue #226 and its sub-issues. Read
+`CONTEXT.md` for the glossary and use its terms.
 
 ## Running the app
 
@@ -29,8 +30,9 @@ CI runs all of these; run them before you commit:
 - `./dev-ctl perf` after changing the server or the web app (about a minute once main is built,
   longer on a busy host:
   this tree against local `main`, failing at more than 10% slower), and `./dev-ctl perf --full`
-  (CI's three suites at their absolute limits) before a PR. CI's `perf` check runs the suites on
-  every PR that touches them and comments the table
+  (CI's five suites at their absolute limits) before a PR. CI's `perf` check runs the suites on
+  every PR that touches them and comments the table. The `sync` suite counts what a push and a
+  selected PR ask of GitHub, and what reading PRs costs in disk, memory and other users' time
 - In `web/`: `npm ci --ignore-scripts`, then `npm run typecheck`, `npm run lint` (StyleX's rules and the colour,
   `class`/`style` and CSS-import rules in `eslint-rules.js`), `npm run test:lint` (those rules',
   the highlight.js output reader's and our layout's rules' Node tests) and
@@ -72,7 +74,8 @@ CI runs all of these; run them before you commit:
 ## Rules
 
 - **SQL lives only in the database crates**: `crates/sqlcheck`, `crates/dbrt`, `crates/mirror-db`,
-  `crates/control-db`, `crates/fake-db` (Fake GitHub's truth) and `crates/analysis-db` (each
+  `crates/control-db`, `crates/repo-db` (each repo's store of its PRs' code), `crates/fake-db`
+  (Fake GitHub's truth) and `crates/analysis-db` (each
   account's analysis runs and analyses, migrated in place only). Add a named query to a schema
   crate's `queries/` (or a migration to its `migrations/`) and call the function the build
   generates for it. Clippy fails on rusqlite `prepare`/`execute`/`query_*`/`pragma*` anywhere
@@ -154,8 +157,17 @@ CI runs all of these; run them before you commit:
 - **Perf budgets are owner-reviewed.** `perf-budgets.toml` holds every gate's limit with a reason
   (CODEOWNERS). A new gate gets its budget in the same change, calibrated from a measured run
   (+15% for timings, +5% for bytes, exact for counts); a limit never moves just to pass a PR.
+  A gate with a `target` (#245) must come in under it: `calibrate` never writes a limit past it,
+  and one past it needs the owner's acceptance beside it (`accepted`).
   `BEGHU_SCAN_STEPS=1` makes each API answer report its own full-scan steps
   (`x-beghu-scan-steps`) and log the statements, for the "no full scans" gates.
+- **The fixture's PRs are real code**: beghu's own merged commits, read from this clone, so a
+  shallow one can't make a fixture (`git fetch --unshallow`; a CI job that makes one needs
+  `fetch-depth: 0`). `./dev-ctl fake prs` lists the state PRs, each the same at every scale (a
+  large one, a typical one, …), and `./dev-ctl fake push` pushes real commits to a PR. The repo
+  stores are synced from a new fixture once, through the real server, and kept in `perf/data/`.
+- **Only `repo_store` reads a repo store**, through the function that checks the account's access
+  first (`RepoStore::read`): the store is shared by accounts that may see different repos.
 - **Fake GitHub models GitHub, it doesn't invent.** Response shapes follow GitHub's; when the fake
   learns an endpoint, match GitHub's documented or recorded shape and status codes.
   Exception: `crates/fake-github/src/web_hosts.rs` (`/ext/…`) stands in for the arbitrary web
