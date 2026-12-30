@@ -111,6 +111,8 @@ async function twoTaps(page: Page, p: { x: number; y: number }) {
   if (page.context().browser()?.browserType().name() !== "chromium") {
     await page.touchscreen.tap(p.x, p.y);
     await page.touchscreen.tap(p.x, p.y);
+    // iOS sends a double click after them; Playwright's WebKit, whose taps are each on their own, doesn't.
+    await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, clientX: x, clientY: y, detail: 2 })), p);
     return;
   }
   const cdp = await page.context().newCDPSession(page);
@@ -274,18 +276,18 @@ test("the map is at its fit from its first drawn frame on a load, with no glide 
     const world = document.querySelector<HTMLElement>('[data-perf="canvas-world"]')!;
     const tick = () => {
       w.zs.push(Number(world.style.getPropertyValue("--z")));
-      if (w.zs.length < 30) requestAnimationFrame(tick);
+      if (w.zs.length < 2000) requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   });
   await page.locator('[data-perf="phone-fit"]').tap();
-  await page.waitForFunction(() => (window as unknown as { zs: number[] }).zs.length >= 30);
-  const zs = await page.evaluate(() => (window as unknown as { zs: number[] }).zs);
   // A frame between the block's zoom and the whole (opened) drawing's: it glided (one is enough,
   // as a busy host may draw few frames in its 300 ms).
   const to = (await steadyView(page)).z;
   expect(to).not.toBeCloseTo(moved.z, 2);
-  const between = zs.filter((z) => z > Math.min(moved.z, to) + 0.001 && z < Math.max(moved.z, to) - 0.001);
+  const zs = await page.evaluate(() => (window as unknown as { zs: number[] }).zs);
+  const [first, last] = [zs[0]!, zs.at(-1)!];
+  const between = zs.filter((z) => z > Math.min(first, last) + 1e-6 && z < Math.max(first, last) - 1e-6);
   expect(between.length).toBeGreaterThan(0);
 });
 
@@ -948,9 +950,9 @@ test("the map keeps the reader's zoom and place across 900 px, and a map they ne
     await steadyView(page);
     const now = await middle();
     expect(now.z).toBeCloseTo(seen.z, 2);
-    // Within a finger's width of the map's own pixels.
-    expect(Math.abs(now.x - seen.x) * now.z).toBeLessThan(24);
-    expect(Math.abs(now.y - seen.y) * now.z).toBeLessThan(24);
+    // To the pixel across; down, the phone's middle is under its key strip, 34 px high.
+    expect(Math.abs(now.x - seen.x) * now.z).toBeLessThan(2);
+    expect(Math.abs(now.y - seen.y) * now.z).toBeLessThan(19);
   }
 });
 

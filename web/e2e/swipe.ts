@@ -1,6 +1,6 @@
 // A finger dragged over the page, for the specs that run in Chromium and in WebKit. Chromium takes
 // DevTools' touch events, which the browser itself scrolls by, as it does a real finger's. WebKit
-// has no such way in: there the page is sent the same TouchEvents, so what the app does with a
+// has no such way in: there the page is sent the same touch events, so what the app does with a
 // finger is checked, and what the browser does (scrolling) isn't. Each event is stamped with when
 // it would have come, not when a loaded machine got round to it, so a flick is one everywhere.
 import type { Page } from "@playwright/test";
@@ -24,10 +24,11 @@ export async function press(page: Page, at: Pt): Promise<Finger> {
         const w = window as unknown as { finger?: Element };
         if (type === "touchStart") w.finger = document.elementFromPoint(p.x, p.y)!;
         const target = w.finger!;
-        const touch = new Touch({ identifier: 1, target, clientX: p.x, clientY: p.y, pageX: p.x, pageY: p.y });
+        // Playwright's WebKit makes no Touch or TouchEvent of a page's: an event with what one has.
+        const touch = { identifier: 1, target, clientX: p.x, clientY: p.y };
         const on = type === "touchEnd" ? [] : [touch];
-        const e = new TouchEvent(type.toLowerCase(), { bubbles: true, cancelable: true, touches: on, targetTouches: on, changedTouches: [touch] });
-        Object.defineProperty(e, "timeStamp", { value: clock });
+        const e = new Event(type.toLowerCase(), { bubbles: true, cancelable: true });
+        for (const [k, value] of Object.entries({ touches: on, targetTouches: on, changedTouches: [touch], timeStamp: clock })) Object.defineProperty(e, k, { value });
         target.dispatchEvent(e);
       },
       { type, p, clock },

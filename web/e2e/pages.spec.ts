@@ -281,9 +281,12 @@ test.describe("a PR's tabs", () => {
     await expect(page).toHaveURL(new RegExp(CODE));
     await showsTab(page, "discussion");
     // Beside it, it's the tabs'.
+    await by(page, "comment-total").scrollIntoViewIfNeeded();
     const head = (await by(page, "comment-total").boundingBox())!;
     await swipe(page, { x: 60, y: head.y + 5 }, { x: 260, y: head.y + 5 }, { rest: 400 });
     await showsTab(page, "commits");
+    // The strip, where its names don't all fit.
+    await size(page, 320, 664);
     const strip = (await by(page, "pull-tabs").boundingBox())!;
     await swipe(page, { x: 60, y: strip.y + 20 }, { x: 260, y: strip.y + 20 }, { rest: 400 });
     await showsTab(page, "commits");

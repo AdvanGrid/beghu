@@ -632,7 +632,8 @@ function Detail(props: { at: string; search: string }) {
   /** How far the panel scrolls until a PR's tabs stick to its top. */
   const stuckAt = () => {
     const mark = scroller.querySelector('[data-perf="pull-tabs-top"]');
-    return mark ? mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - barsOver(false) : 0;
+    // Whole pixels, as WebKit scrolls by: a part of one less and the tabs aren't quite there.
+    return mark ? Math.ceil(mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - barsOver(false)) : 0;
   };
 
   const places: Places = {

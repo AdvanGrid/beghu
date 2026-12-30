@@ -81,7 +81,7 @@ import { Legend, useKeyRows } from "./Legend";
 import { changeKey, faceOf, fillOf, kindWord, ringsOf, sizeLine, titleOf, CHANGE_WORD, type ChangeKey, type Face } from "./look";
 import { arrow, countAt, rounded, tipOf } from "./paths";
 import type { DLine, Item, Scene } from "./scene";
-import { useCanvas } from "./store";
+import { type Middle, useCanvas } from "./store";
 import { StepBar, Toolbar, ZoomBar } from "./Bars";
 import { purposesOf } from "../purposes";
 import { PURPOSE_DOT } from "../PurposeDot";
@@ -589,15 +589,21 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
   // frame's, and its left too when the drawing is wider than the viewport. Only once: a newer
   // analysis (Show it) keeps the reader's pan and zoom.
   let placed = false;
+  /** The place kept from the phone's map, and the view that shows it, till something moves it. */
+  let kept: { was: Middle; view: View } | undefined;
   createEffect(
     () => [scene(), size()] as const,
     ([sc, s]) => {
+      // The panel beside it takes its width a frame later: the same middle in what's left.
+      if (kept && untrack(view) === kept.view) return void setView((kept.view = viewOn(kept.was)));
+      kept = undefined;
       if (map || placed || s.w < 50 || s.h < 50 || !sc.items.size) return;
       placed = true;
       const was = c.turned();
       if (was) {
         moved = was.moved;
-        setView(viewOn(was));
+        kept = { was, view: viewOn(was) };
+        setView(kept.view);
         return;
       }
       const z = clampZ(Math.max(START_Z, Math.min(1, (s.w - 2 * MARGIN) / Math.max(1, sc.width))));
