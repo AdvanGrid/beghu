@@ -1,5 +1,5 @@
-// The issue detail panel: an issue's route (`/acme/web/issues/12`, at.ts), beside the list, or
-// under it below 900 px. Its own chunk, loaded lazily (router.tsx). The detail is a router `query`
+// The issue detail panel: an issue's route (`/acme/web/issues/12`, at.ts), beside the list, or on
+// a page over it (pages.ts). Its own chunk, loaded lazily (router.tsx). The detail is a router `query`
 // that a hover or tap on its row preloads with this chunk, so a click shows it with no placeholder; after a hover longer than
 // the router keeps a preload, the remembered detail (api.ts) shows at once while a refetch
 // replaces it, and if that refetch fails, the detail's failure replaces it instead.
@@ -81,14 +81,15 @@ import { stale } from "./account";
 import { ChunkFailed } from "./router";
 import { CueLine, cueStyles } from "./cue";
 import { applyAtOnce, createDetailHeld, type Unit, type UnitCue } from "./HeldDetail";
-import { openDiscussionAt, pullTab, takeSpotlight, type PullTab } from "./selecting";
+import { openDiscussionAt, pullTab, setPullTab, takeSpotlight, type PullTab } from "./selecting";
 import { ago, fullDate } from "./time";
-import { colors, fonts, media as mediaQueries } from "./tokens.stylex";
+import { colors, fonts, media } from "./tokens.stylex";
 import { detailBars } from "./layout.stylex";
+import { barsOver, pages, setPageTitle } from "./pages";
 import { copied, copyRef } from "./copyRef";
+import { keepPlace } from "./keepPlace";
+import type { Places } from "./pull/swipe";
 
-/** Below 900 px of viewport the panel sits under the list (Root.tsx lays that out). */
-const STACKED = mediaQueries.stacked.replace(/^@media /, "");
 /** The narrowest either side of the divider may be. */
 const MIN_SIDE = 360;
 /** The divider's own width. */
@@ -203,11 +204,10 @@ export function IssuePanel(props: RouteSectionProps) {
 }
 
 /**
- * The panel beside the list (under it below 900 px), with the divider that resizes it and the
- * width kept on this device: the open issue's, and the create form's (CreateIssue.tsx).
+ * The panel beside the list, with the divider that resizes it and the width kept on this device:
+ * the open issue's, and the create form's (CreateIssue.tsx). On a page it's all of it (Root.tsx).
  */
 export function Panel(props: { label: string; perf: string; children: Element }) {
-  const stacked = media(STACKED);
   const [preferred, setPreferred] = createSignal<number | undefined>(readWidth());
   const [room, setRoom] = createSignal(0);
   let panel!: HTMLElement;
@@ -220,7 +220,7 @@ export function Panel(props: { label: string; perf: string; children: Element })
   };
 
   onSettled(() => {
-    const main = panel.parentElement!;
+    const main = panel.closest("main")!;
     const ro = new ResizeObserver(() => setRoom(main.clientWidth));
     ro.observe(main);
     setRoom(main.clientWidth);
@@ -240,7 +240,7 @@ export function Panel(props: { label: string; perf: string; children: Element })
     e.preventDefault();
     const handle = e.currentTarget as HTMLElement;
     handle.setPointerCapture(e.pointerId);
-    const right = panel.parentElement!.getBoundingClientRect().right;
+    const right = panel.closest("main")!.getBoundingClientRect().right;
     const move = (m: PointerEvent) => setPreferred(right - m.clientX);
     const done = () => {
       handle.removeEventListener("pointermove", move);
@@ -255,7 +255,7 @@ export function Panel(props: { label: string; perf: string; children: Element })
 
   return (
     <>
-      <Show when={!stacked()}>
+      <Show when={!pages()}>
         <div
           role="separator"
           aria-orientation="vertical"
@@ -278,7 +278,7 @@ export function Panel(props: { label: string; perf: string; children: Element })
         aria-label={props.label}
         data-perf={props.perf}
         data-keys="panel"
-        {...stylex.attrs(s.panel, stacked() ? s.stacked : s.side(width()))}
+        {...stylex.attrs(s.panel, pages() ? s.whole : s.side(width()))}
       >
         {props.children}
       </section>
@@ -388,6 +388,8 @@ function Detail(props: { at: string; search: string }) {
   /** Where each of the open PR's other tabs was left. */
   const tops = new Map<PullTab, number>();
   let tabWas: PullTab | undefined;
+  /** Where a swipe drew the tab it's opening: it opens just there. */
+  let swiped: { tab: PullTab; at: number } | undefined;
   /** The next refetch is the one that replaces what the issue opened with: it applies at once. */
   let opensAtOnce = false;
 
@@ -599,12 +601,12 @@ function Detail(props: { at: string; search: string }) {
   /**
    * The thread of `detail` opens: back to where it was left, if it was; else, under a search, to
    * its first match once it's loaded, which the `due` opening reads may bring. Then its comment
-   * page 2, once it has painted.
+   * page 2, once it has painted. A swipe has it on screen already, and it `stays` there.
    */
-  const openThread = (detail: IssueDetail, due: number) => {
+  const openThread = (detail: IssueDetail, due: number, stays = false) => {
     const wanted = detail.kind === "pr" ? takeSpotlight() : undefined;
-    back = spots.get(detail.id);
-    seeking = back === undefined;
+    back = stays ? undefined : spots.get(detail.id);
+    seeking = !stays && back === undefined;
     if (wanted === "body") {
       // Diff mode, turned on from another tab.
       back = undefined;
@@ -617,7 +619,7 @@ function Detail(props: { at: string; search: string }) {
     const o = { due };
     opening = o;
     if (back) goBack();
-    else seek();
+    else if (seeking) seek();
     requestAnimationFrame(() => setTimeout(() => void loadMore().finally(() => settle(o))));
     return o;
   };
@@ -630,7 +632,20 @@ function Detail(props: { at: string; search: string }) {
   /** How far the panel scrolls until a PR's tabs stick to its top. */
   const stuckAt = () => {
     const mark = scroller.querySelector('[data-perf="pull-tabs-top"]');
-    return mark ? mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - detailBars.titleBar : 0;
+    return mark ? mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - barsOver(false) : 0;
+  };
+
+  const places: Places = {
+    // With the title in view the page stays as it is, so the tabs stay under the finger; else the
+    // tab opens where it was left, or at its start.
+    opensAt: (tab) => {
+      const stuck = stuckAt();
+      return scroller.scrollTop < stuck ? scroller.scrollTop : Math.max(tops.get(tab) ?? 0, stuck);
+    },
+    open: (tab, at) => {
+      swiped = { tab, at };
+      setPullTab(tab);
+    },
   };
 
   // Each issue opens at its top, or where it was left, and fetches comment page 2 once it has
@@ -647,8 +662,10 @@ function Detail(props: { at: string; search: string }) {
         if (tab !== tabWas && pr) {
           tabWas = tab;
           // No higher than its tabs, which the tab's first look keeps where they are.
-          scroller.scrollTop = tops.get(tab) ?? Math.min(scroller.scrollTop, stuckAt());
-          if (threadOpen) openThread(detail, 1);
+          const drawn = swiped?.tab === tab ? swiped.at : undefined;
+          swiped = undefined;
+          scroller.scrollTop = drawn ?? tops.get(tab) ?? Math.min(scroller.scrollTop, stuckAt());
+          if (threadOpen) openThread(detail, 1, drawn !== undefined);
           else closeThread();
           return;
         }
@@ -689,7 +706,7 @@ function Detail(props: { at: string; search: string }) {
   });
 
   return (
-    <Show when={lost()} fallback={<Body d={d()} search={props.search} resort={resort} again={refetchForPush} scroller={(el) => {
+    <Show when={lost()} fallback={<Body d={d()} search={props.search} resort={resort} again={refetchForPush} places={places} scroller={(el) => {
             scroller = el;
             userScrolls(el);
           }} onScroll={() => nearEnd() && void loadMore()} />}>
@@ -729,6 +746,8 @@ function Body(props: {
   again: () => Promise<void>;
   scroller: (el: HTMLDivElement) => void;
   onScroll: () => void;
+  /** Where a swipe opens a PR's tab. */
+  places: Places;
 }) {
   let scroller!: HTMLDivElement;
   const isPr = () => props.d.kind === "pr";
@@ -752,6 +771,16 @@ function Body(props: {
   const search = createMemo(() => searchOf(queryOf(props.search)));
   const terms = (field: SearchField): Term[] => (search().fields[field] ? search().terms : []);
   const state = () => issueState(d());
+  // On a page the issue is all there is: the focus is its own, as if the keys had gone into it.
+  onSettled(() => {
+    const at = document.activeElement;
+    if (untrack(pages) && (at === null || at === document.body || at === scroller.closest('[data-perf="page"]'))) scroller.focus({ preventScroll: true });
+  });
+  createEffect(
+    () => ({ at: atString(d()).toLowerCase(), title: d().title }),
+    (now) => void setPageTitle(now),
+  );
+  keepPlace(() => scroller, isPr);
   // Into the issue from the list: the arrows and Page keys then scroll it.
   touch("openIssue", () => scroller.focus());
   // Focus view on this issue: the tree down from it, the chain kept if Focus view is on already.
@@ -885,6 +914,166 @@ function Body(props: {
       </Show>
     </div>
   );
+  /** The properties, the description and the comments: under an issue's title, and a PR's Discussion. */
+  const conversation = () => (
+    <>
+      <dl {...stylex.attrs(s.props)}>
+        <PropRow prop="assignees" title="Assignees" d={d()} at={at()} open={picking() === "assignees"} setOpen={setOpen("assignees")} unit="assignees" cue={held.unitCue("assignees")} tint={held.unitTint("assignees")}>
+          <For each={d().assignees} keyed={(u) => u.login} fallback={<span {...stylex.attrs(s.muted)}>No one</span>}>
+            {(u) => (
+              <span {...stylex.attrs(s.person)} data-perf="assignee">
+                <Avatar login={u().login} />
+                {u().login}
+              </span>
+            )}
+          </For>
+        </PropRow>
+        <PropRow prop="labels" title="Labels" d={d()} at={at()} open={picking() === "labels"} setOpen={setOpen("labels")} unit="labels" cue={held.unitCue("labels")} tint={held.unitTint("labels")}>
+          <For each={d().labels} keyed={(l) => l.name} fallback={<span {...stylex.attrs(s.muted, s.noLabels)}>None</span>}>
+            {(l) => (
+              <span {...stylex.attrs(s.pill)} data-perf="label">
+                <span {...stylex.attrs(s.dot(`#${l().color}`))} />
+                {l().name}
+              </span>
+            )}
+          </For>
+        </PropRow>
+        <PropRow prop="milestone" title="Milestone" d={d()} at={at()} open={picking() === "milestone"} setOpen={setOpen("milestone")}>
+          <Show when={d().milestone} fallback={<span {...stylex.attrs(s.muted)}>None</span>}>
+            {(m) => <span data-perf="milestone-title">{m().title}</span>}
+          </Show>
+        </PropRow>
+        {/* Relationship writes: an issue's only, as every write. */}
+        <Show when={d().kind === "issue"}>
+          <dt {...stylex.attrs(s.key)}>Links</dt>
+          <dd {...stylex.attrs(s.value)} data-perf="links" data-k="p:links">
+            <LinksRow d={d()} at={at()} write={allows(d(), "relationships")} />
+          </dd>
+        </Show>
+        <Show
+          when={d().pr}
+          fallback={
+            <>
+              <dt {...stylex.attrs(s.key)}>Linked PRs</dt>
+              <dd {...unitAttrs("linked", held.unitCue("linked"), held.unitTint("linked"), s.value)}>
+                <Linked items={d().linked_prs} search={props.search} empty="None" perf="linked-prs" />
+              </dd>
+            </>
+          }
+        >
+          <dt {...stylex.attrs(s.key)}>Closes</dt>
+          <dd {...unitAttrs("linked", held.unitCue("linked"), held.unitTint("linked"), s.value)}>
+            <Linked items={d().closes} search={props.search} empty="Nothing" perf="closes" />
+          </dd>
+        </Show>
+      </dl>
+      {/* Units of their own (#110): an empty one keeps a spot of no height, where a first item
+          is cued and opens. */}
+      <HeldUnit unit="blocks" cue={held.unitCue("blocks")} tint={held.unitTint("blocks")}>
+        <Blocks d={d()} search={props.search} write={allows(d(), "relationships")} />
+      </HeldUnit>
+      <HeldUnit unit="relates" cue={held.unitCue("relates")} tint={held.unitTint("relates")}>
+        <RelatesTo d={d()} search={props.search} write={allows(d(), "relationships")} />
+      </HeldUnit>
+      {/* The body is a post like each comment: on its tint, its byline inside. */}
+      <div {...stylex.attrs(s.bodySlot)} data-body-slot>
+        <div {...stylex.attrs(s.post)}>
+          <div {...stylex.attrs(s.postHead)} data-k="byline">
+            <Byline author={d().author}>
+              opened <Ago at={d().created_at} /> · {d().comment_total} {d().comment_total === 1 ? "comment" : "comments"}
+              <Dynamic component={overlay()?.EditNote} issue={d().id} field="body" at={at()} />
+            </Byline>
+            <Show when={d().kind === "issue" && !editing("body")}>
+              <button
+                type="button"
+                {...stylex.attrs(s.edit, s.editOnPost, !allows(d(), "edit") && hide.withheld)}
+                data-perf="edit-body"
+                {...withheld(!allows(d(), "edit"))}
+                disabled={!allows(d(), "edit") || saving("body")}
+                onClick={editBody}
+                aria-label="Edit the description"
+              >
+                Edit
+              </button>
+            </Show>
+          </div>
+          <Show
+            when={editing("body")}
+            fallback={
+              <Show
+                when={!diffing()}
+                fallback={
+                  <div {...stylex.attrs(s.text)}>
+                    <Errored fallback={(err, reset) => <ChunkFailure error={err()} reset={reset} what="diff" />}>
+                      <Loading fallback={<span {...stylex.attrs(s.postMuted)} aria-busy="true">Loading…</span>}>
+                        <BodyDiff
+                          id={d().id}
+                          body={d().body}
+                          digest={d().body_digest}
+                          links={(h) => links(d(), mergeRefs(h.refs, d().refs), { ...h.media, ...d().media }, props.search)}
+                        />
+                      </Loading>
+                    </Errored>
+                  </div>
+                }
+              >
+                {description(true)}
+              </Show>
+            }
+          >
+            <div {...stylex.attrs(s.text)}>
+              <Errored fallback={(err, reset) => <ChunkFailure error={err()} reset={reset} what="editor" />}>
+                <Loading fallback={<span {...stylex.attrs(s.postMuted)} aria-busy="true">Loading…</span>}>
+                  <BodyEditor raw={props.d} d={d()} done={backToIssue} />
+                </Loading>
+              </Errored>
+            </div>
+          </Show>
+        </div>
+      </div>
+      <Show when={!d().pr}>
+        <HeldUnit unit="subs" cue={held.unitCue("subs")} tint={held.unitTint("subs")}>
+          <SubIssues d={d()} search={props.search} write={allows(d(), "relationships")} />
+        </HeldUnit>
+      </Show>
+      <h3 {...stylex.attrs(s.section)} data-k="comments-head">
+        Comments{" "}
+        <span {...stylex.attrs(s.muted, s.count)} data-perf="comment-total">
+          {d().comment_total}
+        </span>
+        <CommentOrderSwitch order={d().comment_order} resort={props.resort} />
+        <Show when={d().pr}>
+          <ReviewsElsewhere href={githubUrl(d())} />
+        </Show>
+      </h3>
+      <div {...stylex.attrs(s.comments)} data-perf="comments" data-perf-loaded={d().comments.comments.length}>
+        <For each={d().comments.comments} keyed={(c) => c.id}>
+          {(c) => (
+            <>
+              <Show when={held.lineBefore(c().id)}>{(label) => <CueLine label={label()} inset />}</Show>
+              {/* The comment's gap is inside its slot: it opens and closes with it. */}
+              <div data-k={`c:${c().id}`} {...stylex.attrs(s.commentSlot)}>
+                <CommentView
+                  c={c()}
+                  at={at()}
+                  links={links(d(), d().comments.refs, d().comments.media, props.search, c().id)}
+                  terms={terms("comments")}
+                  leaving={held.leaving(c().id)}
+                  arrived={held.arrived(c().id)}
+                />
+              </div>
+            </>
+          )}
+        </For>
+        <Show when={held.lineBefore("end")}>{(label) => <CueLine label={label()} inset />}</Show>
+      </div>
+      <Show when={d().comments.next !== null}>
+        <p {...stylex.attrs(s.more)} aria-live="polite">
+          Loading more comments…
+        </p>
+      </Show>
+    </>
+  );
   // The title scrolled out of view (the marker under it is above the view): the sticky bar shows.
   let titleEnd!: HTMLDivElement;
   const [past, setPast] = createSignal(false);
@@ -905,7 +1094,7 @@ function Body(props: {
         data-perf="detail"
         data-id={d().id}
         onScroll={props.onScroll}
-        style={{ "--detail-bars": `${detailBars.titleBar + (isPr() ? detailBars.tabBar : 0)}px` }}
+        style={{ "--detail-bars": `${barsOver(isPr())}px` }}
       >
         {/* Once the title is scrolled away: a slim bar with the issue's state, number and title,
             over the top of the detail (its slot takes no room); a click goes back to the top. */}
@@ -985,7 +1174,7 @@ function Body(props: {
               <AnalyseButton d={d()} />
               <OpenOnGitHub href={githubUrl(d())} />
             </Show>
-            <a href={`/issues${props.search}`} noscroll {...stylex.attrs(s.action)} aria-label={d().kind === "pr" ? "Close the PR panel" : "Close the issue"} title="Close">
+            <a href={`/issues${props.search}`} noscroll {...stylex.attrs(s.action, s.close)} aria-label={d().kind === "pr" ? "Close the PR panel" : "Close the issue"} title="Close">
               ×
             </a>
           </span>
@@ -1038,6 +1227,8 @@ function Body(props: {
                 again={props.again}
                 by={byline}
                 description={() => description(false)}
+                discussion={conversation}
+                places={props.places}
                 unit={(unit, children) => (
                   <HeldUnit unit={unit} cue={held.unitCue(unit)} tint={held.unitTint(unit)}>
                     {children}
@@ -1047,165 +1238,7 @@ function Body(props: {
             </>
           )}
         </Show>
-        <Show when={thread()}>
-        <div {...(isPr() ? { role: "tabpanel", id: "pull-panel", "aria-labelledby": "pull-tab-discussion", "data-perf": "pull-panel", "data-tab": "discussion", ...stylex.attrs(s.discussion) } : {})}>
-        <dl {...stylex.attrs(s.props)}>
-          <PropRow prop="assignees" title="Assignees" d={d()} at={at()} open={picking() === "assignees"} setOpen={setOpen("assignees")} unit="assignees" cue={held.unitCue("assignees")} tint={held.unitTint("assignees")}>
-            <For each={d().assignees} keyed={(u) => u.login} fallback={<span {...stylex.attrs(s.muted)}>No one</span>}>
-              {(u) => (
-                <span {...stylex.attrs(s.person)} data-perf="assignee">
-                  <Avatar login={u().login} />
-                  {u().login}
-                </span>
-              )}
-            </For>
-          </PropRow>
-          <PropRow prop="labels" title="Labels" d={d()} at={at()} open={picking() === "labels"} setOpen={setOpen("labels")} unit="labels" cue={held.unitCue("labels")} tint={held.unitTint("labels")}>
-            <For each={d().labels} keyed={(l) => l.name} fallback={<span {...stylex.attrs(s.muted, s.noLabels)}>None</span>}>
-              {(l) => (
-                <span {...stylex.attrs(s.pill)} data-perf="label">
-                  <span {...stylex.attrs(s.dot(`#${l().color}`))} />
-                  {l().name}
-                </span>
-              )}
-            </For>
-          </PropRow>
-          <PropRow prop="milestone" title="Milestone" d={d()} at={at()} open={picking() === "milestone"} setOpen={setOpen("milestone")}>
-            <Show when={d().milestone} fallback={<span {...stylex.attrs(s.muted)}>None</span>}>
-              {(m) => <span data-perf="milestone-title">{m().title}</span>}
-            </Show>
-          </PropRow>
-          {/* Relationship writes: an issue's only, as every write. */}
-          <Show when={d().kind === "issue"}>
-            <dt {...stylex.attrs(s.key)}>Links</dt>
-            <dd {...stylex.attrs(s.value)} data-perf="links" data-k="p:links">
-              <LinksRow d={d()} at={at()} write={allows(d(), "relationships")} />
-            </dd>
-          </Show>
-          <Show
-            when={d().pr}
-            fallback={
-              <>
-                <dt {...stylex.attrs(s.key)}>Linked PRs</dt>
-                <dd {...unitAttrs("linked", held.unitCue("linked"), held.unitTint("linked"), s.value)}>
-                  <Linked items={d().linked_prs} search={props.search} empty="None" perf="linked-prs" />
-                </dd>
-              </>
-            }
-          >
-            <dt {...stylex.attrs(s.key)}>Closes</dt>
-            <dd {...unitAttrs("linked", held.unitCue("linked"), held.unitTint("linked"), s.value)}>
-              <Linked items={d().closes} search={props.search} empty="Nothing" perf="closes" />
-            </dd>
-          </Show>
-        </dl>
-        {/* Units of their own (#110): an empty one keeps a spot of no height, where a first item
-            is cued and opens. */}
-        <HeldUnit unit="blocks" cue={held.unitCue("blocks")} tint={held.unitTint("blocks")}>
-          <Blocks d={d()} search={props.search} write={allows(d(), "relationships")} />
-        </HeldUnit>
-        <HeldUnit unit="relates" cue={held.unitCue("relates")} tint={held.unitTint("relates")}>
-          <RelatesTo d={d()} search={props.search} write={allows(d(), "relationships")} />
-        </HeldUnit>
-        {/* The body is a post like each comment: on its tint, its byline inside. */}
-        <div {...stylex.attrs(s.bodySlot)} data-body-slot>
-          <div {...stylex.attrs(s.post)}>
-            <div {...stylex.attrs(s.postHead)} data-k="byline">
-              <Byline author={d().author}>
-                opened <Ago at={d().created_at} /> · {d().comment_total} {d().comment_total === 1 ? "comment" : "comments"}
-                <Dynamic component={overlay()?.EditNote} issue={d().id} field="body" at={at()} />
-              </Byline>
-              <Show when={d().kind === "issue" && !editing("body")}>
-                <button
-                  type="button"
-                  {...stylex.attrs(s.edit, s.editOnPost, !allows(d(), "edit") && hide.withheld)}
-                  data-perf="edit-body"
-                  {...withheld(!allows(d(), "edit"))}
-                  disabled={!allows(d(), "edit") || saving("body")}
-                  onClick={editBody}
-                  aria-label="Edit the description"
-                >
-                  Edit
-                </button>
-              </Show>
-            </div>
-            <Show
-              when={editing("body")}
-              fallback={
-                <Show
-                  when={!diffing()}
-                  fallback={
-                    <div {...stylex.attrs(s.text)}>
-                      <Errored fallback={(err, reset) => <ChunkFailure error={err()} reset={reset} what="diff" />}>
-                        <Loading fallback={<span {...stylex.attrs(s.postMuted)} aria-busy="true">Loading…</span>}>
-                          <BodyDiff
-                            id={d().id}
-                            body={d().body}
-                            digest={d().body_digest}
-                            links={(h) => links(d(), mergeRefs(h.refs, d().refs), { ...h.media, ...d().media }, props.search)}
-                          />
-                        </Loading>
-                      </Errored>
-                    </div>
-                  }
-                >
-                  {description(true)}
-                </Show>
-              }
-            >
-              <div {...stylex.attrs(s.text)}>
-                <Errored fallback={(err, reset) => <ChunkFailure error={err()} reset={reset} what="editor" />}>
-                  <Loading fallback={<span {...stylex.attrs(s.postMuted)} aria-busy="true">Loading…</span>}>
-                    <BodyEditor raw={props.d} d={d()} done={backToIssue} />
-                  </Loading>
-                </Errored>
-              </div>
-            </Show>
-          </div>
-        </div>
-        <Show when={!d().pr}>
-          <HeldUnit unit="subs" cue={held.unitCue("subs")} tint={held.unitTint("subs")}>
-            <SubIssues d={d()} search={props.search} write={allows(d(), "relationships")} />
-          </HeldUnit>
-        </Show>
-        <h3 {...stylex.attrs(s.section)} data-k="comments-head">
-          Comments{" "}
-          <span {...stylex.attrs(s.muted, s.count)} data-perf="comment-total">
-            {d().comment_total}
-          </span>
-          <CommentOrderSwitch order={d().comment_order} resort={props.resort} />
-          <Show when={d().pr}>
-            <ReviewsElsewhere href={githubUrl(d())} />
-          </Show>
-        </h3>
-        <div {...stylex.attrs(s.comments)} data-perf="comments" data-perf-loaded={d().comments.comments.length}>
-          <For each={d().comments.comments} keyed={(c) => c.id}>
-            {(c) => (
-              <>
-                <Show when={held.lineBefore(c().id)}>{(label) => <CueLine label={label()} inset />}</Show>
-                {/* The comment's gap is inside its slot: it opens and closes with it. */}
-                <div data-k={`c:${c().id}`} {...stylex.attrs(s.commentSlot)}>
-                  <CommentView
-                    c={c()}
-                    at={at()}
-                    links={links(d(), d().comments.refs, d().comments.media, props.search, c().id)}
-                    terms={terms("comments")}
-                    leaving={held.leaving(c().id)}
-                    arrived={held.arrived(c().id)}
-                  />
-                </div>
-              </>
-            )}
-          </For>
-          <Show when={held.lineBefore("end")}>{(label) => <CueLine label={label()} inset />}</Show>
-        </div>
-        <Show when={d().comments.next !== null}>
-          <p {...stylex.attrs(s.more)} aria-live="polite">
-            Loading more comments…
-          </p>
-        </Show>
-        </div>
-        </Show>
+        <Show when={!isPr()}>{conversation()}</Show>
         <StillImporting />
         <Show when={hasImages() && thread()}>
           <OfferImage scroller={scroller} />
@@ -1699,18 +1732,6 @@ function LostIssue(props: { error: Gone | NoAccess; search: string; id: number |
   );
 }
 
-/** A media query's match, kept current. */
-function media(query: string) {
-  const mq = window.matchMedia(query);
-  const [matches, setMatches] = createSignal(mq.matches);
-  onSettled(() => {
-    const on = () => setMatches(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  });
-  return matches;
-}
-
 function readWidth(): number | undefined {
   try {
     const v = Number(localStorage.getItem(WIDTH_KEY));
@@ -1757,24 +1778,25 @@ const s = stylex.create({
     flexShrink: 0,
     width,
   }),
-  stacked: {
+  whole: {
     flexBasis: 0,
-    flexGrow: 6,
-    borderTopColor: colors.line,
-    borderTopStyle: "solid",
-    borderTopWidth: 1,
+    flexGrow: 1,
   },
   loading: {
     flexGrow: 1,
   },
   scroller: {
     flexGrow: 1,
+    // On a page the focus is here unless it's on something in it: a ring round it all says nothing.
+    outlineStyle: { default: null, [media.pages]: "none" },
     overflowAnchor: "none",
     overflowY: "auto",
   },
   // The sticky bar's slot: stuck to the scroller's top, taking no room, so nothing moves as the
   // bar shows.
   stickySlot: {
+    // A page's own bar says it all.
+    display: { default: "block", [media.pages]: "none" },
     position: "sticky",
     zIndex: 3,
     height: 0,
@@ -1878,6 +1900,7 @@ const s = stylex.create({
     paddingInline: 16,
     alignItems: "center",
     display: "flex",
+    flexWrap: { default: "nowrap", [media.pages]: "wrap" },
     whiteSpace: "nowrap",
   },
   // A PR's row also holds the Analyse button, whose label gives way first (Analyse.tsx), and
@@ -1894,6 +1917,10 @@ const s = stylex.create({
     display: "flex",
     flexShrink: 0,
     marginInlineStart: "auto",
+  },
+  // A page closes by its own bar.
+  close: {
+    display: { default: "inline", [media.pages]: "none" },
   },
   // On a PR's row they may narrow, down to the row's width, so the Analyse button's label is
   // what gives way.
@@ -1927,6 +1954,7 @@ const s = stylex.create({
     backgroundColor: "transparent",
     color: colors.muted,
     cursor: "copy",
+    flexShrink: { default: 1, [media.pages]: 0 },
     fontFamily: fonts.mono,
     fontSize: 12,
     textOverflow: "ellipsis",
@@ -2070,10 +2098,6 @@ const s = stylex.create({
     alignItems: "center",
     display: "flex",
     justifyContent: "space-between",
-  },
-  // A PR's Discussion starts a little under its tabs.
-  discussion: {
-    paddingTop: 8,
   },
   props: {
     margin: 0,

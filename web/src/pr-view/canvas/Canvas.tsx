@@ -42,14 +42,14 @@
 // (`aria-expanded` false; true on an open frame, box or column), `aria-current` while selected; a
 // line is named by its ends.
 //
-// Touch (#186), at any width: width picks the layout, input picks the gestures. One finger drags
-// from anywhere, two pinch, zooming round the point between them. At 720 px and wider a tap is a
+// Touch (#186), in either layout: the window picks the layout, input picks the gestures. One finger drags
+// from anywhere, two pinch, zooming round the point between them. Beside its panel a tap is a
 // click and two taps within 350 ms a double-click; a long press shows the hover card (kept until
 // the next touch); and a tap among lines, which sit closer together than a finger is wide, asks
 // "which line?" with each one near it (one alone is picked). A trunk has no tap of its own: a
 // finger reaches it through the chooser, which lists the lines riding it near the tap. A pinch
 // that lifts one finger carries on as that finger's drag. iOS Safari's own pinch of the page
-// (`gesturestart`) is held off the drawing. Below 720 px the drawing is the phone's map
+// (`gesturestart`) is held off the drawing. On a page (../../pages.ts) the drawing is the phone's map
 // (phone/Map.tsx, `map`): no toolbar, cards or legend, its own controls over it, its taps the
 // phone's, and the phone places the view itself; lines are never tapped there. A finger on the
 // map doesn't focus it (its key hints would be a keyboard's); a mouse in a narrow window does,
@@ -137,6 +137,8 @@ export interface MapHooks {
   bind: (v: MapView | undefined) => void;
   /** A glide landed, about block `at`. */
   landed: (at: string | undefined) => void;
+  /** The middle of what shows of the drawing, on the viewport. */
+  middle: () => { x: number; y: number };
 }
 
 /** The drawing's view, as the phone moves it. */
@@ -484,7 +486,23 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     const z = clampZ(z1);
     setView({ x: px - ((px - v.x) * z) / v.z, y: py - ((py - v.y) * z) / v.z, z });
   };
+  /** Whether the reader moved the drawing (a drag, a pinch, the wheel, the zoom's keys and buttons). */
+  let moved = false;
+  /** The view that has point `p` of the drawing in the middle of what shows of it. */
+  const viewOn = (p: { x: number; y: number; z: number }): View => {
+    const at = middle();
+    return { x: at.x - p.x * p.z, y: at.y - p.y * p.z, z: p.z };
+  };
+  const middle = () => {
+    const s = untrack(size);
+    return map?.middle() ?? { x: s.w / 2, y: s.h / 2 };
+  };
+  onCleanup(() => {
+    const v = untrack(view), s = untrack(size), at = middle();
+    if (s.w >= 50 && s.h >= 50) c.leave({ x: (at.x - v.x) / v.z, y: (at.y - v.y) / v.z, z: v.z, moved });
+  });
   const zoomBy = (f: number) => {
+    moved = true;
     const s = untrack(size);
     zoomAt(s.w / 2, s.h / 2, untrack(view).z * f);
   };
@@ -493,6 +511,7 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     return clampZ(Math.min(1, (s.w - 2 * MARGIN) / Math.max(1, sc.width), (s.h - 2 * MARGIN) / Math.max(1, sc.height)));
   };
   const fit = () => {
+    moved = false;
     const sc = untrack(scene), s = untrack(size);
     const z = fitZ();
     setView({ x: Math.max(MARGIN, (s.w - sc.width * z) / 2), y: MARGIN, z });
@@ -511,6 +530,7 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
   let pendingFlight: ReturnType<typeof setTimeout> | undefined;
   /** The reader takes over (a drag, the wheel): the pan under way stops, and a flight waiting to start won't. */
   const takeOver = () => {
+    moved = true;
     clearTimeout(pendingFlight);
     stopTween();
   };
@@ -574,6 +594,12 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
     ([sc, s]) => {
       if (map || placed || s.w < 50 || s.h < 50 || !sc.items.size) return;
       placed = true;
+      const was = c.turned();
+      if (was) {
+        moved = was.moved;
+        setView(viewOn(was));
+        return;
+      }
       const z = clampZ(Math.max(START_Z, Math.min(1, (s.w - 2 * MARGIN) / Math.max(1, sc.width))));
       // Across, the changed column's left only when the drawing is wider than the viewport: when it
       // fits, the columns left of it (people) stay in view.
@@ -983,6 +1009,7 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
       if (pinch && fingers.size === 2) {
         const now = spread();
         const z = clampZ((pinch.v.z * now.d) / Math.max(1, pinch.d));
+        moved = true;
         // The drawing under the point between the fingers stays under it as they move.
         setView({ x: now.mx - ((pinch.mx - pinch.v.x) * z) / pinch.v.z, y: now.my - ((pinch.my - pinch.v.y) * z) / pinch.v.z, z });
         return;

@@ -77,7 +77,7 @@ import { standIn } from "./related";
 import { holdsText } from "./unsaved";
 import { Failure, reloadOnce } from "./Root";
 import { ChunkFailed } from "./router";
-import { colors } from "./tokens.stylex";
+import { colors, media } from "./tokens.stylex";
 import type { Look } from "./writes";
 
 /** The pickers, loaded the first time one opens, as the detail loads them. */
@@ -792,6 +792,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
+    display: { default: "inline", [media.pages]: "none" },
     fontSize: 12,
   },
   field: {

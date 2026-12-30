@@ -2,7 +2,7 @@
 // files scroll as ten do. The panel scrolls, not the list: it's one part of what's in it.
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, flush, For, onSettled, untrack, type Accessor, type Element } from "solid-js";
-import { detailBars } from "../layout.stylex";
+import { barsOver } from "../pages";
 import type { RowsView } from "./held";
 
 /** A row: what it is, whatever its place, and how tall. */
@@ -34,7 +34,7 @@ export function placeOf(was: readonly Row[], i: number, index: ReadonlyMap<strin
 /** How far past the view rows are built, and how much is before the first measure. */
 const AHEAD = 400;
 /** The panel's bars over the top of the view: the title's and the tabs'. */
-const BARS = detailBars.titleBar + detailBars.tabBar;
+const bars = () => untrack(() => barsOver(true));
 
 export function Rows<R extends Row>(props: {
   rows: readonly R[];
@@ -136,11 +136,11 @@ export function Rows<R extends Row>(props: {
     element,
     inView: () => {
       const v = untrack(view);
-      return untrack(() => ({ from: rowAt(v.top + BARS), to: rowAt(v.bottom) }));
+      return untrack(() => ({ from: rowAt(v.top + bars()), to: rowAt(v.bottom) }));
     },
     steady: (change) => {
       const v = untrack(view);
-      const i = untrack(() => rowAt(v.top + BARS));
+      const i = untrack(() => rowAt(v.top + bars()));
       const key = v.top > 0 ? untrack(() => props.rows[i]?.key) : undefined;
       const was = untrack(() => starts()[i]!);
       change();
@@ -157,7 +157,7 @@ export function Rows<R extends Row>(props: {
       if (i === undefined) return;
       const [y, end] = untrack(() => [starts()[i]!, starts()[i + 1]!]);
       const at = box.getBoundingClientRect().top - props.scroller.getBoundingClientRect().top;
-      const over = at + y - BARS;
+      const over = at + y - bars();
       const under = at + end - props.scroller.clientHeight;
       if (over < 0 || to === "start") props.scrollTo(props.scroller.scrollTop + over);
       else if (under > 0) props.scrollTo(props.scroller.scrollTop + under);

@@ -258,7 +258,7 @@ const s = stylex.create({
   label: { color: colors.muted, fontSize: 11.5, fontWeight: 600 },
   subLabel: { color: colors.muted, fontSize: 11 },
   // A phone's drawer (#186) is narrower than a group of pickers: it wraps there.
-  group: { gap: 8, alignItems: "center", display: "inline-flex", flexWrap: { default: "nowrap", [media.phone]: "wrap" }, maxWidth: "100%" },
+  group: { gap: 8, alignItems: "center", display: "inline-flex", flexWrap: { default: "nowrap", [media.pages]: "wrap" }, maxWidth: "100%" },
   select: {
     borderColor: colors.line,
     borderRadius: 6,

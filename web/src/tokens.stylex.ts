@@ -73,13 +73,16 @@ export const fonts = stylex.defineVars({
 });
 
 export const media = stylex.defineConsts({
-  /** Below 900 px of viewport the issue panel sits under the list instead of beside it. */
-  stacked: "@media (max-width: 899px)",
   /**
-   * Below 720 px of viewport the PR view is the phone's (#186): pr-view/View.tsx's `matchMedia`
-   * reads this same query, and on the view the app's header and key-hint bar give it the room.
+   * Pages (#261): the list, an issue, a PR and the PR view each cover the window. Below 900 px of
+   * viewport, or on a touch screen too short for two rows of things (a phone on its side).
+   * pages.ts's `matchMedia` reads this same query. (It says `pointer`, so a mouse's short window
+   * keeps the panels, and a phone's on-screen keyboard leaves the viewport's height as it is:
+   * index.html.)
    */
-  phone: "@media (max-width: 719.98px)",
+  pages: "@media (max-width: 899.98px), (max-height: 499.98px) and (pointer: coarse)",
+  /** A mouse, so likely a keyboard too: the key caps and the hint line show, whatever the layout. */
+  keys: "@media (hover: hover) and (pointer: fine)",
 });
 
 /**

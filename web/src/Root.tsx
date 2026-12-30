@@ -1,17 +1,20 @@
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettled, Show, untrack, type Element } from "solid-js";
-import { revalidate, useLocation } from "@solidjs/router";
+import { revalidate, useLocation, useNavigate } from "@solidjs/router";
 import { Dynamic } from "@solidjs/web";
 import { SessionEnded, forgetRemembered, getIssues, getMe, getTree, signIn, signInUrl } from "./api";
 import { isViewPath } from "./analysis";
-import { atOfPath, idAt } from "./at";
+import { atOfPath, atString, idAt } from "./at";
 import { FilterBar } from "./FilterBar";
 import { IssueList } from "./IssueList";
 import { Background } from "./WhileSyncing";
 import { stale } from "./account";
 import { loadAfresh, newBuildOnNavigate } from "./build";
 import { cantReach, connectLive, githubDown, reconnecting } from "./live";
+import { area, setCovered, touch } from "./keys";
+import { appBars } from "./layout.stylex";
 import { createNote, leaving, overlay } from "./overlay";
+import { closePage, pages, pageTitle, takeAfter } from "./pages";
 import { focusOf, modeOf } from "./query";
 import { ChunkFailed } from "./router";
 import { watchSelecting, wentTo } from "./selecting";
@@ -33,12 +36,13 @@ const AccountMenu = lazy(() => import("./AccountMenu"), { export: "AccountMenu" 
 
 /**
  * The app: a header over the list, with the open issue's panel (the route's content) beside the
- * list, or under it below 900 px; or, on a PR view's path, the PR view alone (the route's
- * content, full screen under the header, with no list: a cold load of the view fetches none). The root `Errored` sends a signed-out tab to sign in. The panel
- * has boundaries of its own, so while its code loads, or if that fails, the list carries on. The
- * bottom bar holds the status slot. On a PR view below 720 px (the phone's, #186) the header and
- * the bottom bar give the view the whole screen: it has its own top bar, and a phone has no keys
- * to hint. The tab's live stream opens with the app. One banner at a time shows under the header. Leaving on purpose (a sign-out or a switch) blanks the whole app
+ * list, or on a page of its own over it (`Page`, pages.ts); or, on a PR view's path, the PR view
+ * alone (the route's content, full screen under the header, with no list: a cold load of the view
+ * fetches none). The root `Errored` sends a signed-out tab to sign in. The panel has boundaries of
+ * its own, so while its code loads, or if that fails, the list carries on. The bottom bar holds
+ * the status slot. On the PR view's pages (the phone's, #186) the header gives the view its room,
+ * as it has its own top bar, and so does the bottom bar without a mouse: there are no keys to
+ * hint. The tab's live stream opens with the app. One banner at a time shows under the header. Leaving on purpose (a sign-out or a switch) blanks the whole app
  * first, header and banners included, so no frame of a page restored from the back-forward cache
  * shows the old account. Once beghu runs another build, the next navigation loads the document
  * afresh (build.ts).
@@ -61,25 +65,124 @@ export function Root(props: { children?: Element }) {
     },
   );
   const view = () => isViewPath(location.pathname);
+  const covers = createMemo(() => pages() && !view() && location.pathname !== "/issues");
+  /** Whether the status slot says something: without a mouse a page shows the bottom bar only then. */
+  const [says, setSays] = createSignal(false);
   return (
     <div aria-hidden={leaving() ? "true" : undefined} {...stylex.attrs(s.app, view() && s.appView, leaving() && s.blank)}>
       <Errored fallback={(err) => <RootFailure error={err()} />}>
-        <Header view={view()} />
-        <Banner />
+        <Header view={view()} covered={covers()} />
+        <Banner covered={covers()} />
         <main {...stylex.attrs(s.main)}>
           <Show when={!view()}>
-            <div {...stylex.attrs(s.listPane)} data-perf="list-pane">
+            <div {...stylex.attrs(s.listPane)} data-perf="list-pane" inert={covers()}>
               <List />
             </div>
           </Show>
-          <Errored fallback={(err, reset) => <PanelFailure error={err()} reset={reset} />}>
-            <Loading fallback={<div {...stylex.attrs(s.panelSlot)} aria-busy="true" />}>{props.children}</Loading>
-          </Errored>
+          <Page covers={covers()} says={says()}>
+            <Errored fallback={(err, reset) => <PanelFailure error={err()} reset={reset} />}>
+              <Loading fallback={<div {...stylex.attrs(s.panelSlot)} aria-busy="true" />}>{props.children}</Loading>
+            </Errored>
+          </Page>
         </main>
-        <StatusBar view={view()} />
+        <StatusBar view={view()} says={setSays} />
       </Errored>
     </div>
   );
+}
+
+/** What the bar over a page calls what isn't an issue or a PR, by path. */
+const PAGE_NAMES: Record<string, string> = { "/repos": "Synced repos", "/new": "New issue", "/prefs": "Preferences", "/cli/login": "Sign in the beghu CLI" };
+
+/**
+ * What the route shows: beside the list, as if this weren't there; or, with pages (pages.ts), over
+ * the app's header and list, under a bar that leads back to the list. The list stays laid out and
+ * scrolled under it, inert. It's here, not in the panel's code, so there's a way back while that
+ * code loads, or if it fails. Under a page's content is room for a bar of its own at its foot.
+ */
+function Page(props: { covers: boolean; says: boolean; children: Element }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const list = () => `/issues${location.search}`;
+  const close = () => untrack(() => closePage(list(), (to) => navigate(to, { scroll: false })));
+  let page!: HTMLDivElement;
+  // Nothing has the focus once what had it went, or is under the page.
+  const unfocused = () => document.activeElement === null || document.activeElement === document.body || document.activeElement === page;
+  createEffect(
+    () => ({ covers: props.covers, path: location.pathname }),
+    ({ covers, path }, was) => {
+      setCovered(covers);
+      // The keys work in the page (the issue's own detail takes the focus from it).
+      if (covers && !was?.covers && !page.contains(document.activeElement)) page.focus({ preventScroll: true });
+      if (!was?.covers || path !== "/issues") return;
+      // Closed: the focus is the row's of the issue it showed, if the list has it there.
+      const then = takeAfter();
+      if (then) return queueMicrotask(then);
+      const a = atOfPath(was.path);
+      const id = a && untrack(() => idAt(a));
+      if (id !== undefined && unfocused()) document.querySelector<HTMLElement>(`[data-perf="row"][data-id="${id}"]`)?.focus({ preventScroll: true });
+    },
+  );
+  const at = () => atOfPath(location.pathname);
+  const title = () => {
+    const a = at();
+    const t = pageTitle();
+    return a && t && t.at === atString(a).toLowerCase() ? t.title : undefined;
+  };
+  return (
+    <div
+      ref={page}
+      tabindex={props.covers ? -1 : undefined}
+      data-perf="page"
+      data-keys={props.covers ? "panel" : undefined}
+      {...stylex.attrs(props.covers ? s.page : s.beside)}
+      style={{ "--under": props.says ? "0px" : `-${appBars.foot}px` }}
+      onKeyDown={(e) => {
+        // Escape out of a text field leaves it; the next closes the page.
+        if (e.key !== "Escape" || e.defaultPrevented || !props.covers || area() !== "text") return;
+        e.preventDefault();
+        page.focus({ preventScroll: true });
+      }}
+    >
+      <Show when={props.covers}>
+        <Offer run={close} />
+        <div {...stylex.attrs(s.pageBar)} data-perf="page-bar">
+          <a
+            href={list()}
+            noscroll
+            {...stylex.attrs(s.pageBack)}
+            data-perf="page-back"
+            onClick={(e) => {
+              if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              close();
+            }}
+          >
+            ‹ Issues
+          </a>
+          <span {...stylex.attrs(s.pageTitle)} data-perf="page-title">
+            <Show when={at()} fallback={PAGE_NAMES[location.pathname]}>
+              {(a) => (
+                <>
+                  <span {...stylex.attrs(s.pageRef)}>
+                    {a().repo}#{a().number}
+                  </span>{" "}
+                  {title()}
+                </>
+              )}
+            </Show>
+          </span>
+        </div>
+      </Show>
+      {props.children}
+    </div>
+  );
+}
+
+/** Offers `toList` while a page is open: whatever the list offers, the page closes first. */
+function Offer(props: { run: () => void }) {
+  touch("toList", () => props.run());
+  return null;
 }
 
 /** Which banner shows: the first that holds, in the spec's order. */
@@ -92,11 +195,11 @@ function banner(): "switched" | "signed_out" | "sign_in_again" | "cant_reach" | 
  * another account (or signed out, or its account must sign in again), beghu can't be reached
  * (after 15 s), GitHub is unreachable. Each one disables Save and Send, and keeps any text.
  */
-function Banner() {
+function Banner(props: { covered: boolean }) {
   return (
     <Show when={banner()}>
       {(which) => (
-        <p role="alert" data-perf="banner" data-banner={which()} {...stylex.attrs(s.banner)}>
+        <p role="alert" data-perf="banner" data-banner={which()} {...stylex.attrs(s.banner, props.covered && s.bannerOver)}>
           <Show when={which() === "switched"}>
             This tab is on another account —{" "}
             <button type="button" {...stylex.attrs(s.link)} onClick={() => location.reload()}>
@@ -143,10 +246,18 @@ const Hints = lazy(
  * the import before the sync state. Its right side shows the quick keys for where the focus is
  * (Hints.tsx).
  */
-function StatusBar(props: { view: boolean }) {
+function StatusBar(props: { view: boolean; says: (says: boolean) => void }) {
+  let slot!: HTMLSpanElement;
+  onSettled(() => {
+    const look = () => props.says(slot.textContent !== "");
+    const watch = new MutationObserver(look);
+    watch.observe(slot, { childList: true, subtree: true, characterData: true });
+    look();
+    return () => watch.disconnect();
+  });
   return (
-    <footer {...stylex.attrs(s.bar, props.view && s.offOnPhone)} data-perf="app-footer">
-      <span role="status" data-perf="status" {...stylex.attrs(s.status)}>
+    <footer {...stylex.attrs(s.bar, props.view && s.offWithoutKeys)} data-perf="app-footer">
+      <span ref={slot} role="status" data-perf="status" {...stylex.attrs(s.status)}>
         <Show
           when={overlay()?.Status}
           fallback={
@@ -270,9 +381,9 @@ function PageNotice(props: { what: string; error: unknown; retry: () => void; ou
   );
 }
 
-function Header(props: { view: boolean }) {
+function Header(props: { view: boolean; covered: boolean }) {
   return (
-    <header {...stylex.attrs(s.header, props.view && s.offOnPhone)} data-perf="app-header">
+    <header {...stylex.attrs(s.header, props.view && s.offOnPages)} data-perf="app-header" inert={props.covered}>
       <span {...stylex.attrs(s.brand)}>beghu</span>
       <span {...stylex.attrs(s.spacer)} />
       <a href="/repos" {...stylex.attrs(s.headerLink)} data-perf="repos-link">
@@ -468,25 +579,30 @@ const s = stylex.create({
     paddingRight: "env(safe-area-inset-right)",
     paddingTop: "env(safe-area-inset-top)",
   },
-  // The phone's PR view reaches the screen's foot: its drawer keeps its own rows clear of it.
+  // The PR view's page reaches the screen's foot: its drawer keeps its own rows clear of it.
   appView: {
-    paddingBottom: { default: "env(safe-area-inset-bottom)", [media.phone]: 0 },
+    paddingBottom: { default: "env(safe-area-inset-bottom)", [media.pages]: 0 },
   },
-  // The header and the bottom bar on the PR view: not on a phone's, which has its own top bar.
-  offOnPhone: {
-    display: { default: "flex", [media.phone]: "none" },
+  // The header on the PR view: not on its page, which has its own top bar.
+  offOnPages: {
+    display: { default: "flex", [media.pages]: "none" },
+  },
+  // The bottom bar there: with a mouse, on a page too.
+  offWithoutKeys: {
+    display: { default: "flex", [media.pages]: { default: "none", [media.keys]: "flex" } },
   },
   header: {
     gap: 12,
     paddingInline: 14,
     alignItems: "center",
     backgroundColor: colors.bgRaised,
+    boxSizing: "border-box",
     display: "flex",
     flexShrink: 0,
     borderBottomColor: colors.line,
     borderBottomStyle: "solid",
     borderBottomWidth: 1,
-    height: 44,
+    height: appBars.header,
   },
   brand: {
     fontSize: 15,
@@ -521,6 +637,10 @@ const s = stylex.create({
     borderBottomStyle: "solid",
     borderBottomWidth: 1,
   },
+  // Over the app's header while a page covers that, so the page is under it.
+  bannerOver: {
+    order: -1,
+  },
   headerLink: {
     textDecoration: "none",
     color: {
@@ -530,12 +650,58 @@ const s = stylex.create({
   },
   main: {
     display: "flex",
-    flexDirection: {
-      [media.stacked]: "column",
-      default: "row",
-    },
     flexGrow: 1,
+    position: "relative",
     minHeight: 0,
+  },
+  beside: {
+    display: "contents",
+  },
+  // From the app's header down: to the bottom bar, or over it with no mouse and nothing to say.
+  page: {
+    backgroundColor: colors.bg,
+    display: "flex",
+    flexDirection: "column",
+    outlineStyle: "none",
+    position: "absolute",
+    zIndex: 40,
+    bottom: { default: "var(--under)", [media.keys]: 0 },
+    left: 0,
+    right: 0,
+    top: `calc(-1px * ${appBars.header})`,
+  },
+  pageBar: {
+    gap: 10,
+    paddingInline: 14,
+    alignItems: "center",
+    backgroundColor: colors.bgRaised,
+    boxSizing: "border-box",
+    display: "flex",
+    flexShrink: 0,
+    borderBottomColor: colors.line,
+    borderBottomStyle: "solid",
+    borderBottomWidth: 1,
+    height: appBars.page,
+  },
+  pageBack: {
+    paddingBlock: 12,
+    textDecoration: { default: "none", ":hover": "underline" },
+    color: colors.accent,
+    flexShrink: 0,
+    fontSize: 15,
+    fontWeight: 600,
+    whiteSpace: "nowrap",
+  },
+  pageTitle: {
+    overflow: "hidden",
+    fontWeight: 600,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    minWidth: 0,
+  },
+  pageRef: {
+    color: colors.muted,
+    fontWeight: 400,
   },
   listColumn: {
     display: "flex",
@@ -544,15 +710,11 @@ const s = stylex.create({
     minHeight: 0,
     minWidth: 0,
   },
-  // Beside the panel the list takes what the panel leaves; under 900 px it takes 40% to the
-  // panel's 60%.
+  // Beside the panel the list takes what the panel leaves.
   listPane: {
     display: "flex",
     flexBasis: 0,
-    flexGrow: {
-      [media.stacked]: 4,
-      default: 1,
-    },
+    flexGrow: 1,
     minHeight: 0,
     minWidth: 0,
   },
@@ -560,10 +722,7 @@ const s = stylex.create({
   panelSlot: {
     backgroundColor: colors.bg,
     flexBasis: 0,
-    flexGrow: {
-      [media.stacked]: 6,
-      default: 1,
-    },
+    flexGrow: 1,
     minHeight: 0,
     minWidth: 0,
   },
@@ -572,12 +731,13 @@ const s = stylex.create({
     paddingInline: 14,
     alignItems: "center",
     backgroundColor: colors.bgRaised,
+    boxSizing: "border-box",
     display: "flex",
     flexShrink: 0,
     borderTopColor: colors.line,
     borderTopStyle: "solid",
     borderTopWidth: 1,
-    height: 24,
+    height: appBars.foot,
   },
   // Keeps its width whatever the hints beside it are: a press on one of its buttons moves the focus
   // and so changes them, and the button has to stay under the pointer for the click.

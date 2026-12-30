@@ -14,7 +14,7 @@ import { onPush, writesPaused } from "./live";
 import type { PickableRepo } from "./bindings/PickableRepo";
 import type { RepoPicker } from "./bindings/RepoPicker";
 import { Failure } from "./Root";
-import { colors } from "./tokens.stylex";
+import { colors, media } from "./tokens.stylex";
 
 /** Every repo the account can see, whether it's synced, and where installing the App starts. */
 const getRepos = query(() => request<RepoPicker>("/api/repos"), "repos");
@@ -231,6 +231,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
+    display: { default: "inline", [media.pages]: "none" },
   },
   intro: {
     margin: 0,

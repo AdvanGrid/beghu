@@ -26,14 +26,15 @@
 // state here too (`order`), so it outlives Order's chunk; the drawing waits as it was while
 // Order is on.
 //
-// On a phone (#186, below 720 px) the fold plan's budget is 8 blocks, and the PR's scope draws
-// layout A folded to groups, never the PR's fold plan (nor when `unbacked`). Crossing 720 px (a
-// phone turned, a window resized) starts the canvas afresh for the scope only while it's still at
-// its start for the width it was at; otherwise the reader's opens and folds are kept, a fold on
-// the plan it was drawn with (the mode's `budget`), and the phone's drawing at the PR stays
-// layout A. Both are in each entry's snapshot, not the URL. A drawing is kept under its scope's
-// key at the width it's now at (the PR's is the lens's on desktop, one below 720 px), whether
-// it crossed or was restored from an entry made at the other width.
+// On a phone (#186, a page: ../../pages.ts) the fold plan's budget is 8 blocks, and the PR's scope
+// draws layout A folded to groups, never the PR's fold plan (nor when `unbacked`). A window that
+// crosses from one layout to the other starts the canvas afresh for the scope only while it's
+// still at its start for the layout it was in, and the reader hasn't moved it; otherwise the
+// reader's opens and folds are kept, a fold on the plan it was drawn with (the mode's `budget`),
+// and the phone's drawing at the PR stays layout A. Both are in each entry's snapshot, not the
+// URL. A drawing is kept under its scope's key in the layout it's now in (the PR's is the lens's
+// on desktop, the phone's one), whether it crossed or was restored from an entry made in the
+// other. What was in the middle of the map stays there too, as large (`leave`, `turned`).
 //
 // Show it (a newer analysis) rebases the drawing onto it: under the fold, the new analysis's plan
 // for the scope, with the reader's own opens and closes of the old plan, and the parts a pick
@@ -67,7 +68,7 @@ export interface Glide {
 
 /**
  * What the canvas draws: a place's fold (its `budget` the plan's when it isn't the width's: a fold
- * kept across 720 px), layout A (the code view), or the phone's drawing of the PR's scope, layout
+ * kept across the layouts), layout A (the code view), or the phone's drawing of the PR's scope, layout
  * A folded to groups (`groups`).
  */
 export type Mode = { kind: "fold"; place: Place; budget?: number } | { kind: "code" } | { kind: "groups" };
@@ -114,12 +115,24 @@ export interface CanvasStore {
   model: Accessor<Model>;
   /** The order of actions' own working state (order/state.ts): the Order tab's. */
   order: OrderState;
-  /** Whether the view is the phone's (below 720 px). */
+  /** Whether the view is the phone's: a page. */
   phone: Accessor<boolean>;
+  /** The drawing goes, from where it was: the window may be crossing into the other layout. */
+  leave: (at: Middle | undefined) => void;
+  /** Where the drawing in this one's place in the other layout was, once: this one starts there. */
+  turned: () => Middle | undefined;
   /** What the canvas draws now, for the history entry being left. */
   snapshot: () => Snapshot;
   /** Back (or Forward) to a history entry, gliding there; the focus it was taken with is the URL's. Never an entry of its own. */
   restore: (s: Snapshot) => void;
+}
+
+/** The point of the drawing in the middle of what shows of it, how large it's drawn, and whether the reader moved it there. */
+export interface Middle {
+  x: number;
+  y: number;
+  z: number;
+  moved: boolean;
 }
 
 /** The canvas as a history entry left it: the drawing, the scope and lens it was kept under, and the analysis it was of. */
@@ -212,7 +225,7 @@ function keyOf(sc: Scope, lens: string, phone: boolean): string {
   return `${sc.kind === "purpose" ? `purpose\u0000${sc.id}` : sc.kind}\u0000${lens}`;
 }
 
-/** Key `key` at the width `phone` says: the PR's is the lens's on desktop, the phone's one drawing below 720 px (a snapshot taken at the other width). */
+/** Key `key` in the layout `phone` says: the PR's is the lens's on desktop, one on the phone (a snapshot taken in the other). */
 function keyAt(key: string, lens: string, phone: boolean): string {
   if (!key.startsWith("pr\u0000")) return key;
   return phone ? "pr\u0000groups" : key.endsWith("\u0000groups") ? `pr\u0000${lens}` : key;
@@ -376,16 +389,22 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
     if (was === "open") untrack(() => store.openTo(nav.sel(), false));
   });
 
-  // Across 720 px: a canvas still at its start for the width it was at starts afresh for the
-  // scope, as a link would open it at this one. Otherwise the reader's place is kept: its opens
-  // and folds, and a fold the plan it was drawn with, kept under the key of the width it's now at
-  // (the PR's is the lens's on desktop, the phone's one drawing below 720 px).
+  /** Where the drawing that just went was, and the one the drawing in its place in the other layout takes. */
+  let place: Middle | undefined;
+  let turned: Middle | undefined;
+
+  // The window crossed into the other layout: a canvas still at its start for the one it was in,
+  // and where it started, starts afresh for the scope, as a link would open it here. Otherwise the
+  // reader's place is kept: its opens and folds, and a fold the plan it was drawn with, kept under
+  // the key of the layout it's now in (the PR's is the lens's on desktop, one on the phone).
   createEffect(phone, (on, was) => {
     if (was === undefined || on === was) return;
     untrack(() => {
       const d = now();
       const sc = nav.scope(), key = keyOf(sc, settings().lens, on);
-      if (isStart(d, was)) {
+      turned = place;
+      if (isStart(d, was) && !turned?.moved) {
+        turned = undefined;
         const md = modeOf(sc, on);
         draw({ mode: md, state: startState(md, on), key }, undefined, "open");
         return;
@@ -532,6 +551,16 @@ export function createCanvasStore(nav: Nav, phone: Accessor<boolean> = () => fal
       }
     },
     phone,
+    leave(at) {
+      place = at;
+      // Only for a drawing in this one's place now: not for one a tab brings later.
+      queueMicrotask(() => (place = undefined));
+    },
+    turned() {
+      const t = turned;
+      turned = undefined;
+      return t;
+    },
     snapshot: () => {
       const d = now();
       return { mode: d.mode, state: d.state, key: d.key, graph: d.graph };

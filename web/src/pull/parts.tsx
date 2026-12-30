@@ -9,7 +9,7 @@ import type { ShownDetail } from "../overlay";
 import { keymap, type Action } from "../keys";
 import { showBinding } from "../keyNames";
 import { resetOnChange } from "../Root";
-import { colors, fonts } from "../tokens.stylex";
+import { colors, fonts, media } from "../tokens.stylex";
 
 export const many = (n: number, one: string) => `${n.toLocaleString("en")} ${one}${n === 1 ? "" : "s"}`;
 
@@ -162,7 +162,7 @@ const s = stylex.create({
     borderWidth: 1,
     paddingInline: 4,
     color: colors.muted,
-    display: "inline-block",
+    display: { default: "none", [media.keys]: "inline-block" },
     fontFamily: fonts.mono,
     fontSize: 10.5,
     fontWeight: 500,
@@ -175,7 +175,8 @@ const s = stylex.create({
     overflow: "hidden",
     flexBasis: "34%",
     flexGrow: 0,
-    flexShrink: 0,
+    // On a phone there isn't always room for the counts beside it.
+    flexShrink: { default: 0, [media.pages]: 1 },
     fontFamily: fonts.mono,
     fontSize: 12,
     textOverflow: "ellipsis",
@@ -186,7 +187,7 @@ const s = stylex.create({
     flexBasis: 0,
     flexGrow: 1,
     height: 6,
-    minWidth: 20,
+    minWidth: { default: 20, [media.pages]: 0 },
   },
   fill: {
     borderRadius: 3,
