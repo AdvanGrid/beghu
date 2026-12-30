@@ -898,6 +898,25 @@ async fn a_selection_finds_the_push_no_webhook_told_of() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_sweep_brings_the_push_no_webhook_told_of() {
+    let s = start_with(|c| {
+        ahead(c);
+        c.reconcile.tick = Duration::from_millis(100);
+        c.reconcile.probe_every = Duration::from_millis(300);
+        c.reconcile.webhook_grace = Duration::ZERO;
+    })
+    .await;
+    let b = tomsj(&s).await;
+    let pr = open_prs(&s, &b, "repo:acme/web").await.remove(0);
+    until_read(&s, &b, &pr).await;
+    s.fake("POST", "/faults/webhooks", json!({ "drop": 1 }))
+        .await;
+    let head = push(&s, &pr, json!({})).await["head"].clone();
+    let ready = |p: &Value| p["head"] == head && p["updating"].is_null();
+    until_section(&s, &b, &pr, "the push", ready).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_a_pr_can_be_selected() {
     let s = start_with(|_| {}).await;
     let b = tomsj(&s).await;

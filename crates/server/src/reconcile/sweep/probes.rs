@@ -2,6 +2,7 @@
 //! conditional on its last ETag.
 
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 impl Sweeper {
     /// The `since` probes of the repo's issues and PRs, then of its comments.
@@ -193,6 +194,8 @@ impl Sweeper {
             .filter(|i| self.overdue(i.updated))
             .map(|i| i.id)
             .collect();
+        let pulls: HashSet<i64> = prs.iter().map(|p| p.id).collect();
+        let pulls_changed = AtomicBool::new(false);
         let data = Arc::new((data, closes));
         let (repo, installation) = (t.id, self.installation);
         let missed = self
@@ -225,9 +228,26 @@ impl Sweeper {
                     }
                     Ok(changed)
                 },
-                |ids| ids.iter().any(|id| overdue.contains(id)),
+                |ids| {
+                    if ids.iter().any(|id| pulls.contains(id)) {
+                        pulls_changed.store(true, Relaxed);
+                    }
+                    ids.iter().any(|id| overdue.contains(id))
+                },
             )
             .await?;
+        if pulls_changed.load(Relaxed) {
+            // The repo store follows, as after the read-back a webhook would have made: at once if
+            // the webhook is missed, else once it has had its time.
+            let wait = match missed.is_empty() {
+                true => self.reconcile().cfg().webhook_grace,
+                false => Duration::ZERO,
+            };
+            self.app.spawn(move |app| async move {
+                tokio::time::sleep(wait).await;
+                crate::repo_store::catch_up(&app, repo).await;
+            });
+        }
         Ok(missed)
     }
 
