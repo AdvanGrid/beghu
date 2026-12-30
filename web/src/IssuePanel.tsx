@@ -298,6 +298,15 @@ type Spot = { comment?: number; offset: number };
 const spots = new Map<number, Spot>();
 const SPOTS = 100;
 
+/** Diff turned on: the description's post comes into view, its top just under the panel's bars. */
+const bodyIntoView = (scroller: HTMLElement) =>
+  requestAnimationFrame(() => {
+    const post = scroller.querySelector('[data-body-slot]');
+    if (!post) return;
+    const bars = parseFloat(getComputedStyle(scroller).getPropertyValue("--detail-bars"));
+    scroller.scrollTo({ top: scroller.scrollTop + post.getBoundingClientRect().top - scroller.getBoundingClientRect().top - bars });
+  });
+
 /** Where `scroller` is: the first comment reaching into the view, or pixels when the view starts above the comments. */
 function spotOf(scroller: HTMLElement): Spot {
   const top = scroller.getBoundingClientRect().top;
@@ -597,9 +606,10 @@ function Detail(props: { at: string; search: string }) {
     back = spots.get(detail.id);
     seeking = back === undefined;
     if (wanted === "body") {
-      // Diff mode turned on brings the description into view itself (Body).
+      // Diff mode, turned on from another tab.
       back = undefined;
       seeking = false;
+      bodyIntoView(scroller);
     } else if (wanted && atString(atOfPath(wanted.path) ?? detail).toLowerCase() === atString(detail).toLowerCase()) {
       back = { comment: wanted.comment, offset: 0 };
       seeking = false;
@@ -816,14 +826,6 @@ function Body(props: {
   const backToIssue = () => scroller.focus();
   // Diff compares confirmed versions only: not while the tab's own body edit is on its way.
   const diffWhy = () => (d().typedBody === undefined ? undefined : "The description's edit is still on its way");
-  // Turning Diff on brings the body's post into view: its top just under the sticky title bar.
-  let bodySlot!: HTMLDivElement;
-  const bars = () => detailBars.titleBar + (untrack(isPr) ? detailBars.tabBar : 0);
-  const showBody = () =>
-    requestAnimationFrame(() => {
-      const off = bodySlot.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-      scroller.scrollTo({ top: scroller.scrollTop + off - bars() });
-    });
   const toggleDiff = () => {
     if (untrack(diffWhy) !== undefined) return;
     // Diff is in Discussion: from another tab it's there, and on.
@@ -831,7 +833,7 @@ function Body(props: {
     if (away) openDiscussionAt("body");
     const on = away || !untrack(diffing);
     setDiffing(on);
-    if (on) showBody();
+    if (on && !away) bodyIntoView(scroller);
   };
   touch("diff", toggleDiff, diffWhy);
   const byline = () => (
@@ -840,8 +842,8 @@ function Body(props: {
     </Byline>
   );
   /** The description as it reads: in its post, and on a PR's Brief. */
-  const description = () => (
-    <div data-perf="body">
+  const description = (inPost: boolean) => (
+    <div {...stylex.attrs(s.words, inPost && s.text)} data-perf="body">
       <Show when={d().typedBody === undefined} fallback={<div {...stylex.attrs(s.plain)}>{d().typedBody}</div>}>
         <Show
           when={d().body.length > 0}
@@ -1009,7 +1011,7 @@ function Body(props: {
                 intent={held.intent}
                 again={props.again}
                 by={byline}
-                description={description}
+                description={() => description(false)}
                 unit={(unit, children) => (
                   <HeldUnit unit={unit} cue={held.unitCue(unit)} tint={held.unitTint(unit)}>
                     {children}
@@ -1080,7 +1082,7 @@ function Body(props: {
           <RelatesTo d={d()} search={props.search} write={allows(d(), "relationships")} />
         </HeldUnit>
         {/* The body is a post like each comment: on its tint, its byline inside. */}
-        <div {...stylex.attrs(s.bodySlot)} ref={bodySlot}>
+        <div {...stylex.attrs(s.bodySlot)} data-body-slot>
           <div {...stylex.attrs(s.post)}>
             <div {...stylex.attrs(s.postHead)} data-k="byline">
               <Byline author={d().author}>
@@ -1121,7 +1123,7 @@ function Body(props: {
                     </div>
                   }
                 >
-                  <div {...stylex.attrs(s.text)}>{description()}</div>
+                  {description(true)}
                 </Show>
               }
             >
@@ -2164,6 +2166,9 @@ const s = stylex.create({
   // removed, moves nothing below the row.
   noLabels: {
     lineHeight: "20px",
+  },
+  words: {
+    overflowWrap: "anywhere",
   },
   text: {
     overflowWrap: "anywhere",
