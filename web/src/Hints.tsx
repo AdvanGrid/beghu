@@ -7,6 +7,7 @@ import { createSignal, For, Show } from "solid-js";
 import { area, available, deniedWhy, doesNow, keysIn, touch, type Action, type Area } from "./keys";
 import { showBinding } from "./keyNames";
 import { writesPaused } from "./live";
+import { pullTab, type PullTab } from "./selecting";
 import { colors, fonts } from "./tokens.stylex";
 
 /** What each touchpoint does, as the hint bar and the overlay say it. */
@@ -62,6 +63,18 @@ export const LABEL: Record<Action, string> = {
   toNewer: "Newer end: newer",
   nextChange: "Next change",
   previousChange: "Previous change",
+  prTab1: "PR's first tab: Brief",
+  prTab2: "PR's second tab: Files",
+  prTab3: "PR's third tab: Checks",
+  prTab4: "PR's fourth tab: Commits",
+  prTab5: "PR's fifth tab: Discussion",
+  filesTab: "Files",
+  checksTab: "Checks",
+  commitsTab: "Commits",
+  wholeDescription: "Whole description",
+  openOnGitHub: "Open on GitHub",
+  openFolder: "Open the folder or file",
+  allFolders: "All folders",
 };
 
 /** The keys that write: dimmed while writes are paused (a banner shows), as their buttons are. */
@@ -92,6 +105,18 @@ const QUICK: Record<"page" | "list" | "panel" | "composer" | "editor" | "lightbo
   text: ["focusFilter", "help"],
 };
 
+/** A PR's tabs by place: one hint for them all. */
+const TABS: Action[] = ["prTab1", "prTab2", "prTab3", "prTab4", "prTab5"];
+
+/** The panel's quick keys while it shows a PR, by its tab. */
+const PULL_QUICK: Record<PullTab, Action[]> = {
+  brief: ["next", "previous", "scrollDown", "scrollUp", "prTab1", "wholeDescription", "help"],
+  files: ["next", "previous", "scrollDown", "scrollUp", "openFolder", "allFolders", "help"],
+  checks: ["next", "previous", "scrollDown", "scrollUp", "help"],
+  commits: ["next", "previous", "scrollDown", "scrollUp", "help"],
+  discussion: QUICK.panel,
+};
+
 /** A widget's own keys: what the hint bar shows while it has the focus. */
 type Syntax = { syntax: string; does: string; off?: string };
 
@@ -114,11 +139,21 @@ const PICKER: Syntax[] = [
 
 /**
  * The overlay's sections: the actions in each, or a widget's own keys, with the areas each is
- * about (the first decides which keys show). The one for where the focus was comes first.
+ * about (the first decides which keys show). The one for where the focus was comes first, a PR's
+ * (`pull`) before an issue's while the panel shows a PR. `only`: the keys are the section's only while its
+ * `action` is on offer, and what they do then.
  */
-const SECTIONS: { name: string; areas: Area[]; actions: Action[]; own?: Syntax[] }[] = [
+const SECTIONS: { name: string; areas: Area[]; actions: Action[]; own?: Syntax[]; pull?: true; only?: { action: Action; does: Partial<Record<Action, string>> } }[] = [
   { name: "List", areas: ["list", "page"], actions: ["next", "previous", "scrollDown", "scrollUp", "first", "last", "collapse", "expand", "openIssue", "create", "toggleMode", "focusIssue"] },
   { name: "Issue", areas: ["panel"], actions: ["scrollDown", "scrollUp", "labels", "assignees", "milestone", "blockedBy", "blocking", "relatesTo", "comment", "editTitle", "closeReopen", "imageOpen", "toList"] },
+  { name: "PR", pull: true, areas: ["panel"], actions: [...TABS, "filesTab", "checksTab", "commitsTab", "wholeDescription", "openOnGitHub"] },
+  {
+    name: "PR's files",
+    pull: true,
+    areas: ["panel"],
+    actions: ["scrollDown", "scrollUp", "openFolder", "allFolders"],
+    only: { action: "allFolders", does: { scrollDown: "Next folder or file", scrollUp: "Previous folder or file" } },
+  },
   { name: "Diff", areas: ["panel"], actions: ["diff", "fromOlder", "fromNewer", "toOlder", "toNewer", "nextChange", "previousChange"] },
   { name: "Image", areas: ["lightbox"], actions: ["imageClose"] },
   { name: "PR view's canvas", areas: ["canvas"], actions: ["partLeft", "partRight", "partUp", "partDown", "nextLine", "previousLine", "nextStep", "previousStep", "openFold", "outLevel", "zoomIn", "zoomOut", "zoomReset", "zoomFit", "canvasEscape"] },
@@ -133,6 +168,13 @@ function keysOf(action: Action, where: Area): string[] {
   return keysIn(action, where).map(showBinding);
 }
 
+/** A PR's tab keys in one: "1–5", or each tab's while they aren't digits in a row. */
+function tabKeys(where: Area): string {
+  const keys = TABS.map((a) => keysOf(a, where)[0] ?? "");
+  const row = keys.every((k, i) => /^\d$/.test(k) && Number(k) === Number(keys[0]) + i);
+  return row ? `${keys[0]}–${keys.at(-1)}` : keys.filter(Boolean).join(" ");
+}
+
 /**
  * The hint bar's right side, beside the status slot: the quick keys for where the focus is, those
  * on offer (a PR's panel offers no write keys); the search syntax in the filter box; a picker's
@@ -140,13 +182,15 @@ function keysOf(action: Action, where: Area): string[] {
  */
 export function Hints() {
   const offered = (where: Area, actions: Action[]): Syntax[] =>
-    actions.filter((x) => available(x) && keysOf(x, where).length > 0).map((x) => ({ syntax: keysOf(x, where).join(" "), does: doesNow(x) ?? LABEL[x], off: off(x) }));
+    actions
+      .filter((x) => available(x) && keysOf(x, where).length > 0)
+      .map((x) => (x === "prTab1" ? { syntax: tabKeys(where), does: "Tabs" } : { syntax: keysOf(x, where).join(" "), does: doesNow(x) ?? LABEL[x], off: off(x) }));
   const quick = (): Syntax[] => {
     const a = area();
     if (a === "filter") return SEARCH;
     if (a === "picker") return [...PICKER, ...offered(a, ["help"])];
     if (a === "help") return [{ syntax: "Esc", does: "Close" }];
-    return offered(a, QUICK[a]);
+    return offered(a, a === "panel" && available("prTab1") ? PULL_QUICK[pullTab()] : QUICK[a]);
   };
   return (
     <>
@@ -172,7 +216,8 @@ function Help() {
   let dialog!: HTMLDialogElement;
   let from: Area = "page";
   let back: HTMLElement | null = null;
-  const order = () => [...SECTIONS].sort((a, b) => Number(b.areas.includes(from)) - Number(a.areas.includes(from)));
+  const rank = (sec: (typeof SECTIONS)[number]) => (sec.areas.includes(from) ? 2 : 0) + (sec.pull && available("prTab1") ? 1 : 0);
+  const order = () => [...SECTIONS].sort((a, b) => rank(b) - rank(a));
   const [shown, setShown] = createSignal(false);
   touch("help", () => {
     if (dialog.open) return;
@@ -219,11 +264,11 @@ function Help() {
                       // and writes are paused.
                       const denied = () => deniedWhy(a);
                       const why = () =>
-                        !available(a) ? "Nothing here offers this" : (denied() ?? (keysIn(a, from).length === 0 ? "Not with the focus where it was" : paused(a)));
+                        !available(a) || (sec.only && !available(sec.only.action)) ? "Nothing here offers this" : (denied() ?? (keysIn(a, from).length === 0 ? "Not with the focus where it was" : paused(a)));
                       const off = () => why() !== undefined;
                       return (
                         <tr aria-disabled={off() ? "true" : undefined} title={why()} {...stylex.attrs(off() && s.off)}>
-                          <td {...stylex.attrs(s.does)}>{doesNow(a) ?? LABEL[a]}</td>
+                          <td {...stylex.attrs(s.does)}>{sec.only?.does[a] ?? doesNow(a) ?? LABEL[a]}</td>
                           <td {...stylex.attrs(s.keys)}>
                             <Show when={keys().length > 0} fallback={<span {...stylex.attrs(s.unbound)}>unbound</span>}>
                               <span {...stylex.attrs(s.chord)}>

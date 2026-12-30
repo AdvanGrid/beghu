@@ -70,6 +70,18 @@ UPDATE preferences SET
   key_to_newer = CASE :action WHEN 'toNewer' THEN :binding ELSE key_to_newer END,
   key_next_change = CASE :action WHEN 'nextChange' THEN :binding ELSE key_next_change END,
   key_previous_change = CASE :action WHEN 'previousChange' THEN :binding ELSE key_previous_change END,
+  key_pr_tab_1 = CASE :action WHEN 'prTab1' THEN :binding ELSE key_pr_tab_1 END,
+  key_pr_tab_2 = CASE :action WHEN 'prTab2' THEN :binding ELSE key_pr_tab_2 END,
+  key_pr_tab_3 = CASE :action WHEN 'prTab3' THEN :binding ELSE key_pr_tab_3 END,
+  key_pr_tab_4 = CASE :action WHEN 'prTab4' THEN :binding ELSE key_pr_tab_4 END,
+  key_pr_tab_5 = CASE :action WHEN 'prTab5' THEN :binding ELSE key_pr_tab_5 END,
+  key_files_tab = CASE :action WHEN 'filesTab' THEN :binding ELSE key_files_tab END,
+  key_checks_tab = CASE :action WHEN 'checksTab' THEN :binding ELSE key_checks_tab END,
+  key_commits_tab = CASE :action WHEN 'commitsTab' THEN :binding ELSE key_commits_tab END,
+  key_whole_description = CASE :action WHEN 'wholeDescription' THEN :binding ELSE key_whole_description END,
+  key_open_on_github = CASE :action WHEN 'openOnGitHub' THEN :binding ELSE key_open_on_github END,
+  key_open_folder = CASE :action WHEN 'openFolder' THEN :binding ELSE key_open_folder END,
+  key_all_folders = CASE :action WHEN 'allFolders' THEN :binding ELSE key_all_folders END,
   key_help = CASE :action WHEN 'help' THEN :binding ELSE key_help END
 WHERE github_user_id = :github_user_id AND :action IN ('next', 'previous', 'first', 'last',
   'openIssue', 'toList', 'focusFilter', 'create', 'toggleMode', 'focusIssue', 'collapse', 'expand', 'labels', 'assignees',
@@ -77,7 +89,8 @@ WHERE github_user_id = :github_user_id AND :action IN ('next', 'previous', 'firs
   'imageOpen', 'imageClose', 'scrollDown', 'scrollUp', 'zoomIn', 'zoomOut', 'zoomReset', 'zoomFit', 'outLevel',
   'canvasEscape', 'openFold', 'partLeft', 'partRight', 'partUp', 'partDown', 'nextLine', 'previousLine',
   'nextStep', 'previousStep', 'help', 'diff', 'fromOlder', 'fromNewer', 'toOlder', 'toNewer', 'nextChange',
-  'previousChange');
+  'previousChange', 'prTab1', 'prTab2', 'prTab3', 'prTab4', 'prTab5', 'filesTab', 'checksTab',
+  'commitsTab', 'wholeDescription', 'openOnGitHub', 'openFolder', 'allFolders');
 
 -- The account's own bindings, by action (as the web app names it): only those it set, '' for
 -- one it left unbound. An action not listed has the preset's.
@@ -133,7 +146,19 @@ UNION ALL SELECT 'fromNewer' AS "action!: String", key_from_newer AS "binding!" 
 UNION ALL SELECT 'toOlder' AS "action!: String", key_to_older AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_to_older IS NOT NULL
 UNION ALL SELECT 'toNewer' AS "action!: String", key_to_newer AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_to_newer IS NOT NULL
 UNION ALL SELECT 'nextChange' AS "action!: String", key_next_change AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_next_change IS NOT NULL
-UNION ALL SELECT 'previousChange' AS "action!: String", key_previous_change AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_previous_change IS NOT NULL;
+UNION ALL SELECT 'previousChange' AS "action!: String", key_previous_change AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_previous_change IS NOT NULL
+UNION ALL SELECT 'prTab1' AS "action!: String", key_pr_tab_1 AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_pr_tab_1 IS NOT NULL
+UNION ALL SELECT 'prTab2' AS "action!: String", key_pr_tab_2 AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_pr_tab_2 IS NOT NULL
+UNION ALL SELECT 'prTab3' AS "action!: String", key_pr_tab_3 AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_pr_tab_3 IS NOT NULL
+UNION ALL SELECT 'prTab4' AS "action!: String", key_pr_tab_4 AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_pr_tab_4 IS NOT NULL
+UNION ALL SELECT 'prTab5' AS "action!: String", key_pr_tab_5 AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_pr_tab_5 IS NOT NULL
+UNION ALL SELECT 'filesTab' AS "action!: String", key_files_tab AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_files_tab IS NOT NULL
+UNION ALL SELECT 'checksTab' AS "action!: String", key_checks_tab AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_checks_tab IS NOT NULL
+UNION ALL SELECT 'commitsTab' AS "action!: String", key_commits_tab AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_commits_tab IS NOT NULL
+UNION ALL SELECT 'wholeDescription' AS "action!: String", key_whole_description AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_whole_description IS NOT NULL
+UNION ALL SELECT 'openOnGitHub' AS "action!: String", key_open_on_github AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_open_on_github IS NOT NULL
+UNION ALL SELECT 'openFolder' AS "action!: String", key_open_folder AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_open_folder IS NOT NULL
+UNION ALL SELECT 'allFolders' AS "action!: String", key_all_folders AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_all_folders IS NOT NULL;
 
 -- Disconnect: the account's preferences go.
 -- name: delete_preferences :exec

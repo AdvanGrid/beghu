@@ -106,6 +106,18 @@ actions! {
     ToNewer = "toNewer",
     NextChange = "nextChange",
     PreviousChange = "previousChange",
+    PrTab1 = "prTab1",
+    PrTab2 = "prTab2",
+    PrTab3 = "prTab3",
+    PrTab4 = "prTab4",
+    PrTab5 = "prTab5",
+    FilesTab = "filesTab",
+    ChecksTab = "checksTab",
+    CommitsTab = "commitsTab",
+    WholeDescription = "wholeDescription",
+    OpenOnGitHub = "openOnGitHub",
+    OpenFolder = "openFolder",
+    AllFolders = "allFolders",
 }
 
 /// An account's own bindings, by action: each action's bindings, one per line, `""` for one left

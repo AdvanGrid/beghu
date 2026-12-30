@@ -225,8 +225,8 @@ test("a sequence under way finishes on the keymap it started on, then the new on
   const other = await tab(context);
   const [first, second] = [await rowId(other, 0), await rowId(other, 1)];
   let heard = rereadsMe(other);
-  await record(setup, "Next issue", "g", "j");
-  await expect(keysOf(setup, "next")).toHaveText("g j");
+  await record(setup, "Next issue", "q", "j");
+  await expect(keysOf(setup, "next")).toHaveText("q j");
   await heard;
 
   // The keymap changes while the other tab is in the middle of the sequence: its read of the new
@@ -244,7 +244,7 @@ test("a sequence under way finishes on the keymap it started on, then the new on
   await record(setup, "Next issue", "y");
   await expect(keysOf(setup, "next")).toHaveText("y");
   await asking;
-  await other.keyboard.press("g");
+  await other.keyboard.press("q");
   release();
   await heard;
   await other.unroute("**/api/me");
@@ -254,7 +254,7 @@ test("a sequence under way finishes on the keymap it started on, then the new on
   // From then on, the new map.
   await other.keyboard.press("y");
   await expect(detail(other)).toHaveAttribute("data-id", String(second));
-  await other.keyboard.press("g");
+  await other.keyboard.press("q");
   await other.keyboard.press("j");
   await expect(other).toHaveURL(new RegExp(`${urlRe(await whereIs(other, second))}$`));
 });
@@ -325,9 +325,9 @@ test("leaving the recorder after a sequence's first key drops that key, and anot
   const recorderOf = (action: string) => prefs(setup).locator(`[data-perf="key-row"][data-action="${action}"] [data-perf="recorder"]`);
   await prefs(setup).getByRole("button", { name: "Change Next issue", exact: true }).click();
   await expect(recorderOf("next")).toBeFocused();
-  await setup.keyboard.press("g");
+  await setup.keyboard.press("q");
   await expect(keysOf(setup, "next")).toContainText("…");
-  // Another row's Change, while `g` waits for a second key.
+  // Another row's Change, while `q` waits for a second key.
   await prefs(setup).getByRole("button", { name: "Change Previous issue", exact: true }).click();
   await expect(recorderOf("previous")).toBeFocused();
   // Past the moment a second key would have had: nothing was stored, and the new recording waits.
@@ -344,13 +344,13 @@ test("leaving the recorder after a sequence's first key drops that key, and anot
 
 test("a key two actions have is refused, naming both, and nothing changes", async ({ context }) => {
   const setup = await tab(context, "/prefs");
-  await record(setup, "Next issue", "g", "i");
-  await record(setup, "Previous issue", "g", "p");
-  // `g` alone is in the way of both sequences.
-  await record(setup, "Into the issue", "g");
-  await expect(prefs(setup).locator('[data-perf="key-refused"]')).toHaveText("g can't be bound: Next issue and Previous issue have it; change one of them first.");
-  await expect(keysOf(setup, "next")).toHaveText("g i");
-  await expect(keysOf(setup, "previous")).toHaveText("g p");
+  await record(setup, "Next issue", "q", "i");
+  await record(setup, "Previous issue", "q", "p");
+  // `q` alone is in the way of both sequences.
+  await record(setup, "Into the issue", "q");
+  await expect(prefs(setup).locator('[data-perf="key-refused"]')).toHaveText("q can't be bound: Next issue and Previous issue have it; change one of them first.");
+  await expect(keysOf(setup, "next")).toHaveText("q i");
+  await expect(keysOf(setup, "previous")).toHaveText("q p");
   await expect(keysOf(setup, "openIssue")).toHaveText("o");
 });
 

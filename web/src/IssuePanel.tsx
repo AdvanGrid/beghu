@@ -19,7 +19,9 @@
 // toggle sits in the status row and on the sticky title bar. It's per visit (off when another
 // issue opens), Edit leaves it, and it waits while the tab's own body edit is on its way.
 // A PR opens in the same layout, read-only: no composer, no pickers and no write affordances
-// (no Edit on its title or body).
+// (no Edit on its title or body). What an issue shows under its title is a PR's Discussion tab,
+// one of five (pull/Tabs.tsx), on the Brief at first: only while Discussion shows does the thread
+// load more, go back to where it was left, or look for the search's first match.
 // What the account may do on the issue is the server's to say (roles.rs): the detail's `can` set,
 // a reason for each op left out, and the role line by the status badge. An op left out keeps its
 // values and loses its affordance in place (hidden, its room kept), so a role change moves nothing;
@@ -66,7 +68,7 @@ import { editorOf, openEditor, type Field } from "./editing";
 import { cantReach, coalesced, onAnalysis, onPull, onPush, resetAt } from "./live";
 import { overlay, type PickProp as Prop, type ShownComment, type ShownDetail } from "./overlay";
 import { focusOf, modeOf, queryOf, withMode } from "./query";
-import { at, atString, idAt, isAt, issuePath, parseAt } from "./at";
+import { at, atOfPath, atString, idAt, isAt, issuePath, parseAt } from "./at";
 import { ChunkFailure } from "./chunks";
 import { Blocks, Linked, LinksRow, ParentCrumb, RelatesTo, SubIssues } from "./Relationships";
 import { Markdown } from "./md/Markdown";
@@ -79,6 +81,7 @@ import { stale } from "./account";
 import { ChunkFailed } from "./router";
 import { CueLine, cueStyles } from "./cue";
 import { applyAtOnce, createDetailHeld, type Unit, type UnitCue } from "./HeldDetail";
+import { openDiscussionAt, pullTab, takeSpotlight, type PullTab } from "./selecting";
 import { ago, fullDate } from "./time";
 import { colors, fonts, media as mediaQueries } from "./tokens.stylex";
 import { detailBars } from "./layout.stylex";
@@ -114,7 +117,7 @@ const Picker = lazy(
 /** What only a PR's panel shows: its own chunk, which an issue's panel never loads. */
 const PullBadge = lazy(() => import("./Pull"), { export: "PullBadge" });
 const PullBranches = lazy(() => import("./Pull"), { export: "PullBranches" });
-const PullFacts = lazy(() => import("./Pull"), { export: "PullFacts" });
+const PullTabs = lazy(() => import("./Pull"), { export: "PullTabs" });
 const OpenOnGitHub = lazy(() => import("./Pull"), { export: "OpenOnGitHub" });
 const ReviewsElsewhere = lazy(() => import("./Pull"), { export: "ReviewsElsewhere" });
 const AnalyseButton = lazy(() => import("./Pull"), { export: "AnalyseButton" });
@@ -340,7 +343,7 @@ function Detail(props: { at: string; search: string }) {
     // Leaving the issue on screen (the old detail is still there): keep where it was.
     // (`shown` is set only once the detail has rendered, so `scroller` is there.)
     // Mid-way back to an earlier spot, that spot still stands.
-    if (shown !== undefined && scroller.isConnected) keepSpot(shown, back ?? spotOf(scroller));
+    if (shown !== undefined && threadOpen && scroller.isConnected) keepSpot(shown, back ?? spotOf(scroller));
     shown = undefined;
     if (failure) {
       const { error } = failure;
@@ -371,6 +374,11 @@ function Detail(props: { at: string; search: string }) {
   let scroller!: HTMLDivElement;
   /** The issue whose next comment page is on its way. */
   let loadingFor: number | undefined;
+  /** Whether the thread shows: an issue's, or a PR's on Discussion. */
+  let threadOpen = false;
+  /** Where each of the open PR's other tabs was left. */
+  const tops = new Map<PullTab, number>();
+  let tabWas: PullTab | undefined;
   /** The next refetch is the one that replaces what the issue opened with: it applies at once. */
   let opensAtOnce = false;
 
@@ -457,10 +465,11 @@ function Detail(props: { at: string; search: string }) {
       seeking = false;
       back = undefined;
     };
+    el.addEventListener("scroll", () => tabWas && tops.set(tabWas, el.scrollTop), { passive: true });
     for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) el.addEventListener(type, user, { passive: true });
     // Each scroll's end keeps where the issue is, so closing the panel keeps it too.
     el.addEventListener("scrollend", () => {
-      if (shown !== undefined && back === undefined) keepSpot(shown, spotOf(el));
+      if (shown !== undefined && threadOpen && back === undefined) keepSpot(shown, spotOf(el));
     });
   };
   // A new search on the open issue looks for its first match (an issue opening does, below).
@@ -470,7 +479,7 @@ function Detail(props: { at: string; search: string }) {
     (key) => {
       const changed = searched !== undefined && key !== searched;
       searched = key;
-      if (changed) {
+      if (changed && threadOpen) {
         seeking = true;
         seek();
       }
@@ -483,7 +492,7 @@ function Detail(props: { at: string; search: string }) {
   const loadMore = async () => {
     const have = current();
     const after = have?.comments.next ?? null;
-    if (!have || loadingFor === have.id || after === null) return;
+    if (!have || !threadOpen || loadingFor === have.id || after === null) return;
     loadingFor = have.id;
     try {
       const page = await getComments(have.id, have.comment_order, after);
@@ -578,28 +587,70 @@ function Detail(props: { at: string; search: string }) {
    */
   const refetchForPush = coalesced(() => refetch());
 
+  /**
+   * The thread of `detail` opens: back to where it was left, if it was; else, under a search, to
+   * its first match once it's loaded, which the `due` opening reads may bring. Then its comment
+   * page 2, once it has painted.
+   */
+  const openThread = (detail: IssueDetail, due: number) => {
+    const wanted = detail.kind === "pr" ? takeSpotlight() : undefined;
+    back = spots.get(detail.id);
+    seeking = back === undefined;
+    if (wanted === "body") {
+      // Diff mode turned on brings the description into view itself (Body).
+      back = undefined;
+      seeking = false;
+    } else if (wanted && atString(atOfPath(wanted.path) ?? detail).toLowerCase() === atString(detail).toLowerCase()) {
+      back = { comment: wanted.comment, offset: 0 };
+      seeking = false;
+    }
+    const o = { due };
+    opening = o;
+    if (back) goBack();
+    else seek();
+    requestAnimationFrame(() => setTimeout(() => void loadMore().finally(() => settle(o))));
+    return o;
+  };
+  /** The thread isn't on show: nothing of it is looked for. */
+  const closeThread = () => {
+    seeking = false;
+    opening = undefined;
+    back = undefined;
+  };
+  /** How far the panel scrolls until a PR's tabs stick to its top. */
+  const stuckAt = () => {
+    const mark = scroller.querySelector('[data-perf="pull-tabs-top"]');
+    return mark ? mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - detailBars.titleBar : 0;
+  };
+
   // Each issue opens at its top, or where it was left, and fetches comment page 2 once it has
-  // painted; so does a Retry.
+  // painted; so does a Retry. A PR opens at its top on the tab the last one showed, and each of
+  // its tabs keeps its place.
   // (The effect also runs for every write to `d`, a page or a refetch: those keep their place.)
   createEffect(
-    () => d(),
-    (detail) => {
+    () => ({ detail: d(), tab: pullTab() }),
+    ({ detail, tab }) => {
       const id = detail.id;
+      const pr = detail.kind === "pr";
+      threadOpen = !pr || tab === "discussion";
       if (id === shown) {
+        if (tab !== tabWas && pr) {
+          tabWas = tab;
+          // No higher than its tabs, which the tab's first look keeps where they are.
+          scroller.scrollTop = tops.get(tab) ?? Math.min(scroller.scrollTop, stuckAt());
+          if (threadOpen) openThread(detail, 1);
+          else closeThread();
+          return;
+        }
         if (seeking) seek();
         if (back) goBack();
         return;
       }
       shown = id;
+      tabWas = pr ? tab : undefined;
+      tops.clear();
       scroller.scrollTop = 0;
-      // Back to where it was left, if it was; else, under a search, to its first match once it's
-      // loaded: the first comment page, and a remembered detail's refetch, may bring it.
-      back = spots.get(id);
-      const o = { due: fromMemory === id ? 2 : 1 };
-      opening = o;
-      seeking = back === undefined;
-      if (back) goBack();
-      else seek();
+      const o = threadOpen ? openThread(detail, fromMemory === id ? 2 : 1) : closeThread();
       setLost(undefined);
       openDetail = { id, onPush: refetchForPush, pr: detail.kind === "pr" ? prKey(`${detail.owner}/${detail.repo}`, detail.number) : undefined };
       // A remembered detail is on screen (its first page), maybe minutes old: replace it with the
@@ -614,14 +665,13 @@ function Detail(props: { at: string; search: string }) {
             failure = { error: e };
             setRerun((n) => n + 1);
           })
-          .finally(() => settle(o));
+          .finally(() => o && settle(o));
       } else if (readBefore(detail, resetAt())) {
         // Its read began before a push named it or the stream reset, while nothing was open for
         // that push to refetch (the read was on its way, or the panel's code was): refetch it now.
         opensAtOnce = true;
         void untrack(refetchForPush);
       }
-      requestAnimationFrame(() => setTimeout(() => void loadMore().finally(() => settle(o))));
     },
   );
   onSettled(() => () => {
@@ -629,7 +679,7 @@ function Detail(props: { at: string; search: string }) {
   });
 
   return (
-    <Show when={lost()} fallback={<Body d={d()} search={props.search} resort={resort} scroller={(el) => {
+    <Show when={lost()} fallback={<Body d={d()} search={props.search} resort={resort} again={refetchForPush} scroller={(el) => {
             scroller = el;
             userScrolls(el);
           }} onScroll={() => nearEnd() && void loadMore()} />}>
@@ -665,13 +715,20 @@ function Body(props: {
   d: IssueDetail;
   search: string;
   resort: (order: CommentOrder) => Promise<void>;
+  /** Reads the detail again, as a push does. */
+  again: () => Promise<void>;
   scroller: (el: HTMLDivElement) => void;
   onScroll: () => void;
 }) {
   let scroller!: HTMLDivElement;
+  const isPr = () => props.d.kind === "pr";
+  /** Whether what an issue shows under its title does: on a PR, its Discussion tab is on. */
+  const thread = () => !isPr() || pullTab() === "discussion";
   // The latest read, with its layout changes held while the user may be about to act (#110). The
   // composer, under the scroller, is the panel too.
-  const held = createDetailHeld({ target: () => props.d, scroller: () => scroller, region: (t) => scroller.parentElement?.contains(t) ?? false });
+  const held = createDetailHeld({ target: () => props.d, scroller: () => scroller, region: (t) => scroller.parentElement?.contains(t) ?? false, shows: () => ({ thread: thread(), brief: isPr() && pullTab() === "brief" }) });
+  // Another tab shows what's new at once.
+  createEffect(pullTab, () => queueMicrotask(held.release));
   /** When the read on screen began: the tab's writes show over anything older. */
   const at = () => readAt(held.shown());
   const d = createMemo((): ShownDetail => overlay()?.detailWithWrites(held.shown(), at()) ?? held.shown());
@@ -761,18 +818,45 @@ function Body(props: {
   const diffWhy = () => (d().typedBody === undefined ? undefined : "The description's edit is still on its way");
   // Turning Diff on brings the body's post into view: its top just under the sticky title bar.
   let bodySlot!: HTMLDivElement;
+  const bars = () => detailBars.titleBar + (untrack(isPr) ? detailBars.tabBar : 0);
   const showBody = () =>
     requestAnimationFrame(() => {
       const off = bodySlot.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-      scroller.scrollTo({ top: scroller.scrollTop + off - detailBars.titleBar });
+      scroller.scrollTo({ top: scroller.scrollTop + off - bars() });
     });
   const toggleDiff = () => {
     if (untrack(diffWhy) !== undefined) return;
-    const on = !untrack(diffing);
+    // Diff is in Discussion: from another tab it's there, and on.
+    const away = !untrack(thread);
+    if (away) openDiscussionAt("body");
+    const on = away || !untrack(diffing);
     setDiffing(on);
     if (on) showBody();
   };
   touch("diff", toggleDiff, diffWhy);
+  const byline = () => (
+    <Byline author={d().author}>
+      opened <Ago at={d().created_at} />
+    </Byline>
+  );
+  /** The description as it reads: in its post, and on a PR's Brief. */
+  const description = () => (
+    <div data-perf="body">
+      <Show when={d().typedBody === undefined} fallback={<div {...stylex.attrs(s.plain)}>{d().typedBody}</div>}>
+        <Show
+          when={d().body.length > 0}
+          fallback={
+            <>
+              <Show when={held.body()?.line}>{(line) => <CueLine label={line().label} />}</Show>
+              <span {...stylex.attrs(s.postMuted)}>No description provided.</span>
+            </>
+          }
+        >
+          <Markdown md={d().body} links={links(d(), d().refs, d().media, props.search)} terms={terms("body")} keyed="b:" marks={held.body()} />
+        </Show>
+      </Show>
+    </div>
+  );
   // The title scrolled out of view (the marker under it is above the view): the sticky bar shows.
   let titleEnd!: HTMLDivElement;
   const [past, setPast] = createSignal(false);
@@ -793,6 +877,7 @@ function Body(props: {
         data-perf="detail"
         data-id={d().id}
         onScroll={props.onScroll}
+        style={{ "--detail-bars": `${detailBars.titleBar + (isPr() ? detailBars.tabBar : 0)}px` }}
       >
         {/* Once the title is scrolled away: a slim bar with the issue's state, number and title,
             over the top of the detail (its slot takes no room); a click goes back to the top. */}
@@ -814,7 +899,7 @@ function Body(props: {
             </span>
             <span {...stylex.attrs(s.stickyTitle)}>{d().title}</span>
           </button>
-          <DiffToggle on={diffing()} why={diffWhy()} toggle={toggleDiff} perf="diff-toggle-sticky" sticky shown={past()} />
+          <DiffToggle on={diffing() && thread()} why={diffWhy()} toggle={toggleDiff} perf="diff-toggle-sticky" sticky shown={past()} />
         </div>
         {/* Nothing here moves when a value changes length: the badge has a fixed width and comes
             first, and each property is one row of its own, so more labels only grow their row. */}
@@ -860,7 +945,7 @@ function Body(props: {
           </Show>
           <span {...stylex.attrs(s.spacer)} />
           <span {...stylex.attrs(s.actions, d().pr && s.actionsPr)}>
-            <DiffToggle on={diffing()} why={diffWhy()} toggle={toggleDiff} perf="diff-toggle" />
+            <DiffToggle on={diffing() && thread()} why={diffWhy()} toggle={toggleDiff} perf="diff-toggle" />
             <Show
               when={d().pr}
               fallback={
@@ -918,10 +1003,24 @@ function Body(props: {
           {(pr) => (
             <>
               <PullBranches pr={pr()} />
-              <PullFacts pull={d().pull} at={d()} />
+              <PullTabs
+                d={d()}
+                scroller={() => scroller}
+                intent={held.intent}
+                again={props.again}
+                by={byline}
+                description={description}
+                unit={(unit, children) => (
+                  <HeldUnit unit={unit} cue={held.unitCue(unit)} tint={held.unitTint(unit)}>
+                    {children}
+                  </HeldUnit>
+                )}
+              />
             </>
           )}
         </Show>
+        <Show when={thread()}>
+        <div {...(isPr() ? { role: "tabpanel", id: "pull-panel", "aria-labelledby": "pull-tab-discussion", "data-perf": "pull-panel", "data-tab": "discussion", ...stylex.attrs(s.discussion) } : {})}>
         <dl {...stylex.attrs(s.props)}>
           <PropRow prop="assignees" title="Assignees" d={d()} at={at()} open={picking() === "assignees"} setOpen={setOpen("assignees")} unit="assignees" cue={held.unitCue("assignees")} tint={held.unitTint("assignees")}>
             <For each={d().assignees} keyed={(u) => u.login} fallback={<span {...stylex.attrs(s.muted)}>No one</span>}>
@@ -1022,24 +1121,7 @@ function Body(props: {
                     </div>
                   }
                 >
-                <div {...stylex.attrs(s.text)} data-perf="body">
-                  <Show
-                    when={d().typedBody === undefined}
-                    fallback={<div {...stylex.attrs(s.plain)}>{d().typedBody}</div>}
-                  >
-                    <Show
-                      when={d().body.length > 0}
-                      fallback={
-                        <>
-                          <Show when={held.body()?.line}>{(line) => <CueLine label={line().label} />}</Show>
-                          <span {...stylex.attrs(s.postMuted)}>No description provided.</span>
-                        </>
-                      }
-                    >
-                      <Markdown md={d().body} links={links(d(), d().refs, d().media, props.search)} terms={terms("body")} keyed="b:" marks={held.body()} />
-                    </Show>
-                  </Show>
-                </div>
+                  <div {...stylex.attrs(s.text)}>{description()}</div>
                 </Show>
               }
             >
@@ -1094,8 +1176,10 @@ function Body(props: {
             Loading more comments…
           </p>
         </Show>
+        </div>
+        </Show>
         <StillImporting />
-        <Show when={hasImages()}>
+        <Show when={hasImages() && thread()}>
           <OfferImage scroller={scroller} />
         </Show>
       </div>
@@ -1958,6 +2042,10 @@ const s = stylex.create({
     alignItems: "center",
     display: "flex",
     justifyContent: "space-between",
+  },
+  // A PR's Discussion starts a little under its tabs.
+  discussion: {
+    paddingTop: 8,
   },
   props: {
     margin: 0,

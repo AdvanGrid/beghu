@@ -6,7 +6,7 @@
 // the header's switch).
 //
 // Rebinding records what's pressed: one key or chord, or two plain keys in a row (a sequence,
-// `g i`). Escape cancels. A key the browser keeps is refused with the reason (keys.ts, `refusal`);
+// `q i`). Escape cancels. A key the browser keeps is refused with the reason (keys.ts, `refusal`);
 // some never reach the page at all (⌘/Ctrl+W closes the tab first), which the page says up front.
 // A key another action has is offered as a swap: that action takes this one's keys instead (`plan`,
 // here rather than in keys.ts, which is first-load JS). A change takes effect in this tab at once;
@@ -243,7 +243,7 @@ function Keys() {
     <fieldset {...stylex.attrs(s.group)} data-perf="prefs-keys">
       <legend {...stylex.attrs(s.legend)}>Keys</legend>
       <p {...stylex.attrs(s.help)}>
-        GitHub's shortcuts, with your changes. Change one, then press its new key, or two keys in a row for a sequence (like <kbd {...stylex.attrs(s.key)}>g i</kbd>
+        GitHub's shortcuts, with your changes. Change one, then press its new key, or two keys in a row for a sequence (like <kbd {...stylex.attrs(s.key)}>q i</kbd>
         ); Esc cancels. Keys the browser keeps can't be bound: <kbd {...stylex.attrs(s.key)}>⌘/Ctrl+W</kbd>, <kbd {...stylex.attrs(s.key)}>T</kbd>,{" "}
         <kbd {...stylex.attrs(s.key)}>N</kbd>, <kbd {...stylex.attrs(s.key)}>L</kbd>, <kbd {...stylex.attrs(s.key)}>Tab</kbd> and others.
       </p>

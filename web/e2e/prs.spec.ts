@@ -60,6 +60,9 @@ async function open(page: Page, path = "/issues"): Promise<void> {
   if (path !== "/issues") await page.goto(path);
 }
 
+/** A PR's panel opens on its Brief (pull-tabs.spec.ts): its properties and comments are on Discussion. */
+const discussion = (page: Page) => page.getByRole("tab", { name: /^Discussion/ }).click();
+
 /** The first open PR in acme/web that closes nothing. */
 async function barePr(page: Page): Promise<Row> {
   const res = await page.request.get(`/api/issues?q=${encodeURIComponent("is:pr is:open repo:acme/web")}`);
@@ -123,6 +126,7 @@ test("a PR opens in the same panel, read-only: its status, branches, review chip
   await page.locator(`[data-perf="row"][data-id="${pr.id}"]`).click();
   const detail = page.locator('[data-perf="detail"]');
   await expect(detail).toHaveAttribute("data-id", String(pr.id));
+  await discussion(page);
 
   await expect(detail.locator('[data-perf="badge"]')).toHaveText(pr.pr!.status === "draft" ? "Draft" : "Open");
   const branches = detail.locator('[data-perf="branches"]');
@@ -169,6 +173,7 @@ test("a closing keyword added to a PR on GitHub shows it under the issue's Linke
     // It opens in the panel, which lists the issue it closes.
     await linked.locator(`[data-id="${pr.id}"] a`).first().click();
     await expect(page.locator('[data-perf="detail"]')).toHaveAttribute("data-id", String(pr.id));
+    await discussion(page);
     await expect(page.locator(`[data-perf="closes"] [data-id="${issue.id}"]`)).toBeVisible();
   } finally {
     await edit({ repo: "acme/web", number: pr.number, body: before ?? "" });

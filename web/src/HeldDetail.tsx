@@ -5,7 +5,8 @@
 // layout is a **held change** while the user is in **intent mode** over the panel (`createIntent`,
 // held.ts, with the panel's scroller as its region): new or removed comments, a body change,
 // a property row that gains or loses items (Assignees, Labels, Linked PRs or Closes), and the
-// relationship units (the parent link, Blocks, Relates to, Sub-issues). Everything else (the
+// relationship units (the parent link, Blocks, Relates to, Sub-issues), and on a PR's Brief its
+// folders and its last commits. (Its Files and Commits hold their own rows: pull/held.ts.) Everything else (the
 // title, the state, counts, the role line, a comment's or a related issue's contents, a label's
 // colour) shows at once, and so does the user's own comment once GitHub confirms it: it's on
 // screen already, as pending. (Its timing and looks are the shift cue's, shared with the list's:
@@ -48,7 +49,10 @@ const THREE_LINES = 60;
 const MAX_MS = 1200;
 
 /** A property row or a relationship section that is held, marked and animated on its own. */
-export type Unit = "parent" | "assignees" | "labels" | "linked" | "blocks" | "relates" | "subs";
+export type Unit = "parent" | "assignees" | "labels" | "linked" | "blocks" | "relates" | "subs" | "folders" | "commits";
+
+/** The units of a PR's Brief; the others are the issue's, or a PR's Discussion's. */
+const BRIEF: readonly Unit[] = ["folders", "commits"];
 
 /** A unit's cue: an outline on what changes or goes, or a labelled line in its empty spot. */
 export type UnitCue = "change" | "leave" | { line: string };
@@ -81,6 +85,9 @@ type Cue = {
 
 type Tint = { comments: ReadonlySet<number>; units: ReadonlySet<Unit>; body?: Span };
 
+/** What a list in the panel needs of the panel's intent (`createIntent`, held.ts). */
+export type DetailIntent = Pick<ReturnType<typeof createIntent>, "reading" | "scrollTo">;
+
 /** Reads to apply at once, as a change the user started (`applyAtOnce`). */
 const atOnce = new WeakSet<IssueDetail>();
 
@@ -105,7 +112,7 @@ type UnitDef = {
   /** What its line says when something opens in its empty spot. */
   line: (v: ShownDetail) => string;
   /** Puts `base`'s value of it into `out`, the copy that shows while it's held. */
-  hold: (out: IssueDetail, base: IssueDetail) => void;
+  hold: (out: IssueDetail, base: IssueDetail) => unknown;
 };
 
 /**
@@ -152,6 +159,18 @@ const UNITS: Record<Unit, UnitDef> = {
     key: (v) => ends(v.relationships.sub_issues).join(" "),
     line: () => "sub-issue added",
     hold: (out, base) => (out.relationships.sub_issues = base.relationships.sub_issues),
+  },
+  folders: {
+    key: (v) => (v.pull?.busiest ?? []).map((f) => f.path).join("\n"),
+    empty: (v) => !v.pull?.busiest.length,
+    line: () => "folders",
+    hold: (out, base) => out.pull && (out.pull = { ...out.pull, busiest: base.pull?.busiest ?? [] }),
+  },
+  commits: {
+    key: (v) => (v.pull?.last_commits ?? []).map((c) => c.sha).join(" "),
+    empty: (v) => !v.pull?.last_commits.length,
+    line: () => "commits",
+    hold: (out, base) => out.pull && (out.pull = { ...out.pull, last_commits: base.pull?.last_commits ?? [] }),
   },
 };
 
@@ -307,9 +326,10 @@ function shifted(a: Anchor | undefined, b: BodyChange | undefined, stage: "anim"
 
 /**
  * Whether every part of `p` sits wholly above or below the scroller's window: a unit, a comment
- * or a block that goes by its whole box, and a line where something will open by its point.
+ * or a block that goes by its whole box, and a line where something will open by its point. What
+ * the PR's tab doesn't show is off screen too.
  */
-function offscreen(sc: HTMLElement, p: Plan): boolean {
+function offscreen(sc: HTMLElement, p: Plan, shows: Shows): boolean {
   const top = sc.getBoundingClientRect().top;
   const bottom = top + sc.clientHeight;
   const spots: { top: number; bottom: number }[] = [];
@@ -325,10 +345,10 @@ function offscreen(sc: HTMLElement, p: Plan): boolean {
     const y = el.getBoundingClientRect()[at];
     spots.push({ top: y, bottom: y });
   };
-  for (const u of p.units) box(`[data-unit="${u}"]`);
-  for (const id of p.leaving) box(`[data-k="c:${id}"]`);
-  for (const k of p.lines.keys()) point(k === "end" ? '[data-perf="comments"]' : `[data-k="c:${k}"]`, k === "end" ? "bottom" : "top");
-  const b = p.body;
+  for (const u of p.units) if (BRIEF.includes(u) ? shows.brief : shows.thread) box(`[data-unit="${u}"]`);
+  if (shows.thread) for (const id of p.leaving) box(`[data-k="c:${id}"]`);
+  if (shows.thread) for (const k of p.lines.keys()) point(k === "end" ? '[data-perf="comments"]' : `[data-k="c:${k}"]`, k === "end" ? "bottom" : "top");
+  const b = shows.thread || shows.brief ? p.body : undefined;
   if (b) {
     for (let i = b.at; i < b.at + b.drop; i++) box(`[data-k="b:${i}"]`);
     if (b.add > 0) {
@@ -337,9 +357,12 @@ function offscreen(sc: HTMLElement, p: Plan): boolean {
       else point('[data-perf="body"]', "bottom");
     }
   }
-  if (unknown || spots.length === 0) return false;
+  if (unknown) return false;
   return spots.every((r) => (r.bottom <= top && r.top < top) || r.top >= bottom);
 }
+
+/** Which of a PR's tabs that show parts of the detail is on; an issue shows all but a Brief. */
+export type Shows = { thread: boolean; brief: boolean };
 
 const heightOf = (el: Element | null) => (el ? el.getBoundingClientRect().height : 0);
 
@@ -347,9 +370,10 @@ const heightOf = (el: Element | null) => (el ? el.getBoundingClientRect().height
  * The detail as the screen shows it, with its layout changes held as described above: `target` is
  * the latest read, `scroller` the panel's scroller (every part it keeps in place marked `data-k`,
  * each unit `data-unit`), and `region` adds what else counts as the panel for the pointer (its
- * composer). Besides the detail to show: each part's cue and tint.
+ * composer); `shows` says which parts a PR's tab shows. Besides the detail to show: each part's cue
+ * and tint.
  */
-export function createDetailHeld(opts: { target: () => IssueDetail; scroller: () => HTMLElement; region: (t: Element) => boolean }) {
+export function createDetailHeld(opts: { target: () => IssueDetail; scroller: () => HTMLElement; region: (t: Element) => boolean; shows: () => Shows }) {
   const intent = createIntent(opts.scroller, opts.region);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   /** The read the screen shows with nothing held: the last one applied. */
@@ -453,7 +477,7 @@ export function createDetailHeld(opts: { target: () => IssueDetail; scroller: ()
   const consider = (changed = false) => {
     if (!plan || running) return;
     if (untrack(hidden)) return stopCue();
-    if (offscreen(opts.scroller(), plan)) return commit(false);
+    if (offscreen(opts.scroller(), plan, untrack(opts.shows))) return commit(false);
     if (!untrack(intent.reading)) return stopCue();
     if (timer.running() && !changed) return;
     startCue(plan);
@@ -610,6 +634,10 @@ export function createDetailHeld(opts: { target: () => IssueDetail; scroller: ()
   return {
     /** The read to show, its held parts as they were. */
     shown,
+    /** Whether the user may be about to act, for the panel's other held changes. */
+    intent: intent as DetailIntent,
+    /** Shows what's held at once: the user opens another tab, and finds it as it is now. */
+    release: () => commit(false),
     /** Unit `u`'s cue, while it shows. */
     unitCue: (u: Unit) => cue()?.units.get(u),
     /** Whether unit `u` just changed, and keeps its tint. */
