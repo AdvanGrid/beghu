@@ -568,6 +568,7 @@ const s = stylex.create({
     minWidth: 0,
   },
   bar: {
+    gap: 14,
     paddingInline: 14,
     alignItems: "center",
     backgroundColor: colors.bgRaised,
@@ -578,9 +579,13 @@ const s = stylex.create({
     borderTopWidth: 1,
     height: 24,
   },
+  // Keeps its width whatever the hints beside it are: a press on one of its buttons moves the focus
+  // and so changes them, and the button has to stay under the pointer for the click.
   status: {
     color: colors.muted,
+    flexShrink: 0,
     fontSize: 12,
+    maxWidth: "100%",
   },
   notice: {
     margin: 0,
