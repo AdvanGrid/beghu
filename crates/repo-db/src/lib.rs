@@ -136,22 +136,21 @@ impl RepoStores {
     }
 }
 
-/// How many bytes PR `number` takes in the store at `path`: what a copy of the file shrinks by
+/// How many bytes PR `number` takes in the store at `path`: what's used less of a copy's pages
 /// without it (the perf gates on disk per PR). `scratch` is where the copy goes, which is removed.
 pub fn pull_disk(path: &Path, number: i64, scratch: &Path) -> rusqlite::Result<u64> {
-    let pages = |c: &Connection| -> rusqlite::Result<i64> {
-        c.execute_batch("VACUUM")?;
-        c.query_row("PRAGMA page_count", [], |r| r.get(0))
+    let used = |c: &Connection| -> rusqlite::Result<i64> {
+        c.query_row("SELECT sum(pgsize - unused) FROM dbstat", [], |r| r.get(0))
     };
     let _ = std::fs::remove_file(scratch);
     Connection::open(path)?.execute("VACUUM INTO ?1", [scratch.to_string_lossy()])?;
     let measured = (|| {
         let c = Connection::open(scratch)?;
         c.pragma_update(None, "foreign_keys", true)?;
-        let page: i64 = c.query_row("PRAGMA page_size", [], |r| r.get(0))?;
-        let with = pages(&c)?;
+        let with = used(&c)?;
         q::drop_pull(&c, number)?;
-        Ok(((with - pages(&c)?) * page) as u64)
+        c.execute_batch("VACUUM")?;
+        Ok((with - used(&c)?).max(0) as u64)
     })();
     let _ = std::fs::remove_file(scratch);
     measured
