@@ -513,6 +513,16 @@ pub fn configure(conn: &Connection, kind: ConnKind) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Folds the WAL into the database file, which is cut to its pages, and empties the WAL
+/// (`wal_checkpoint(TRUNCATE)`). `false` when a reader still held part of it past the busy timeout:
+/// it stays as it was.
+pub fn empty_log(conn: &Connection) -> rusqlite::Result<bool> {
+    // The first column is 1 when it couldn't finish.
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+        Ok(r.get::<_, i64>(0)? == 0)
+    })
+}
+
 /// A conditional delete's check ([`Lane::remove`]): whether to go ahead.
 pub(crate) type Check = std::pin::Pin<Box<dyn Future<Output = bool> + Send>>;
 
@@ -647,19 +657,18 @@ impl Lane {
         if self.shared.open_in(self.key) == 0 {
             return Ok(());
         }
-        // `busy` is 1 when the checkpoint couldn't finish (`PRAGMA wal_checkpoint`).
-        let busy: i64 = self
+        let folded = self
             .run::<_, Error, rusqlite::Error, _>(ConnKind::Writer, Patience::Wait, turn, |c| {
-                c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+                empty_log(c)
             })
             .await?;
         let (shared, key) = (self.shared.clone(), self.key);
         tokio::task::spawn_blocking(move || shared.close_idle(key))
             .await
             .map_err(|_| Error::Panicked)?;
-        match busy {
-            0 => Ok(()),
-            _ => Err(Error::CheckpointBusy),
+        match folded {
+            true => Ok(()),
+            false => Err(Error::CheckpointBusy),
         }
     }
 

@@ -364,6 +364,8 @@ pub struct Granted {
     pub personal: bool,
     pub permissions: BTreeMap<String, String>,
     pub events: Vec<String>,
+    /// Suspended by its owner: whatever it grants, nothing can be read with it.
+    pub suspended: bool,
 }
 
 /// The `installation` object of GitHub's REST answers and webhooks.
@@ -375,6 +377,8 @@ pub struct InstallationObject {
     permissions: BTreeMap<String, String>,
     #[serde(default)]
     events: Vec<String>,
+    #[serde(default)]
+    suspended_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -394,6 +398,7 @@ impl From<InstallationObject> for Granted {
             owner: on.map(|a| a.login).unwrap_or_default(),
             permissions: i.permissions,
             events: i.events,
+            suspended: i.suspended_at.is_some(),
         }
     }
 }

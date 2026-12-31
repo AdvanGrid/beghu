@@ -555,6 +555,7 @@ async fn follow_installations(
                 accounts.insert(sender);
             }
         }
+        crate::repo_store::taken(&app, change.removed.clone());
         for repo in change.removed {
             match app
                 .control()

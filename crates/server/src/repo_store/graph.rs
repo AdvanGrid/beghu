@@ -25,10 +25,6 @@ struct Node {
 /// A commit to add: its name, its parents, and when it was committed.
 pub(super) type Dated = (Oid, Vec<Oid>, i64);
 
-/// A commit whose parent isn't in the history: the history isn't whole.
-#[derive(Debug)]
-pub(super) struct Unrooted;
-
 /// How a PR's head stands to its base branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Compared {
@@ -39,19 +35,24 @@ pub(super) struct Compared {
     pub commits: Vec<Oid>,
 }
 
+/// Which commits a base branch has. Working that out reads the whole history: once is enough for
+/// every PR that goes to it.
+pub(super) struct Base(Vec<bool>);
+
 impl Graph {
     pub fn has(&self, id: &Oid) -> bool {
         self.at.contains_key(id)
     }
 
-    /// Adds commits, in any order. All of them or, when one's parent is missing, none.
-    pub fn add(&mut self, commits: &[Dated]) -> Result<(), Unrooted> {
-        let new: Vec<_> = commits.iter().filter(|c| !self.has(&c.0)).collect();
-        let coming: HashSet<Oid> = new.iter().map(|c| c.0).collect();
-        let known = |p: &Oid| coming.contains(p) || self.has(p);
-        if !new.iter().all(|c| c.1.iter().all(known)) {
-            return Err(Unrooted);
-        }
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Adds the commits, in any order, that have everything before them here or among them, and gives
+    /// back the others.
+    pub fn add(&mut self, commits: Vec<Dated>) -> Vec<Dated> {
+        let new: Vec<Dated> = commits.into_iter().filter(|c| !self.has(&c.0)).collect();
+        let (new, others) = self.rooted(new);
         for (id, _, date) in &new {
             self.at.entry(*id).or_insert_with(|| {
                 self.nodes.push(Node {
@@ -66,7 +67,33 @@ impl Graph {
             let parents = parents.iter().map(|p| self.at[p]).collect();
             self.nodes[self.at[id] as usize].parents = parents;
         }
-        Ok(())
+        others
+    }
+
+    /// `new` in two: the ones with everything before them here or among them, and the others.
+    fn rooted(&self, new: Vec<Dated>) -> (Vec<Dated>, Vec<Dated>) {
+        let coming: HashSet<Oid> = new.iter().map(|c| c.0).collect();
+        let lacks = |c: &Dated| c.1.iter().any(|p| !coming.contains(p) && !self.has(p));
+        let mut next: Vec<Oid> = new.iter().filter(|c| lacks(c)).map(|c| c.0).collect();
+        if next.is_empty() {
+            return (new, Vec::new());
+        }
+        // Whatever comes after one that lacks something lacks it too.
+        let mut after: HashMap<Oid, Vec<Oid>> = HashMap::new();
+        for (id, parents, _) in &new {
+            for p in parents {
+                after.entry(*p).or_default().push(*id);
+            }
+        }
+        let mut out: HashSet<Oid> = next.iter().copied().collect();
+        while let Some(id) = next.pop() {
+            for c in after.get(&id).into_iter().flatten() {
+                if out.insert(*c) {
+                    next.push(*c);
+                }
+            }
+        }
+        new.into_iter().partition(|c| !out.contains(&c.0))
     }
 
     /// The commits nothing here comes after, the newest first: everything else is before one.
@@ -103,11 +130,15 @@ impl Graph {
         seen
     }
 
-    /// `head` against its base branch, which is at `base`; `None` if either isn't here, or if
-    /// they have nothing in common.
-    pub fn compare(&self, base: &Oid, head: &Oid) -> Option<Compared> {
-        let (base, head) = (*self.at.get(base)?, *self.at.get(head)?);
-        let has_base = self.before(base);
+    /// A base branch that's at `id`, to compare heads against; `None` if it isn't here.
+    pub fn base(&self, id: &Oid) -> Option<Base> {
+        Some(Base(self.before(*self.at.get(id)?)))
+    }
+
+    /// `head` against its base branch; `None` if it isn't here, or if they have nothing in common.
+    pub fn compare(&self, base: &Base, head: &Oid) -> Option<Compared> {
+        let head = *self.at.get(head)?;
+        let has_base = &base.0;
         let has_head = self.before(head);
         let both: Vec<u32> = (0..self.nodes.len() as u32)
             .filter(|n| has_base[*n as usize] && has_head[*n as usize])

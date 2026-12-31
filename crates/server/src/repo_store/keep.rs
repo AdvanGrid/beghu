@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 /// Deletes the repo's PRs that closed, and were last selected, longer ago than they're kept, and
 /// takes the PRs kept whole that nobody has selected for as long as that lasts back to their first
-/// screen.
+/// screen. What a crash left beside the store goes too.
 pub(super) async fn prune(app: &App, repo: i64) {
     let s = app.repo_store();
     let before = crate::now() - s.cfg.closed_kept_for.as_secs() as i64;
@@ -33,7 +33,23 @@ pub(super) async fn prune(app: &App, repo: i64) {
     {
         eprintln!("repo store: letting go of repo {repo}'s files: {e}");
     }
-    tidy_later(app, repo);
+    if tidy(app, repo).await {
+        tidy_later(app, repo);
+    }
+}
+
+/// Deletes the repo's files that nothing has needed for their hour, and those no row names; whether
+/// that worked.
+async fn tidy(app: &App, repo: i64) -> bool {
+    let s = app.repo_store();
+    let hour = s.cfg.unused_for.as_secs() as i64;
+    let done = s.stores.tidy(repo, crate::now() - hour).await;
+    if let Err(e) = &done
+        && !matches!(e, dbrt::Error::Sealed | dbrt::Error::Deleted)
+    {
+        eprintln!("repo store: deleting repo {repo}'s unused files: {e}");
+    }
+    done.is_ok()
 }
 
 /// Deletes the repo's files that nothing needs, each once its hour is over.
@@ -56,10 +72,7 @@ pub(super) fn tidy_later(app: &App, repo: i64) {
             let left = (since + hour - crate::now()).max(0) as u64;
             // A second more: the times are whole seconds.
             tokio::time::sleep(Duration::from_secs(left)).await;
-            if let Err(e) = s.stores.tidy(repo, crate::now() - hour).await {
-                if !matches!(e, dbrt::Error::Sealed | dbrt::Error::Deleted) {
-                    eprintln!("repo store: deleting repo {repo}'s unused files: {e}");
-                }
+            if !tidy(&app, repo).await {
                 break;
             }
         }

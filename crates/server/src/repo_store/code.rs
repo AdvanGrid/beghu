@@ -11,10 +11,12 @@
 //!
 //! Each step is stored as it's done, so another attempt goes on where the last one stopped, and a
 //! read that finds everything there asks nothing. Four PRs of a repo are read at once, the
-//! newest-updated first, beside the selected ones; `lane.rs` says whose request goes next.
+//! newest-updated first, beside the selected ones; `lane.rs` says whose request goes next. What git's
+//! answers hold in memory comes out of one budget for all of them ([`ask`]).
 //!
 //! A repo's base branches are looked at again on a push to one, and hourly ([`BASES`]).
 
+use super::graph::Base;
 use super::history::{self, Histories};
 use super::lane::{self, Lanes, Who};
 use super::read::{self, Target, tell, tell_failed};
@@ -31,9 +33,10 @@ use repo_db::{Packed, QueryResult, Sha, Side, Transaction, q};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// The job that isn't a PR's: where the repo's base branches are.
 const BASES: i64 = 0;
@@ -52,9 +55,8 @@ const MOST_LINES: i64 = 50_000;
 /// How many files a batch brings after the first screen, and how many batches at once.
 const BATCH: usize = 50;
 const BATCHES_AT_ONCE: usize = 4;
-/// What a batch of files may hold: the largest file, and all of them.
+/// The largest file that's fetched.
 const LARGEST_FILE: u64 = 64 << 20;
-const LARGEST_BATCH: u64 = 128 << 20;
 /// How often in a row a refused stream is sent again without counting as an attempt.
 const REFUSALS: u32 = 20;
 
@@ -106,9 +108,10 @@ pub(super) fn oid(hex: &str) -> Option<Oid> {
 
 /// What the store's code comes through.
 pub(super) struct Code {
-    pub git: Git,
-    /// The same host and connection, for files.
-    files: Git,
+    git: Git,
+    /// What git's answers may still hold, in KB of
+    /// [`crate::config::RepoStoreConfig::git_memory`].
+    memory: Arc<Semaphore>,
     pub lanes: Lanes,
     pub histories: Histories,
     queue: Mutex<HashMap<i64, Line>>,
@@ -118,14 +121,10 @@ impl Code {
     pub fn new(cfg: &Config) -> Result<Code, String> {
         let git = Git::new(&cfg.github.git_url, Limits::default())
             .map_err(|e| format!("can't make the git client: {e}"))?;
-        let files = git.within(Limits {
-            object: LARGEST_FILE,
-            inflated: LARGEST_BATCH,
-            ..Limits::default()
-        });
+        let all = kb(cfg.repo_store.git_memory) as usize;
         Ok(Code {
             git,
-            files,
+            memory: Arc::new(Semaphore::new(all)),
             lanes: Lanes::default(),
             histories: Histories::default(),
             queue: Mutex::default(),
@@ -264,6 +263,8 @@ pub(super) enum Failed {
     Left,
     /// The installation doesn't grant Contents.
     Withheld,
+    /// The repo's history is longer than beghu keeps, so there's nothing to compare its PRs by.
+    TooLong,
     /// Git's answer about what was asked for, for the asker to know better.
     Git(Error),
     /// Worth another attempt, after this long at the least.
@@ -287,25 +288,20 @@ impl From<dbrt::Error> for Failed {
     }
 }
 
-/// A PR's code that git didn't bring in as many attempts as it gets.
+/// A PR's code that git didn't bring in as many attempts as it gets, or can't.
 struct CodeFetchFailed<'a> {
     target: &'a Target,
-    attempts: u32,
     why: String,
 }
 
 impl std::fmt::Display for CodeFetchFailed<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let CodeFetchFailed {
-            target: t,
-            attempts,
-            why,
-        } = self;
+        let CodeFetchFailed { target: t, why } = self;
         write!(f, "{}/{}", t.owner, t.name)?;
         if t.number != BASES {
             write!(f, "#{}", t.number)?;
         }
-        write!(f, ": its code didn't come in {attempts} attempts: {why}")
+        write!(f, ": beghu gave up on its code: {why}")
     }
 }
 
@@ -336,30 +332,34 @@ async fn run(app: &App, job: &Job) {
                 }
                 return;
             }
+            Err(Failed::TooLong) => {
+                s.set_failing(from, None);
+                return githubs_commits(app, job).await;
+            }
             Err(Failed::Db(dbrt::Error::Sealed | dbrt::Error::Deleted)) => return,
             Err(Failed::Again { why, wait }) => (why, wait),
-            Err(Failed::Git(e)) => (e.to_string(), None),
+            Err(Failed::Git(e)) => {
+                if matches!(e, Error::TooMuch(_)) {
+                    // Another time it would be as much.
+                    attempt = of;
+                }
+                (e.to_string(), None)
+            }
             Err(Failed::Db(e)) => (e.to_string(), None),
         };
-        if further.load(Ordering::Relaxed) {
+        if further.load(Ordering::Relaxed) && attempt < of {
             attempt = 1;
         }
         let wait = waits
             .get(attempt as usize - 1)
             .map(|w| least.map_or(*w, |least| least.max(*w)));
         let Some(wait) = wait else {
-            let failed = CodeFetchFailed {
-                target: t,
-                attempts: of,
-                why,
-            };
+            let failed = CodeFetchFailed { target: t, why };
             eprintln!("repo store: {failed}");
             if t.number != BASES {
                 tell_failed(app, t, Source::Git, of, of, None);
-                s.queue
-                    .commits(app, t.clone(), job.updated_at, job.selected);
             }
-            return;
+            return githubs_commits(app, job).await;
         };
         eprintln!(
             "repo store: {}/{}#{}: reading its code failed ({attempt} of {of}): {why}",
@@ -370,6 +370,27 @@ async fn run(app: &App, job: &Job) {
             told = true;
         }
         tokio::time::sleep(wait).await;
+    }
+}
+
+/// The PR's commits are GitHub's own list of them, since git doesn't bring them: it's asked for
+/// unless it's there.
+async fn githubs_commits(app: &App, job: &Job) {
+    let s = app.repo_store();
+    let t = &job.target;
+    if t.number == BASES {
+        return;
+    }
+    let number = t.number;
+    let held = s
+        .stores
+        .read(t.repo, Caller::Sweep, move |c| q::pull(c, number));
+    let listed = |p: &q::PullRow| p.commits_head.as_ref() == Some(&p.head_sha);
+    match held.await {
+        Ok(Some(p)) if listed(&p) => tell(app, t, &["code"]),
+        _ => s
+            .queue
+            .commits(app, t.clone(), job.updated_at, job.selected),
     }
 }
 
@@ -384,10 +405,9 @@ pub(super) enum Priority {
     Selection,
 }
 
-/// Where a request goes, and as whom.
+/// Where a request goes, as whom, and within which limits.
 pub(super) struct Asked {
-    app: App,
-    files: bool,
+    git: Git,
     repo: String,
     token: Token,
 }
@@ -398,25 +418,31 @@ impl Asked {
         fetch: &Fetch,
         sink: impl FnMut(git_fetch::Object) + Send,
     ) -> Result<(), Error> {
-        let code = &self.app.repo_store().code;
-        let git = if self.files { &code.files } else { &code.git };
-        git.fetch(&self.repo, &self.token, fetch, sink).await
+        self.git.fetch(&self.repo, &self.token, fetch, sink).await
     }
 
     pub async fn refs(&self, prefixes: &[String]) -> Result<Vec<git_fetch::Ref>, Error> {
-        let git = &self.app.repo_store().code.git;
-        git.refs(&self.repo, &self.token, prefixes).await
+        self.git.refs(&self.repo, &self.token, prefixes).await
     }
 }
 
-/// Asks git something for `job` in its turn, with the installation's token. A refused stream is
-/// sent again at once.
+/// The room an answer has in memory, out of what all of them share. Whoever has the answer keeps it
+/// until what it held is stored.
+pub(super) type Room = OwnedSemaphorePermit;
+
+fn kb(bytes: u64) -> u32 {
+    (bytes >> 10).try_into().unwrap_or(u32::MAX >> 4)
+}
+
+/// Asks git something for `job` in its turn, with the installation's token, once there's room for
+/// what the answer may hold. That's little at first (8 MB of 256), which nearly every answer fits in;
+/// one that doesn't is asked for again with more, and more again, up to half of it all. A refused stream is sent again at once.
 pub(super) async fn ask<T, F, Fut>(
     app: &App,
     job: &Job,
     priority: Priority,
     f: F,
-) -> Result<T, Failed>
+) -> Result<(T, Room), Failed>
 where
     F: Fn(Asked) -> Fut,
     Fut: Future<Output = Result<T, Error>> + Send,
@@ -434,20 +460,32 @@ where
         for_selection: priority == Priority::Selection,
     };
     let (mut refused, mut renewed) = (0, false);
+    let code = &app.repo_store().code;
+    let all = app.repo_store().cfg.git_memory;
+    let (mut most, much) = (all / 32, all / 2);
     loop {
         if !app.permissions().reads_code(t.installation) {
             return Err(Failed::Withheld);
         }
         let token = token(app, t).await?;
         let _turn = lane::turn(app, who).await.ok_or(Failed::Left)?;
+        let room = code.memory.clone().acquire_many_owned(kb(most));
+        let room = room.await.expect("never closed");
         let asked = Asked {
-            app: app.clone(),
-            files: priority != Priority::History,
+            git: code.git.within(Limits {
+                object: LARGEST_FILE.min(most),
+                inflated: most,
+                ..Limits::default()
+            }),
             repo: repo.clone(),
             token: Token::installation(&token),
         };
         return match f(asked).await {
-            Ok(v) => Ok(v),
+            Ok(v) => Ok((v, room)),
+            Err(Error::TooMuch(_)) if most < much => {
+                most *= 4;
+                continue;
+            }
             Err(Error::Refused) if refused < REFUSALS => {
                 refused += 1;
                 continue;
@@ -529,24 +567,22 @@ where
     wrote.await?.ok_or(Failed::Withheld)
 }
 
-/// As [`write`], with files; `f` answers whether there's still a use for them.
-async fn write_files<F>(app: &App, t: &Target, files: Vec<Packed>, f: F) -> Result<bool, Failed>
-where
-    F: FnOnce(&Transaction) -> QueryResult<bool> + Send + 'static,
-{
+/// As [`write`], for files: nothing needs them until a PR's sides say so.
+async fn write_files(app: &App, t: &Target, files: Vec<Packed>) -> Result<(), Failed> {
     let (asked, installation) = (app.clone(), t.installation);
     let stores = &app.repo_store().stores;
-    let wrote = stores.put_files(t.repo, files, crate::now(), move |tx| {
-        match asked.permissions().reads_code(installation) {
-            true => Ok(f(tx)?.then_some(())),
-            false => Ok(None),
-        }
+    let wrote = stores.put_files(t.repo, files, crate::now(), move |_| {
+        Ok(asked.permissions().reads_code(installation).then_some(()))
     });
-    let wrote = wrote.await?.is_some();
-    match app.permissions().reads_code(installation) {
-        true => Ok(wrote),
-        false => Err(Failed::Withheld),
-    }
+    wrote.await?.ok_or(Failed::Withheld)
+}
+
+/// Runs what takes the processor a while on a thread that nobody else waits for.
+pub(super) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Failed> {
+    let done = tokio::task::spawn_blocking(f).await;
+    done.map_err(|_| Failed::Db(dbrt::Error::Panicked))
 }
 
 /// A PR as the store has it.
@@ -649,7 +685,11 @@ async fn pull(app: &App, job: &Job, further: &AtomicBool) -> Result<(), Failed> 
         };
         let h = history::reach(app, job, &heads, base, false).await?;
         let base = then.or_else(|| h.branches.get(&row.base_ref).copied());
-        base.and_then(|base| h.graph.compare(&base, &head))
+        blocking(move || {
+            let base = h.graph.base(&base?)?;
+            h.graph.compare(&base, &head)
+        })
+        .await?
     };
     let compared = compared.ok_or(Failed::again("git doesn't have its head and its base"))?;
     let p = Pull {
@@ -694,9 +734,9 @@ async fn pull(app: &App, job: &Job, further: &AtomicBool) -> Result<(), Failed> 
     let missing = missing(app, repo, wants).await?;
     let stored = same.is_some_and(|w| w.behind == compared.behind) && now == sides;
     if !stored || !missing.is_empty() {
-        let files = fetch(app, job, missing, Priority::Pull).await?;
-        files.give_up(&mut now);
-        if !put(&p, files.packed, now.clone(), at(level)).await? {
+        let too_large = bring(app, job, missing, Priority::Pull).await?;
+        give_up(&too_large, &mut now);
+        if !put(&p, now.clone(), at(level)).await? {
             return Ok(());
         }
         further.store(true, Ordering::Relaxed);
@@ -730,21 +770,28 @@ async fn list_commits(p: &Pull<'_>, own: &[Oid]) -> Result<bool, Failed> {
     let still = p.still();
     let changed = write(p.app, &p.job.target, move |tx| {
         if !still(tx)? {
-            return Ok(false);
+            return Ok(Some(false));
         }
-        let list = history::list(tx, &own)?;
+        let Some(list) = history::list(tx, &own)? else {
+            return Ok(None);
+        };
         let held = q::pull(tx, number)?;
         let digest = read::commits_digest(&list);
         if held.is_some_and(|h| {
             (h.commits_head.as_ref(), h.from_history, &h.commits_digest)
                 == (Some(&head), Some(total), &digest)
         }) {
-            return Ok(false);
+            return Ok(Some(false));
         }
         read::put_commits(tx, number, &head, &list, Some(total))?;
-        Ok(true)
+        Ok(Some(true))
     })
     .await?;
+    let Some(changed) = changed else {
+        // The history was deleted since it was read, and beghu may read it again already.
+        p.app.repo_store().code.histories.forget(p.job.target.repo);
+        return Err(Failed::again("its commits left the store meanwhile"));
+    };
     if changed {
         tell(p.app, &p.job.target, &["commits"]);
     }
@@ -755,7 +802,7 @@ async fn list_commits(p: &Pull<'_>, own: &[Oid]) -> Result<bool, Failed> {
 /// same two blobs before (`held`) stays.
 async fn read_sides(p: &Pull<'_>, merge_base: Oid, held: &[Side]) -> Result<Vec<Side>, Failed> {
     let fetch = &Fetch::trees(vec![merge_base, p.head]);
-    let (trees, roots) = ask(p.app, p.job, Priority::History, |git| async move {
+    let ((trees, roots), _room) = ask(p.app, p.job, Priority::History, |git| async move {
         let mut trees = Trees::default();
         let mut roots = HashMap::new();
         let mut bad = None;
@@ -846,27 +893,24 @@ async fn missing(app: &App, repo: i64, mut blobs: Vec<Sha>) -> Result<Vec<Sha>, 
     Ok(blobs)
 }
 
-/// Files fetched, ready to be stored, and the ones too large to be.
-#[derive(Default)]
-struct Files {
-    packed: Vec<Packed>,
-    too_large: HashSet<Sha>,
-}
-
-impl Files {
-    /// Says of the sides that need one too large that nothing fetches them.
-    fn give_up(&self, sides: &mut [Side]) {
-        for s in sides {
-            if blobs(s).any(|b| self.too_large.contains(&b)) {
-                s.kept = -1;
-            }
+/// Says of the sides that need one of `too_large` that nothing fetches them.
+fn give_up(too_large: &HashSet<Sha>, sides: &mut [Side]) {
+    for s in sides {
+        if blobs(s).any(|b| too_large.contains(&b)) {
+            s.kept = -1;
         }
     }
 }
 
-/// Fetches `wants` in one request, or in halves when an answer holds too much.
-async fn fetch(app: &App, job: &Job, wants: Vec<Sha>, priority: Priority) -> Result<Files, Failed> {
-    let mut out = Files::default();
+/// Fetches `wants` in one request, or in halves when an answer would hold too much, and stores each
+/// answer as it comes. The ones too large to be fetched.
+async fn bring(
+    app: &App,
+    job: &Job,
+    wants: Vec<Sha>,
+    priority: Priority,
+) -> Result<HashSet<Sha>, Failed> {
+    let mut too_large = HashSet::new();
     let mut next = vec![wants];
     while let Some(wants) = next.pop() {
         if wants.is_empty() {
@@ -883,11 +927,11 @@ async fn fetch(app: &App, job: &Job, wants: Vec<Sha>, priority: Priority) -> Res
             .await?;
             Ok(came)
         });
-        let came = match got.await {
-            Ok(came) => came,
+        let (came, _room) = match got.await {
+            Ok(got) => got,
             Err(Failed::Git(Error::TooMuch(_))) => {
                 match &wants[..] {
-                    [one] => drop(out.too_large.insert(*one)),
+                    [one] => drop(too_large.insert(*one)),
                     _ => {
                         let (a, b) = wants.split_at(wants.len() / 2);
                         next.extend([b.to_vec(), a.to_vec()]);
@@ -897,22 +941,23 @@ async fn fetch(app: &App, job: &Job, wants: Vec<Sha>, priority: Priority) -> Res
             }
             Err(e) => return Err(e),
         };
-        let asked: HashSet<Sha> = wants.iter().copied().collect();
-        let packed = tokio::task::spawn_blocking(move || {
-            came.into_iter()
-                .filter(|(id, _)| asked.contains(id))
+        let mut left: HashSet<Sha> = wants.into_iter().collect();
+        let (packed, left) = blocking(move || {
+            let packed = came
+                .into_iter()
+                .filter(|(id, _)| left.remove(id))
                 .map(|(id, data)| repo_db::pack(id, &data))
-                .collect::<std::io::Result<Vec<Packed>>>()
+                .collect::<std::io::Result<Vec<Packed>>>();
+            (packed, left)
         })
-        .await
-        .map_err(|_| Failed::Db(dbrt::Error::Panicked))?
-        .map_err(|e| Failed::Db(dbrt::Error::Io(e)))?;
-        if packed.len() < wants.len() {
+        .await?;
+        if !left.is_empty() {
             return Err(Failed::again("git left out files it was asked for"));
         }
-        out.packed.extend(packed);
+        let packed = packed.map_err(|e| Failed::Db(dbrt::Error::Io(e)))?;
+        write_files(app, &job.target, packed).await?;
     }
-    Ok(out)
+    Ok(too_large)
 }
 
 /// How a PR's code stands, all told.
@@ -923,16 +968,11 @@ struct At {
     level: i64,
 }
 
-/// Stores the PR's sides, and `files`; whether it was still at this head.
-async fn put(
-    p: &Pull<'_>,
-    files: Vec<Packed>,
-    mut sides: Vec<Side>,
-    at: At,
-) -> Result<bool, Failed> {
+/// Stores the PR's sides, whose files are stored; whether it was still at this head.
+async fn put(p: &Pull<'_>, mut sides: Vec<Side>, at: At) -> Result<bool, Failed> {
     let (number, head, updated_at) = (p.number(), p.head, p.job.updated_at);
     let still = p.still();
-    write_files(p.app, &p.job.target, files, move |tx| {
+    write(p.app, &p.job.target, move |tx| {
         if !still(tx)? {
             return Ok(false);
         }
@@ -977,24 +1017,22 @@ async fn rest(
         false => Priority::Selection,
     };
     let batches: Vec<Vec<Sha>> = missing.chunks(2 * BATCH).map(<[Sha]>::to_vec).collect();
-    let too_large: Vec<Files> = stream::iter(batches)
+    let too_large: Vec<HashSet<Sha>> = stream::iter(batches)
         .map(|wants| async move {
-            let mut files = fetch(app, job, wants, priority).await?;
-            let packed = std::mem::take(&mut files.packed);
-            write_files(app, &job.target, packed, |_| Ok(true)).await?;
+            let too_large = bring(app, job, wants, priority).await?;
             further.store(true, Ordering::Relaxed);
-            Ok::<_, Failed>(files)
+            Ok::<_, Failed>(too_large)
         })
         .buffer_unordered(BATCHES_AT_ONCE)
         .try_collect()
         .await?;
     let mut changed = !whole;
-    for files in too_large {
-        changed |= !files.too_large.is_empty();
-        files.give_up(&mut sides);
+    for too_large in too_large {
+        changed |= !too_large.is_empty();
+        give_up(&too_large, &mut sides);
     }
     if changed {
-        put(p, Vec::new(), sides, at).await?;
+        put(p, sides, at).await?;
     }
     Ok(())
 }
@@ -1105,7 +1143,8 @@ async fn lines(p: &Pull<'_>, own: &[Oid], further: &AtomicBool) -> Result<(), Fa
     });
     let without = without.await?;
     if without.is_empty() {
-        return Ok(());
+        // Another PR with the same commits may have had them since this one's list was made.
+        return list_commits(p, own).await.map(drop);
     }
     let batches: Vec<Vec<Oid>> = without.chunks(LINES_A_QUERY).map(<[Oid]>::to_vec).collect();
     let done = stream::iter(batches)
@@ -1199,21 +1238,26 @@ async fn bases(app: &App, job: &Job) -> Result<(), Failed> {
             .stores
             .read(t.repo, Caller::Sweep, |c| q::open_code(c, 0))
             .await?;
-        let mut moved = Vec::new();
-        for p in open {
-            let (Some(was), Some(head), Some(base)) =
-                (p.merge_base, oid(&p.head_sha), h.branches.get(&p.base_ref))
-            else {
-                continue;
-            };
-            if let Some(now) = h.graph.compare(base, &head) {
-                let same = now.merge_base.0[..] == was[..];
-                if !same || p.behind != Some(now.behind) {
-                    moved.push((p.number, p.updated_at.unwrap_or(0), now.behind, same));
+        blocking(move || {
+            let mut bases: HashMap<Oid, Option<Base>> = HashMap::new();
+            let mut moved = Vec::new();
+            for p in open {
+                let (Some(was), Some(head), Some(base)) =
+                    (p.merge_base, oid(&p.head_sha), h.branches.get(&p.base_ref))
+                else {
+                    continue;
+                };
+                let base = bases.entry(*base).or_insert_with(|| h.graph.base(base));
+                if let Some(now) = base.as_ref().and_then(|b| h.graph.compare(b, &head)) {
+                    let same = now.merge_base.0[..] == was[..];
+                    if !same || p.behind != Some(now.behind) {
+                        moved.push((p.number, p.updated_at.unwrap_or(0), now.behind, same));
+                    }
                 }
             }
-        }
-        moved
+            moved
+        })
+        .await?
     };
     if moved.is_empty() {
         return Ok(());

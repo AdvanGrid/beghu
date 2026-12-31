@@ -2,8 +2,9 @@
 -- with an installation that grants Contents. All of it goes at once when that's withdrawn. Objects'
 -- names (SHA-1) are 20 bytes here.
 
--- Every commit a base branch or a PR's head reaches. One is only ever here with everything before
--- it, so the merge base of two of them, and what's between, is known without asking.
+-- Every commit a base branch or a PR's head reaches. A long history comes in parts, the newest first:
+-- until the last is here some parents aren't, and nothing is worked out from a commit that comes after
+-- such a hole. Of the others the merge base of two, and what's between, is known without asking.
 CREATE TABLE commits (
   id INTEGER PRIMARY KEY,
   sha BLOB NOT NULL UNIQUE,
@@ -73,6 +74,18 @@ CREATE TABLE blobs (
   data BLOB
 );
 CREATE INDEX blobs_unused ON blobs(unused_since) WHERE unused_since IS NOT NULL;
+
+-- What's true of all of the repo's code, in one row.
+CREATE TABLE code_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  -- 1 from when its code is deleted for good until no byte of it is left in this file, its log and the
+  -- folder beside it: a crash in between leaves it, and the next look goes on.
+  erasing INTEGER NOT NULL DEFAULT 0,
+  -- The most commits a history may have, once this one turned out to have more: its PRs go without
+  -- their code. NULL: it's here, or on its way.
+  too_long INTEGER
+);
+INSERT INTO code_state (id) VALUES (1);
 
 -- Each commit's lines, once known.
 ALTER TABLE pull_commits ADD COLUMN additions INTEGER;

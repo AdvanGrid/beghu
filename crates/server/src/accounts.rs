@@ -529,6 +529,9 @@ async fn lose_access(app: &App, account: i64, disconnected: Option<i64>) {
     // After the delete, so a tab that signs in again from here finds the mirror gone.
     app.hub()
         .publish(account, Push::switched(Some(account), true));
+    drop(turn);
+    // The stores of the repos only it synced.
+    crate::repo_store::delete_unused(app).await;
 }
 
 /// A Disconnect's mark (`disconnected_at`): when it disconnected, in Unix milliseconds, and
@@ -744,8 +747,10 @@ async fn go_dormant(app: &App, account: i64, seen: i64) {
             if status_of(app, account).await != Some(AccountStatus::Dormant) {
                 return;
             }
-            // Its repos leave the sweeps, unless an active account syncs them too.
+            // Its repos leave the sweeps, unless an active account syncs them too, and their stores
+            // go.
             app.reconcile().repos_changed();
+            crate::repo_store::delete_unused(app).await;
         }
         Ok(Decision::Kept) => {
             eprintln!("account {account}: used as it was going dormant; it stays active")

@@ -7,9 +7,14 @@
 //! - **A large file and its row** are never apart for a reader: it's written under a temporary name,
 //!   and renamed by the store's one writer just before the row. What a crash leaves between the two
 //!   is a file with no row, which [`RepoStores::tidy`] deletes. A row whose file is gone holds nothing
-//!   ([`RepoStores::file`], [`RepoStores::held`]).
+//!   ([`RepoStores::file`], [`RepoStores::held_files`]).
+//! - **What deleting leaves.** [`RepoStores::forget_code`] (Contents was withdrawn) leaves no byte of
+//!   it: it writes the store's file anew from what stays and empties its log, and goes on with that
+//!   after a crash. [`RepoStores::tidy`] and [`RepoStores::prune`] delete all the time, so they do
+//!   the cheap part ([`let_go`]): pages go back to the disk and the log is emptied, but a piece of a
+//!   row can stay in the unused end of a page that has others, until that's written over.
 
-use crate::{Caller, Connection, Error, QueryResult, RepoId, RepoStores, Transaction, q, vacuum};
+use crate::{Caller, Connection, Error, QueryResult, RepoId, RepoStores, Transaction, q};
 use rusqlite::TransactionBehavior;
 use std::collections::HashSet;
 use std::io::Write as _;
@@ -124,18 +129,28 @@ fn file_name(sha: &[u8]) -> String {
     format!("{}.zst", hex(sha))
 }
 
+/// A large file under its temporary name, which goes with this unless it was renamed: whatever stops
+/// the write, none of it stays behind.
+struct Beside(PathBuf);
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Writes `data` under a name of its own in `dir`: the file, to be renamed.
-fn write_beside(dir: &Path, sha: &Sha, data: &[u8]) -> std::io::Result<PathBuf> {
+fn write_beside(dir: &Path, sha: &Sha, data: &[u8]) -> std::io::Result<Beside> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
     std::fs::create_dir_all(dir)?;
     let name = format!("{}.{}.tmp", hex(sha), N.fetch_add(1, Ordering::Relaxed));
-    let path = dir.join(name);
-    let mut f = std::fs::File::create(&path)?;
+    let beside = Beside(dir.join(name));
+    let mut f = std::fs::File::create(&beside.0)?;
     f.write_all(data)?;
     // On the disk before the row that names it.
     f.sync_all()?;
-    Ok(path)
+    Ok(beside)
 }
 
 fn io(e: std::io::Error) -> rusqlite::Error {
@@ -165,11 +180,11 @@ impl RepoStores {
         let at = dir.clone();
         let files = tokio::task::spawn_blocking(move || {
             let beside = |f: Packed| {
-                let path = match f.data.len() >= OUTSIDE {
+                let beside = match f.data.len() >= OUTSIDE {
                     true => Some(write_beside(&at, &f.sha, &f.data)?),
                     false => None,
                 };
-                Ok((f, path))
+                Ok((f, beside))
             };
             files
                 .into_iter()
@@ -183,14 +198,11 @@ impl RepoStores {
             .write(repo, Caller::Sweep, move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let Some(out) = with(&tx)? else {
-                    for path in files.iter().filter_map(|(_, beside)| beside.as_ref()) {
-                        let _ = std::fs::remove_file(path);
-                    }
                     return Ok(None);
                 };
                 let mut blobs = HashSet::new();
                 for (f, beside) in &files {
-                    if let Some(path) = beside {
+                    if let Some(Beside(path)) = beside {
                         std::fs::rename(path, dir.join(file_name(&f.sha))).map_err(io)?;
                     }
                     let data = beside.is_none().then_some(&f.data[..]);
@@ -251,6 +263,7 @@ impl RepoStores {
         let dir = self.blobs_dir(repo);
         self.files
             .write(repo, Caller::Sweep, move |conn| {
+                zero_deleted(conn)?;
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let gone = q::blobs_unused(&tx, before)?;
                 for b in &gone {
@@ -258,7 +271,7 @@ impl RepoStores {
                 }
                 tx.commit()?;
                 if !gone.is_empty() {
-                    vacuum(conn)?;
+                    let_go(conn)?;
                 }
                 let named = q::blobs_outside(conn)?;
                 let named: HashSet<String> = named.iter().map(|sha| file_name(sha)).collect();
@@ -266,26 +279,30 @@ impl RepoStores {
                 // under a temporary name.
                 drop_files(&dir, |name, old| {
                     !named.contains(name) && (old || !name.ends_with(".tmp"))
-                });
+                })
+                .map_err(io)?;
                 Ok(gone.len())
             })
             .await
     }
 
-    /// Deletes everything read with Contents: the installation doesn't grant it any more. The
-    /// commits' lists stay as GitHub's own would have them, its newest `most` with no lines;
-    /// `digest` names each. Whether there was anything.
+    /// Deletes everything read with Contents, for good: the installation doesn't grant it any more.
+    /// The commits' lists stay as GitHub's own would have them, its newest `most` with no lines;
+    /// `digest` names each. Whether there was anything. After `Ok`, no byte of it is in the store's
+    /// file, its log or the folder beside it. After an error some may be ([`Error::CheckpointBusy`]:
+    /// a reader held the log), though no row says so: the next call goes on with it.
     pub async fn forget_code<D>(&self, repo: RepoId, most: usize, digest: D) -> Result<bool, Error>
     where
         D: Fn(&[q::CommitsRow]) -> String + Send + 'static,
     {
         let dir = self.blobs_dir(repo);
-        self.files
+        let erased = self
+            .files
             .write(repo, Caller::Sweep, move |conn| {
-                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                if !q::holds_code(&tx)? {
-                    return Ok(false);
+                if !q::holds_code(conn)? && !any_file(&dir) {
+                    return Ok(Some(false));
                 }
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 for p in q::pulls_from_history(&tx)? {
                     let mut list = q::commits(&tx, p.number)?;
                     list.drain(..list.len().saturating_sub(most));
@@ -307,10 +324,35 @@ impl RepoStores {
                 q::forget_code(&tx)?;
                 q::forget_commits(&tx)?;
                 q::forget_branches(&tx)?;
+                q::set_erasing(&tx, true)?;
                 tx.commit()?;
-                vacuum(conn)?;
-                drop_files(&dir, |_, _| true);
-                Ok(true)
+                drop_files(&dir, |_, _| true).map_err(io)?;
+                // Little is left to write. Its copy is in memory meanwhile: a server's image may have
+                // nowhere for temporary files.
+                conn.pragma_update(None, "temp_store", "MEMORY")?;
+                let anew = conn.execute_batch("VACUUM");
+                conn.pragma_update(None, "temp_store", "DEFAULT")?;
+                anew?;
+                if !dbrt::pool::empty_log(conn)? {
+                    return Ok(None);
+                }
+                q::set_erasing(conn, false)?;
+                Ok(Some(true))
+            })
+            .await?;
+        erased.ok_or(Error::CheckpointBusy)
+    }
+
+    /// The repo's history has more than `most` commits: what came of it goes.
+    pub async fn history_too_long(&self, repo: RepoId, most: i64) -> Result<(), Error> {
+        self.files
+            .write(repo, Caller::Sweep, move |conn| {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                q::forget_commits(&tx)?;
+                q::forget_branches(&tx)?;
+                q::set_too_long(&tx, most)?;
+                tx.commit()?;
+                let_go(conn)
             })
             .await
     }
@@ -335,30 +377,55 @@ impl RepoStores {
     }
 }
 
+/// What's deleted on this connection from here on is written over with zeros in the pages that are
+/// written anyway.
+pub(crate) fn zero_deleted(conn: &Connection) -> QueryResult<()> {
+    conn.pragma_update(None, "secure_delete", "FAST")
+}
+
+/// Gives the pages that a delete freed back to the disk, and empties the log, which had them too. A
+/// reader that holds the log leaves it for the next time.
+pub(crate) fn let_go(conn: &Connection) -> QueryResult<()> {
+    // It answers a row per page freed.
+    let mut freed = conn.prepare("PRAGMA incremental_vacuum")?;
+    let mut rows = freed.query([])?;
+    while rows.next()?.is_some() {}
+    drop(rows);
+    dbrt::pool::empty_log(conn)?;
+    Ok(())
+}
+
+fn entries(dir: &Path) -> std::io::Result<Vec<std::fs::DirEntry>> {
+    match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        r => r?.collect(),
+    }
+}
+
+fn any_file(dir: &Path) -> bool {
+    entries(dir).is_ok_and(|e| !e.is_empty())
+}
+
 /// Deletes the files in `dir` that `which` picks by their name, and whether they're old.
-fn drop_files(dir: &Path, which: impl Fn(&str, bool) -> bool) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries.flatten() {
+fn drop_files(dir: &Path, which: impl Fn(&str, bool) -> bool) -> std::io::Result<()> {
+    for e in entries(dir)? {
         let old = e
             .metadata()
             .and_then(|m| m.modified())
             .is_ok_and(|at| SystemTime::now().duration_since(at).unwrap_or_default() > LEFTOVER);
         if which(&e.file_name().to_string_lossy(), old) {
-            let _ = std::fs::remove_file(e.path());
+            match std::fs::remove_file(e.path()) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
         }
     }
+    Ok(())
 }
 
 fn disk(dir: &Path) -> std::io::Result<u64> {
-    let entries = match std::fs::read_dir(dir) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        r => r?,
-    };
     let mut bytes = 0;
-    for e in entries {
-        let e = e?;
+    for e in entries(dir)? {
         // One deleted meanwhile takes nothing.
         let Ok(meta) = e.metadata() else { continue };
         bytes += match meta.is_dir() {

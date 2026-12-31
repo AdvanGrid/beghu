@@ -8,7 +8,8 @@
 //! - **And its code** (`code.rs`, `history.rs`, `lane.rs`), over git, where the installation grants
 //!   Contents (`permissions.rs`): the repo's history, and so each PR's commits; both sides' blobs
 //!   of every file it changes; the files of its first screen, or all of them once it's selected.
-//!   When Contents is withdrawn, all of that goes ([`contents_changed`]).
+//!   When Contents is withdrawn, or a repo leaves its installation, all of that goes at once and
+//!   for good ([`contents_changed`], [`taken`]).
 //! - **How it's read** (`queue.rs`): a line per installation, a selected PR's reads first; the
 //!   rest, newest-updated PR first, only while more than a fifth of the installation's hour is
 //!   left, and no faster than GitHub's own limits allow (`pace.rs`). Each PR gets five attempts,
@@ -21,7 +22,7 @@
 //!   repo and has at least Read on it, as its mirror says. A PR's detail carries its totals
 //!   ([`section`]); the file list and the commits have addresses of their own (`serve.rs`).
 //! - **How long it lives**: a store goes once no active account syncs its repo ([`delete_unused`],
-//!   at startup and daily). A closed PR goes a day after it closed, or after it was last selected
+//!   as an account lets go of one, at startup and daily). A closed PR goes a day after it closed, or after it was last selected
 //!   ([`tend`], hourly and after a close). A file no PR here needs any more goes after an hour, a
 //!   PR nobody selected for a week goes back to its first screen, and all stores together stay
 //!   under a ceiling ([`keep_under`]).
@@ -333,8 +334,8 @@ async fn synced(app: &App) -> Vec<i64> {
     }
 }
 
-/// Deletes the stores of repos no active account syncs: at startup, before anything opens one,
-/// and daily.
+/// Deletes the stores of repos no active account syncs, with whatever an earlier delete left behind:
+/// at startup, before anything opens one, when an account stops syncing one, and daily.
 pub async fn delete_unused(app: &App) {
     // Before the first sign-in, a store belongs to a mirror made before its account was (the dev
     // stack's pristine ones), as `repos::adopt_mirror_pick` has it.
@@ -346,21 +347,27 @@ pub async fn delete_unused(app: &App) {
             return;
         }
     }
-    let held = match app.repo_store().held().await {
-        Ok(held) => held,
-        Err(e) => {
+    let stores = app.repo_store().stores.clone();
+    let found = match tokio::task::spawn_blocking(move || stores.found()).await {
+        Ok(Ok(found)) => found,
+        Ok(Err(e)) => {
             eprintln!("repo store: listing the stores failed: {e}");
             return;
         }
+        Err(_) => return,
     };
-    for repo in held {
-        let control = app.0.control.clone();
-        // Asked again once the work in flight on it is done: an account may have picked the repo
-        // meanwhile.
-        let unused = async move {
+    for repo in found {
+        let unused = |control: Arc<control_db::Control>| async move {
             let who = control.read(move |c| control_db::q::fan_out_targets(c, repo));
             matches!(who.await, Ok(who) if who.is_empty())
         };
+        // A store is refused to everyone while its delete is decided: one in use is left alone.
+        if !unused(app.0.control.clone()).await {
+            continue;
+        }
+        // Asked again once the work in flight on it is done: an account may have picked the repo
+        // meanwhile.
+        let unused = unused(app.0.control.clone());
         match app.repo_store().stores.delete_if(repo, unused).await {
             Ok(repo_db::Decision::Deleted) => {
                 eprintln!("repo store: repo {repo}: no active account syncs it; deleted");
@@ -494,13 +501,18 @@ pub async fn catch_up(app: &App, repo: i64) {
     if !app.permissions().reads_code(installation) {
         return;
     }
+    let longest = s.cfg.longest_history as i64;
     let read = s
         .stores
-        .read(repo, Caller::Sweep, |c| {
-            repo_db::q::open_code(c, code::LINES_OF as i64)
+        .read(repo, Caller::Sweep, move |c| {
+            let mut open = repo_db::q::open_code(c, code::LINES_OF as i64)?;
+            // Without a history nothing comes but GitHub's own list of each PR's commits.
+            let too_long = repo_db::q::too_long(c, longest)?;
+            open.retain(|p| if too_long { p.unlisted } else { p.missing });
+            Ok(open)
         })
         .await;
-    for p in read.unwrap_or_default().into_iter().filter(|p| p.missing) {
+    for p in read.unwrap_or_default() {
         let target = Target {
             number: p.number,
             ..repo_itself.clone()
@@ -544,35 +556,60 @@ async fn repo_target(app: &App, repo: i64) -> Option<Target> {
     None
 }
 
-/// Deletes what was read with Contents, if the repo's installation doesn't grant it any more;
-/// whether there was any.
+/// Deletes what was read with Contents, if beghu may not read the repo's code any more; whether there
+/// was any.
 async fn follow_contents(app: &App, repo: i64) -> bool {
     let Some(t) = repo_target(app, repo).await else {
         return false;
     };
-    let withheld = |app: &App| {
-        app.permissions()
-            .missing(t.installation, "contents", "read")
-            .is_some()
-    };
-    if !withheld(app) {
-        return false;
-    }
+    let withdrawn = || app.permissions().code_withdrawn(t.installation);
+    withdrawn() && erase_code(app, repo, "beghu may not read its code any more", withdrawn).await
+}
+
+/// Deletes what was read with Contents of the repo for good ([`RepoStores::forget_code`]); whether
+/// there was any. What keeps some of its bytes there (a reader, a full disk) is waited out as a read
+/// that fails is, for as long as it's `still` to go, and after that the next [`catch_up`] goes on with
+/// it.
+async fn erase_code(app: &App, repo: i64, why: &str, still: impl Fn() -> bool) -> bool {
     let s = app.repo_store();
-    s.code.histories.forget(repo).await;
-    let most = read::MOST_COMMITS;
-    match s.stores.forget_code(repo, most, read::commits_digest).await {
-        Ok(true) => {
-            eprintln!(
-                "repo store: {}/{}: Contents was withdrawn; its code is deleted",
-                t.owner, t.name
-            );
-            return true;
+    let mut waits = s.cfg.retry_waits.iter();
+    loop {
+        let gone = s
+            .stores
+            .forget_code(repo, read::MOST_COMMITS, read::commits_digest)
+            .await;
+        // After its rows, so whoever needs the history next finds what the store has of it.
+        s.code.histories.forget(repo);
+        let e = match gone {
+            Ok(true) => {
+                eprintln!("repo store: repo {repo}: {why}; what was kept of it is deleted");
+                return true;
+            }
+            Ok(false) | Err(dbrt::Error::Sealed | dbrt::Error::Deleted) => return false,
+            Err(e) => e,
+        };
+        eprintln!("repo store: deleting repo {repo}'s code: {e}");
+        let any = matches!(e, dbrt::Error::CheckpointBusy);
+        match waits.next() {
+            Some(wait) => tokio::time::sleep(*wait).await,
+            None => return any,
         }
-        Ok(false) | Err(dbrt::Error::Sealed | dbrt::Error::Deleted) => {}
-        Err(e) => eprintln!("repo store: deleting repo {repo}'s code: {e}"),
+        if !still() {
+            return any;
+        }
     }
-    false
+}
+
+/// An installation doesn't reach `repos` any more, says GitHub: it was uninstalled or suspended, or
+/// its owner took them out of it. Their code goes now. The rest of each store follows once the
+/// accounts have stopped syncing the repo ([`delete_unused`]).
+pub(crate) fn taken(app: &App, repos: Vec<i64>) {
+    app.spawn(move |app| async move {
+        let held = app.repo_store().held().await.unwrap_or_default();
+        for repo in repos.into_iter().filter(|r| held.contains(r)) {
+            erase_code(&app, repo, "it left beghu's installation", || true).await;
+        }
+    });
 }
 
 /// What `installation` grants of Contents changed: its repos' code is read, or deleted.
@@ -598,9 +635,17 @@ pub(crate) async fn pushed(app: &App, t: Target, branch: &str) {
     if !s.cfg.read_ahead {
         return;
     }
+    // GitHub sends a push to every repo the App is on: one nobody syncs has no store, and gets none.
+    let repo = t.repo;
+    let who = app
+        .control()
+        .read(move |c| control_db::q::fan_out_targets(c, repo));
+    if !matches!(who.await, Ok(who) if !who.is_empty()) {
+        return;
+    }
     let read = s
         .stores
-        .read(t.repo, Caller::Webhook, |c| repo_db::q::open_code(c, 0))
+        .read(repo, Caller::Webhook, |c| repo_db::q::open_code(c, 0))
         .await;
     if read.is_ok_and(|open| open.iter().any(|p| p.base_ref == branch)) {
         code::queue_bases(app, &t);
@@ -619,19 +664,38 @@ pub(crate) async fn analysed(app: &App, repo: i64, number: i64) {
 /// after 30 seconds, and finds out that Contents was withdrawn ([`code::warm`]).
 async fn keep_warm(app: App) {
     let s = app.repo_store();
+    // The repos that didn't answer: one that GitHub renamed or deleted a moment ago, say. Another of
+    // the installation's is asked next time, and the log hears of each once until it answers.
+    let (mut silent, mut said) = (HashSet::new(), HashSet::new());
     loop {
         tokio::time::sleep(s.cfg.warm_every).await;
-        for t in watched(&app).await {
-            if let Err(Failed::Again { why, .. }) = code::warm(&app, &t).await {
-                eprintln!("repo store: keeping git's connection: {why}");
+        for repos in watched(&app).await.into_values() {
+            if repos.iter().all(|t| silent.contains(&t.repo)) {
+                silent.retain(|r| repos.iter().all(|t| t.repo != *r));
+            }
+            let Some(t) = repos.iter().find(|t| !silent.contains(&t.repo)) else {
+                continue;
+            };
+            match code::warm(&app, t).await {
+                Ok(()) => drop(said.remove(&t.repo)),
+                Err(Failed::Again { why, .. }) => {
+                    silent.insert(t.repo);
+                    if said.insert(t.repo) {
+                        eprintln!(
+                            "repo store: {}/{}: keeping git's connection: {why}",
+                            t.owner, t.name
+                        );
+                    }
+                }
+                Err(_) => {}
             }
         }
     }
 }
 
-/// A repo of each installation with Contents that someone with beghu open syncs one of.
-async fn watched(app: &App) -> Vec<Target> {
-    let mut found: Vec<Target> = Vec::new();
+/// The repos that someone with beghu open syncs, by their installation, for each with Contents.
+async fn watched(app: &App) -> HashMap<i64, Vec<Target>> {
+    let mut found: HashMap<i64, Vec<Target>> = HashMap::new();
     for account in app.hub().live_accounts() {
         let repos = app
             .mirrors()
@@ -640,17 +704,19 @@ async fn watched(app: &App) -> Vec<Target> {
         for repo in repos.unwrap_or_default() {
             if let Some(t) = repo_target(app, repo.id).await
                 && app.permissions().reads_code(t.installation)
-                && found.iter().all(|f| f.installation != t.installation)
             {
-                found.push(t);
+                let of = found.entry(t.installation).or_default();
+                if of.iter().all(|f| f.repo != t.repo) {
+                    of.push(t);
+                }
             }
         }
     }
     found
 }
 
-/// A PR read back from GitHub (`pulls.rs`), as every webhook about it has it: its store follows. One that closed gets a last read; a closed one the store
-/// doesn't hold is left out of it.
+/// A PR read back from GitHub (`pulls.rs`), as every webhook about it has it: its store follows. One
+/// that closed gets a last read; a closed one the store doesn't hold is left out of it.
 pub(crate) async fn changed(app: &App, target: Target, updated_at: i64, facts: Facts) {
     let s = app.repo_store();
     if !s.cfg.read_ahead {

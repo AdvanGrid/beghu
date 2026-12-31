@@ -147,6 +147,11 @@ pub struct RepoStoreConfig {
     pub unused_for: Duration,
     /// How long a PR that was selected keeps all of its files since it last was (7 days).
     pub whole_for: Duration,
+    /// What git's answers under way may hold in memory, all of them together (256 MB). One may have a
+    /// 32nd of it, and more once that turned out too little, up to half (`repo_store/code.rs`, `ask`).
+    pub git_memory: u64,
+    /// The most commits a repo's history may have for beghu to keep it (a million).
+    pub longest_history: usize,
     /// `BEGHU_REPO_STORE_MAX`: what all stores together may take, in bytes (5 GB).
     pub max_bytes: u64,
     /// The shortest wait between two times the stores are held against that (a minute).
@@ -169,6 +174,8 @@ impl Default for RepoStoreConfig {
             closed_kept_for: Duration::from_secs(24 * 60 * 60),
             unused_for: Duration::from_secs(60 * 60),
             whole_for: Duration::from_secs(7 * 24 * 60 * 60),
+            git_memory: 256 << 20,
+            longest_history: 1_000_000,
             max_bytes: 5_000_000_000,
             measure_every: Duration::from_secs(60),
             warm_every: Duration::from_secs(25),

@@ -50,11 +50,12 @@ SELECT NOT EXISTS (SELECT 1 FROM pull_code)
   AS "catching_up!: bool";
 
 -- The open PRs, by whether anything of their code is missing: another head, commits not from the
--- history or without their lines, a file that should be here, or a binary's size.
+-- history or without their lines, a file that should be here, or a binary's size. And by whether no
+-- commits are listed at its head.
 -- name: open_code :many
 -- param: lines_of i64
 SELECT p.number, p.head_sha, p.base_ref, c.merge_base AS "merge_base?", c.behind AS "behind?",
-  c.updated_at AS "updated_at?",
+  c.updated_at AS "updated_at?", p.commits_head IS NOT p.head_sha AS "unlisted!: bool",
   c.number IS NULL OR lower(hex(c.head)) <> p.head_sha
   OR p.from_history IS NULL OR p.commits_head IS NOT p.head_sha
   OR EXISTS (SELECT 1 FROM pull_commits k WHERE k.number = p.number AND k.additions IS NULL
@@ -204,10 +205,23 @@ DELETE FROM commits;
 -- name: forget_branches :exec
 DELETE FROM branches;
 
--- Whether anything read with Contents is here.
+-- Whether anything read with Contents is here, or its bytes may be still.
 -- name: holds_code :one
 SELECT EXISTS (SELECT 1 FROM commits) OR EXISTS (SELECT 1 FROM pull_code)
-    OR EXISTS (SELECT 1 FROM blobs) AS "held!: bool";
+    OR EXISTS (SELECT 1 FROM blobs) OR EXISTS (SELECT 1 FROM code_state WHERE erasing = 1) AS "held!: bool";
+
+-- name: set_erasing :exec
+-- param: erasing bool
+UPDATE code_state SET erasing = :erasing, too_long = NULL;
+
+-- name: set_too_long :exec
+-- param: most i64
+UPDATE code_state SET too_long = :most;
+
+-- Whether the repo's history has more commits than `:most`, as far as is known.
+-- name: too_long :one
+-- param: most i64
+SELECT EXISTS (SELECT 1 FROM code_state WHERE too_long >= :most) AS "too_long!: bool";
 
 -- The PRs whose commits are the history's.
 -- name: pulls_from_history :many

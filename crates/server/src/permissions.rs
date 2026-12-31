@@ -101,6 +101,8 @@ pub enum MissingCause {
 struct Known {
     app: Option<Grants>,
     installations: HashMap<i64, Installed>,
+    /// GitHub has listed them all since this start: one that isn't here isn't installed.
+    listed: bool,
     /// When GitHub's refusal last had an installation read.
     reread: HashMap<i64, Instant>,
 }
@@ -165,6 +167,15 @@ impl Permissions {
     /// Whether beghu may read the installation's code.
     pub fn reads_code(&self, installation: i64) -> bool {
         self.granted(installation, "contents", "read")
+    }
+
+    /// Whether beghu knows that it may not read the installation's code: it doesn't grant Contents, or
+    /// it's gone. Not while nothing has been heard of it since a start.
+    pub fn code_withdrawn(&self, installation: i64) -> bool {
+        self.with(|k| match k.installations.get(&installation) {
+            Some(i) => !i.grants.has("contents", "read"),
+            None => k.listed,
+        })
     }
 
     /// Why `installation` doesn't grant `permission` at `least`; `None` if it does, or if beghu
@@ -238,8 +249,11 @@ fn title(permission: &str) -> String {
     }
 }
 
-/// What an installation grants now, wherever it was heard.
+/// What an installation grants now, wherever it was heard: nothing while it's suspended.
 async fn heard(app: &App, now: Granted) {
+    if now.suspended {
+        return uninstalled(app, now.id).await;
+    }
     let p = app.permissions();
     let grants = Grants {
         permissions: now.permissions,
@@ -290,7 +304,7 @@ pub(crate) async fn tell(app: &App, installation: i64) {
     }
 }
 
-/// The installation is gone, and so is what it granted.
+/// The installation is gone, or suspended, and so is what it granted.
 pub async fn uninstalled(app: &App, installation: i64) {
     let p = app.permissions();
     if p.with(|k| k.installations.remove(&installation)).is_none() {
@@ -392,6 +406,7 @@ pub async fn read(app: &App) -> bool {
     };
     asks(app, own).await;
     let p = app.permissions();
+    p.with(|k| k.listed = true);
     let known: Vec<i64> = p.with(|k| k.installations.keys().copied().collect());
     for id in known {
         if !installed.iter().any(|i| i.id == id) {

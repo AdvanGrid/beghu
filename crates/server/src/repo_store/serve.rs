@@ -148,6 +148,7 @@ pub async fn section(
     head: Option<&str>,
     base: Option<&str>,
 ) -> Option<PullSection> {
+    let longest = app.repo_store().cfg.longest_history as i64;
     let held = app
         .repo_store()
         .read(app, account, repo, move |c, code| {
@@ -165,6 +166,8 @@ pub async fn section(
                 false => None,
             };
             let reading = match (code, &read) {
+                // Nothing reads it: GitHub's own list of its commits is all there is.
+                (true, None) if q::too_long(c, longest)? => None,
                 (true, None) if q::catching_up(c, number)? => Some(PullReading::Repo),
                 (true, None) => Some(PullReading::Pull),
                 _ => None,

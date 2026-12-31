@@ -168,6 +168,47 @@ impl Store {
         self.stores.blobs_dir(self.id).join(name)
     }
 
+    /// How many compressed files' first bytes the store's file and its log have in them, whatever its
+    /// rows say.
+    fn frames(&self) -> usize {
+        let log = PathBuf::from(format!("{}-wal", self.db.display()));
+        let found = |at: &PathBuf| {
+            let bytes = std::fs::read(at).unwrap_or_default();
+            let frame = [0x28, 0xb5, 0x2f, 0xfd];
+            bytes.windows(4).filter(|w| *w == frame).count()
+        };
+        found(&self.db) + found(&log)
+    }
+
+    fn holds_bytes(&self, bytes: &[u8]) -> bool {
+        let log = PathBuf::from(format!("{}-wal", self.db.display()));
+        [&self.db, &log].into_iter().any(|at| {
+            let all = std::fs::read(at).unwrap_or_default();
+            all.windows(bytes.len()).any(|w| w == bytes)
+        })
+    }
+
+    /// Waits until nothing of the repo's code is anywhere on the disk.
+    async fn until_erased(&self) {
+        until(WAIT, "no byte of the code left", || async {
+            (self.frames() == 0 && self.beside().is_empty()).then_some(())
+        })
+        .await;
+    }
+
+    /// Waits until the store is gone, with everything of its name.
+    async fn until_deleted(&self) {
+        let dir = self.db.parent().unwrap();
+        let id = self.id.to_string();
+        until(WAIT, "the store deleted", || async {
+            let mut left = std::fs::read_dir(dir).unwrap();
+            let its = |name: &str| name.split('.').next() == Some(&id);
+            let none = !left.any(|e| its(e.unwrap().file_name().to_str().unwrap()));
+            none.then_some(())
+        })
+        .await;
+    }
+
     /// The names of the files beside the store.
     fn beside(&self) -> Vec<String> {
         std::fs::read_dir(self.stores.blobs_dir(self.id)).map_or(Vec::new(), |d| {
@@ -617,6 +658,10 @@ async fn a_file_two_prs_share_is_kept_once_and_as_long_as_one_needs_it() {
     push(&s, &one, with(&same)).await;
     push(&s, &other, with(&same)).await;
     let sha = holds(&one, &same).await;
+    let packed = store.read(move |c| q::blob(c, &sha)).await.unwrap();
+    let packed = packed.data.expect("too small for a file of its own");
+    let mark = &packed[..200];
+    assert!(store.holds_bytes(mark));
     assert_eq!(holds(&other, &same).await, sha);
     // One moves on, and the file outlives its time: the other still needs it.
     push(&s, &one, with(&noise(5_000, 2))).await;
@@ -626,6 +671,11 @@ async fn a_file_two_prs_share_is_kept_once_and_as_long_as_one_needs_it() {
     push(&s, &other, with(&noise(5_000, 3))).await;
     holds(&other, &noise(5_000, 3)).await;
     store.until_gone(sha).await;
+    // The file it was in has no copy of it either.
+    until(WAIT, "its bytes gone", || async {
+        (!store.holds_bytes(mark)).then_some(())
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -685,6 +735,17 @@ async fn a_large_file_is_beside_the_store_and_a_crash_halfway_is_put_right() {
         (store.beside() == [format!("{}.zst", hex(&next))]).then_some(())
     })
     .await;
+
+    // A file with no row goes at a start, whatever else there's to do.
+    s.stop();
+    let left = store.outside([7; 20]);
+    std::fs::write(&left, b"of a crash").unwrap();
+    s.restart_with(ahead).await;
+    until(WAIT, "the file of a crash gone", || async {
+        (!left.exists()).then_some(())
+    })
+    .await;
+    let b = tomsj(&s).await;
 
     // Its file lost, and the row still there: it's fetched again for whoever selects the PR.
     std::fs::remove_file(store.outside(next)).unwrap();
@@ -913,6 +974,7 @@ async fn contents_withdrawn_takes_the_code_with_it() {
     .await;
     store.until_whole().await;
     quiet_git(&s).await;
+    assert!(store.frames() > 50, "{}", store.frames());
     let list = commits_at(&pr, &section(&s, &b, &pr).await);
     assert_eq!(s.api(&mut b.clone(), &list).await.0, 200);
     let mut tab = s.stream(&b).await;
@@ -943,9 +1005,10 @@ async fn contents_withdrawn_takes_the_code_with_it() {
     until(WAIT, "the code tables empty", || async {
         let held = store.read(q::holds_code).await;
         let sides = store.read(|c| q::sides(c, LARGE)).await;
-        (!held && sides.is_empty() && store.beside().is_empty()).then_some(())
+        (!held && sides.is_empty()).then_some(())
     })
     .await;
+    store.until_erased().await;
     // A push meanwhile is read as GitHub's API has it.
     let head = push(&s, &pr, json!({})).await["head"].clone();
     until_section(&s, &b, &pr, "the push", |p| {
@@ -961,6 +1024,196 @@ async fn contents_withdrawn_takes_the_code_with_it() {
         p["commits"] == 290 && p["behind"].is_i64()
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_reader_kept_of_withdrawn_code_goes_at_the_next_start() {
+    let mut s = start_with(|c| {
+        ahead(c);
+        c.repo_store.warm_every = Duration::from_millis(300);
+        c.repo_store.retry_waits = vec![Duration::ZERO];
+    })
+    .await;
+    tomsj(&s).await;
+    let store = Store::of(&s, REPO_ID);
+    store.until_whole().await;
+    quiet_git(&s).await;
+    // Someone reads the store all along, so its log can't be emptied.
+    let reader = Connection::open_with_flags(&store.db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let reading = reader.unchecked_transaction().unwrap();
+    assert!(q::holds_code(&reading).unwrap());
+    let _tab = s.stream(&s.sign_in("tomsj").await).await;
+    s.fake("PUT", "/grants", json!({ "withhold": ["contents"] }))
+        .await;
+    until(WAIT, "the rows gone", || async {
+        let sides = store.read(|c| q::sides(c, LARGE)).await;
+        sides.is_empty().then_some(())
+    })
+    .await;
+    s.stop();
+    assert!(store.frames() > 0);
+    drop(reading);
+    drop(reader);
+    s.restart_with(ahead).await;
+    store.until_erased().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_uninstall_or_a_suspension_deletes_the_code_at_once() {
+    let s = start_with(ahead).await;
+    let b = tomsj(&s).await;
+    let pr = state_pr(&s, &b, ONE_COMMIT).await;
+    let large = json!({ "changes": [{ "path": "AAA/large.txt", "text": noise(20_000, 1) }] });
+    push(&s, &pr, large).await;
+    let store = Store::of(&s, REPO_ID);
+    until(WAIT, "the large file", || async {
+        (!store.beside().is_empty()).then_some(())
+    })
+    .await;
+    store.until_whole().await;
+    quiet(&s).await;
+    let ids = store.stores().await.held().unwrap();
+    let others: Vec<i64> = ids.into_iter().filter(|id| *id != REPO_ID).collect();
+    assert!(others.len() > 5, "{others:?}");
+
+    // The accounts can't be asked what they still see, so they go on syncing the repo.
+    fail(
+        &s,
+        json!({ "endpoint": "GET /user/installations", "status": 502, "count": 1_000 }),
+    )
+    .await;
+    s.fake("POST", "/suspend", json!({ "login": OWNER })).await;
+    store.until_erased().await;
+    assert!(store.db.exists());
+    let p = section(&s, &b, &pr).await;
+    assert_eq!(p["behind"], Value::Null, "{p}");
+
+    // They can, so nobody syncs acme's any more.
+    s.fake("DELETE", "/faults", json!({})).await;
+    s.fake("POST", "/uninstall", json!({ "login": "acme" }))
+        .await;
+    for id in others {
+        Store::of(&s, id).until_deleted().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repo_nobody_syncs_has_no_store() {
+    let s = start_with(ahead).await;
+    let b = tomsj(&s).await;
+    let store = Store::of(&s, REPO_ID);
+    store.until_whole().await;
+    quiet(&s).await;
+    let (_, picker) = s.api(&mut b.clone(), "/api/repos").await;
+    let picked = picker["repos"].as_array().unwrap().iter();
+    let keep: Vec<i64> = picked
+        .filter(|r| r["synced"] == true)
+        .map(|r| r["id"].as_i64().unwrap())
+        .filter(|id| *id != REPO_ID)
+        .collect();
+    let res = s
+        .api_write(&b, reqwest::Method::PUT, "/api/repos")
+        .json(&json!({ "repos": keep }))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success(), "{}", res.status());
+    store.until_deleted().await;
+
+    // GitHub tells of a push to it all the same.
+    let moved = json!({ "repo": REPO, "branch": "main", "commits": 1 });
+    s.fake("POST", "/push", moved).await;
+    quiet(&s).await;
+    store.until_deleted().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_history_too_long_for_one_answer_comes_in_parts_and_a_start_goes_on_with_it() {
+    let small = |c: &mut beghu_server::Config| {
+        ahead(c);
+        c.repo_store.git_memory = 256 << 10;
+    };
+    let mut s = start_with(ahead).await;
+    s.stop();
+    std::fs::remove_dir_all(s.data.join("repos")).ok();
+    let slow = json!({ "endpoint": format!("/{REPO}.git/git-upload-pack"), "ms": 500 });
+    s.fake("POST", "/faults/latency", slow).await;
+    s.restart_with(small).await;
+    tomsj(&s).await;
+    let store = Store::of(&s, REPO_ID);
+    let first = until(WAIT, "a part of the history", || async {
+        let commits = store.read(q::commit_graph).await.len();
+        (commits > 0).then_some(commits)
+    })
+    .await;
+    s.stop();
+    let none = Connection::open_with_flags(&store.db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    assert!(q::branches(&none).unwrap().is_empty(), "it isn't whole");
+    drop(none);
+    s.fake("DELETE", "/faults", json!({})).await;
+    s.restart_with(small).await;
+    tomsj(&s).await;
+    until(WAIT, "the rest of the history", || async {
+        let branches = store.read(q::branches).await;
+        (!branches.is_empty()).then_some(())
+    })
+    .await;
+    assert!(store.read(q::commit_graph).await.len() > first);
+    // Its files take more than that.
+    s.restart_with(ahead).await;
+    let b = tomsj(&s).await;
+    store.until_whole().await;
+    for (number, base) in [(LARGE, "main"), (BEHIND, "main"), (FORK, "open")] {
+        let pr = state_pr(&s, &b, number).await;
+        as_git_has_it(&s, &b, Some(&store), &pr, base).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_history_longer_than_beghu_keeps_leaves_prs_with_githubs_commits() {
+    let short = |c: &mut beghu_server::Config| {
+        ahead(c);
+        c.repo_store.longest_history = 100;
+    };
+    let mut s = start_with(ahead).await;
+    s.stop();
+    std::fs::remove_dir_all(s.data.join("repos")).ok();
+    s.restart_with(short).await;
+    let b = tomsj(&s).await;
+    let store = Store::of(&s, REPO_ID);
+    let pr = state_pr(&s, &b, LARGE).await;
+    let githubs = |head: Option<Value>| {
+        let (s, b, pr) = (&s, &b, &pr);
+        async move {
+            let p = until_section(s, b, pr, "GitHub's own list", |p| {
+                p["commits_digest"].is_string()
+                    && p["reading"].is_null()
+                    && head.as_ref().is_none_or(|h| p["head"] == *h)
+                    && p["last_commits"][0]["sha"] == p["head"]
+            })
+            .await;
+            assert_eq!(p["behind"], Value::Null);
+            assert_eq!(listed(s, b, pr, &p).await.len(), 250);
+        }
+    };
+    githubs(None).await;
+    quiet(&s).await;
+    assert!(store.read(q::commit_graph).await.is_empty());
+    // Nothing asks git for it again: not a push, and not another start.
+    let before = calls(&s).await["GIT fetch"];
+    let head = push(&s, &pr, json!({})).await["head"].clone();
+    githubs(Some(head)).await;
+    quiet(&s).await;
+    assert_eq!(calls(&s).await["GIT fetch"], before);
+    s.restart_with(short).await;
+    tomsj(&s).await;
+    quiet(&s).await;
+    assert_eq!(calls(&s).await["GIT fetch"], before);
+    // A beghu that keeps longer ones reads it.
+    s.restart_with(ahead).await;
+    let b = tomsj(&s).await;
+    store.until_whole().await;
+    as_git_has_it(&s, &b, Some(&store), &pr, "main").await;
 }
 
 /// As [`quiet`], where git's connection is kept warm all along.

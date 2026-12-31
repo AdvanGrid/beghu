@@ -387,6 +387,9 @@ pub async fn reconcile(app: &App, account: i64) -> Result<bool, ApiError> {
     }
     // What the sweeps read may have changed.
     app.reconcile().repos_changed();
+    if pushes {
+        app.spawn(|app| async move { crate::repo_store::delete_unused(&app).await });
+    }
     Ok(pushes)
 }
 

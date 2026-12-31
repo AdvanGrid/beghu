@@ -68,9 +68,18 @@ impl RepoStores {
         self.files.catch_up(repo).await
     }
 
-    /// Deletes the repo's file if `check` says so once the work in flight on it is done
-    /// (`dbrt::Mirrors::delete_if`). Its next use after a [`RepoStores::revive`] makes an empty
-    /// one.
+    /// The repos that have anything here: a file, or what a delete that was cut short left of one.
+    pub fn found(&self) -> std::io::Result<Vec<RepoId>> {
+        ids_in(&self.dir, |name| {
+            let id = name.split_once('.').map_or(name, |(id, _)| id);
+            id.parse().ok()
+        })
+    }
+
+    /// Deletes everything the repo has here, its file, its log and the files beside it, if `check`
+    /// says so once the work in flight on it is done (`dbrt::Mirrors::delete_if`). Its next use after
+    /// a [`RepoStores::revive`] makes an empty one. If its large files can't be deleted, the store
+    /// stays too ([`Decision::Kept`]), so the next try finds them.
     pub fn delete_if(
         &self,
         repo: RepoId,
@@ -82,9 +91,19 @@ impl RepoStores {
             if gone {
                 // Its large files go first, while nothing uses the store. If that's as far as it
                 // gets, the rows that name them are deleted at the next try.
-                let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(beside)).await;
+                let at = beside.clone();
+                let removed =
+                    tokio::task::spawn_blocking(move || std::fs::remove_dir_all(at)).await;
+                return match removed {
+                    Ok(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+                        eprintln!("repo store: deleting {}: {e}", beside.display());
+                        false
+                    }
+                    Ok(_) => true,
+                    Err(_) => false,
+                };
             }
-            gone
+            false
         })
     }
 
@@ -130,6 +149,7 @@ impl RepoStores {
     pub async fn prune(&self, repo: RepoId, before: i64, now: i64) -> Result<Vec<i64>, Error> {
         self.files
             .write(repo, Caller::Sweep, move |conn| {
+                code::zero_deleted(conn)?;
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let gone = q::prunable(&tx, before)?;
                 for number in &gone {
@@ -138,21 +158,12 @@ impl RepoStores {
                 q::drop_stale_selections(&tx, before)?;
                 tx.commit()?;
                 if !gone.is_empty() {
-                    vacuum(conn)?;
+                    code::let_go(conn)?;
                 }
                 Ok(gone)
             })
             .await
     }
-}
-
-/// Gives the free pages back to the disk.
-fn vacuum(conn: &Connection) -> rusqlite::Result<()> {
-    // It answers a row per page freed.
-    let mut freed = conn.prepare("PRAGMA incremental_vacuum")?;
-    let mut rows = freed.query([])?;
-    while rows.next()?.is_some() {}
-    Ok(())
 }
 
 /// How many bytes PR `number` takes in the store at `path`: what's used less of a copy's pages
@@ -185,17 +196,20 @@ pub fn pull_disk(path: &Path, number: i64, scratch: &Path) -> rusqlite::Result<(
 
 /// The repos that have a file in `dir`; none when there's no such directory yet.
 pub fn held(dir: &Path) -> std::io::Result<Vec<RepoId>> {
+    ids_in(dir, |name| name.strip_suffix(".db")?.parse().ok())
+}
+
+/// The ids that `id` finds in the names of what's in `dir`, each once.
+fn ids_in(dir: &Path, id: impl Fn(&str) -> Option<RepoId>) -> std::io::Result<Vec<RepoId>> {
     let entries = match std::fs::read_dir(dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         r => r?,
     };
     let mut ids = Vec::new();
     for e in entries {
-        let name = e?.file_name().to_string_lossy().into_owned();
-        if let Some(id) = name.strip_suffix(".db").and_then(|n| n.parse().ok()) {
-            ids.push(id);
-        }
+        ids.extend(id(&e?.file_name().to_string_lossy()));
     }
     ids.sort_unstable();
+    ids.dedup();
     Ok(ids)
 }
