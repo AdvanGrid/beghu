@@ -35,6 +35,8 @@
 //!   `SweepPullIds(owner, name, after)`, a repo's issue or PR database ids, 100 at a time; and
 //!   `SweepEdges(ids, sub, blocks, relates)`, `IssueEdges` for up to 100 issues at once, each
 //!   with its `number` (relates-to its first page of 100).
+//! - `CommitLines(owner, name, o0, o1, …)` and `BlobSizes(owner, name, o0, …)`: what the repo's git
+//!   has of each object, by SHA (`objects.rs`).
 //!
 //! The control port's `/state` counts the calls made with an installation token and with a
 //! user's, and the calls of each operation.
@@ -565,6 +567,7 @@ fn pull_details(
         "headRefName": p.head_ref,
         "headRefOid": head.sha,
         "baseRefName": p.base_ref,
+        "baseRefOid": head.base_sha,
         "changedFiles": totals.files,
         "additions": totals.additions,
         "deletions": totals.deletions,
@@ -1076,6 +1079,12 @@ async fn graphql(
         }
         answer
     };
+    if matches!(&*op, "CommitLines" | "BlobSizes") {
+        let secret = api::bearer(&headers).unwrap_or_default();
+        let mut res = crate::objects::answer(&fake, token, secret, &op, &vars).await;
+        res.extensions_mut().insert(cost);
+        return res;
+    }
     if op == "MintAttachments" {
         let (f, origin) = (fake.clone(), crate::attachments::origin(&headers));
         let ids: Vec<String> = serde_json::from_value(vars["ids"].clone()).unwrap_or_default();

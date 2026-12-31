@@ -32,7 +32,10 @@ ON CONFLICT (number) DO UPDATE SET head_sha = excluded.head_sha, base_ref = excl
   base_sha = excluded.base_sha,
   file_count = excluded.file_count, additions = excluded.additions, deletions = excluded.deletions,
   commit_count = excluded.commit_count, files_digest = excluded.files_digest,
-  busiest = excluded.busiest, closed_at = excluded.closed_at, read_at = excluded.read_at;
+  busiest = excluded.busiest, closed_at = excluded.closed_at, read_at = excluded.read_at,
+  -- Against another branch the same head has other commits: these are no head's.
+  commits_head = CASE WHEN pulls.commits_head IS NULL OR pulls.base_ref = excluded.base_ref
+    THEN pulls.commits_head ELSE '' END;
 
 -- The PR closed (or, with NULL, is open again), with nothing about its code read.
 -- name: set_closed :exec

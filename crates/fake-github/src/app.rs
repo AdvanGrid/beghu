@@ -6,8 +6,8 @@
 //!   the signature against the dev App's key, [`DEV_APP_KEY`].
 //! - `POST /app/installations/{id}/access_tokens` mints a `ghs_` token good for an hour, which
 //!   reads the installation's repos (and anything public). A body's `permissions` narrow the
-//!   token, as GitHub's do; asking for one the installation hasn't got, or a higher level, is
-//!   GitHub's 422, and a body that isn't JSON its 400. The control port's `/state` lists each
+//!   token, as GitHub's do; asking for one the installation hasn't granted (`grants.rs`), or a
+//!   higher level, is GitHub's 422, and a body that isn't JSON its 400. The control port's `/state` lists each
 //!   token minted with its permissions.
 //! - `GET /apps/{slug}/installations/new` is the install page. GitHub knows who is installing by
 //!   their github.com session: the fake's is the `fake_gh_user` cookie its authorize page sets,
@@ -24,6 +24,7 @@
 
 use crate::Fake;
 use crate::api::{self, bearer, rfc3339};
+use crate::repos::{Params, paged};
 use crate::webhooks::{Delivery, repo_json, user_json};
 use axum::Router;
 use axum::extract::{Form, Path, Query, State};
@@ -55,6 +56,8 @@ pub(crate) const SESSION_COOKIE: &str = "fake_gh_user";
 pub(crate) fn router() -> Router<Fake> {
     Router::new()
         .route("/app", get(app))
+        .route("/app/installations", get(installations))
+        .route("/app/installations/{installation_id}", get(installation))
         .route("/repos/{owner}/{repo}/installation", get(repo_installation))
         .route(
             "/app/installations/{installation_id}/access_tokens",
@@ -86,44 +89,6 @@ impl Minted {
     pub(crate) fn clear(&self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
-}
-
-/// A permission level's rank: `read` < `write` < `admin`.
-fn level(l: &str) -> Option<u8> {
-    match l {
-        "read" => Some(1),
-        "write" => Some(2),
-        "admin" => Some(3),
-        _ => None,
-    }
-}
-
-/// The permissions a token request's body asks for, within the installation's; none asked is
-/// all of them. GitHub's status and message when the body isn't JSON (400) or asks for more
-/// (422).
-fn asked_permissions(body: &[u8]) -> Result<Value, (StatusCode, &'static str)> {
-    const REFUSED: (StatusCode, &str) = (
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "The permissions requested are not granted to this installation.",
-    );
-    let all = permissions();
-    if body.iter().all(u8::is_ascii_whitespace) {
-        return Ok(all);
-    }
-    let req: Value = serde_json::from_slice(body)
-        .map_err(|_| (StatusCode::BAD_REQUEST, "Problems parsing JSON"))?;
-    let Some(asked) = req.get("permissions").and_then(Value::as_object) else {
-        return Ok(all);
-    };
-    for (name, want) in asked {
-        let have = all[name].as_str().and_then(level);
-        let want = want.as_str().and_then(level);
-        match (have, want) {
-            (Some(h), Some(w)) if w <= h => {}
-            _ => return Err(REFUSED),
-        }
-    }
-    Ok(Value::Object(asked.clone()))
 }
 
 /// The DER bytes of the PEM block in `pem`.
@@ -218,17 +183,16 @@ fn host(headers: &HeaderMap) -> String {
         .to_owned()
 }
 
-/// GitHub's App permissions, as on an installation and in a minted token.
-pub(crate) fn permissions() -> Value {
-    json!({ "issues": "write", "metadata": "read", "pull_requests": "read" })
-}
-
 /// `GET /app`: the authenticated App. Its `html_url` is where installing starts.
 async fn app(State(fake): State<Fake>, headers: HeaderMap) -> Response {
     if let Err(r) = check_jwt(&fake, &headers) {
         return r;
     }
     let host = host(&headers);
+    let asked = match fake.state().truth.read(crate::grants::asked).await {
+        Ok(asked) => asked,
+        Err(e) => return api::internal(e),
+    };
     axum::Json(json!({
         "id": DEV_APP_ID,
         "slug": SLUG,
@@ -241,10 +205,94 @@ async fn app(State(fake): State<Fake>, headers: HeaderMap) -> Response {
         "html_url": format!("http://{host}/apps/{SLUG}"),
         "created_at": rfc3339(1_756_684_800),
         "updated_at": rfc3339(1_756_684_800),
-        "permissions": permissions(),
-        "events": crate::api::EVENTS,
+        "permissions": asked,
+        "events": crate::grants::events(&asked),
     }))
     .into_response()
+}
+
+/// `GET /app/installations`, with the App's JWT: every installation, paged.
+async fn installations(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Query(p): Query<Params>,
+) -> Response {
+    if let Err(r) = check_jwt(&fake, &headers) {
+        return r;
+    }
+    let (offset, limit) = (p.offset() as usize, p.per_page() as usize);
+    let read = fake
+        .state()
+        .truth
+        .read(move |c| {
+            let all = q::installations(c)?;
+            let page = all.iter().skip(offset).take(limit);
+            page.map(|i| described(c, i.id))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .await;
+    match read {
+        Ok(all) => {
+            let all = all.into_iter().flatten();
+            let items = all.map(|(i, by)| described_json(&fake, &i, by)).collect();
+            paged(&headers, "/app/installations", &p, items, &[])
+        }
+        Err(e) => api::internal(e),
+    }
+}
+
+/// `GET /app/installations/{installation_id}`, with the App's JWT.
+async fn installation(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if let Err(r) = check_jwt(&fake, &headers) {
+        return r;
+    }
+    match fake.state().truth.read(move |c| described(c, id)).await {
+        Ok(Some((i, by))) => axum::Json(described_json(&fake, &i, by)).into_response(),
+        Ok(None) => api::error(StatusCode::NOT_FOUND, "Not Found"),
+        Err(e) => api::internal(e),
+    }
+}
+
+/// An installation, what it grants, and who suspended it, if it is.
+type Described = (
+    (q::InstallationRow, crate::grants::Set),
+    Option<q::UserRowRow>,
+);
+
+fn described(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Described>> {
+    let Some(i) = q::installation(c, id)? else {
+        return Ok(None);
+    };
+    let by = match i.suspended_at {
+        Some(_) => q::user_row(c, i.account_id)?,
+        None => None,
+    };
+    let held = crate::grants::held(c, id)?;
+    Ok(Some(((i, held), by)))
+}
+
+fn described_json(
+    fake: &Fake,
+    (i, held): &(q::InstallationRow, crate::grants::Set),
+    by: Option<q::UserRowRow>,
+) -> Value {
+    api::installation_json(
+        fake,
+        &api::Installation {
+            id: i.id,
+            account_id: i.account_id,
+            account_login: &i.account_login,
+            account_type: &i.account_type,
+            created_at: i.created_at,
+            suspended_at: i.suspended_at,
+            held: held.clone(),
+        },
+        by.as_ref().map(|u| (u.id, u.login.as_str())),
+    )
 }
 
 /// `GET /repos/{owner}/{repo}/installation`: the App's installation that covers the repo, with
@@ -267,30 +315,11 @@ async fn repo_installation(
             let Some(id) = q::repo(c, repo)?.installation_id else {
                 return Ok(None);
             };
-            let Some(i) = q::installation(c, id)? else {
-                return Ok(None);
-            };
-            let by = match i.suspended_at {
-                Some(_) => q::user_row(c, i.account_id)?,
-                None => None,
-            };
-            Ok(Some((i, by)))
+            described(c, id)
         })
         .await;
     match found {
-        Ok(Some((i, by))) => axum::Json(api::installation_json(
-            &fake,
-            &api::Installation {
-                id: i.id,
-                account_id: i.account_id,
-                account_login: &i.account_login,
-                account_type: &i.account_type,
-                created_at: i.created_at,
-                suspended_at: i.suspended_at,
-            },
-            by.as_ref().map(|u| (u.id, u.login.as_str())),
-        ))
-        .into_response(),
+        Ok(Some((i, by))) => axum::Json(described_json(&fake, &i, by)).into_response(),
         Ok(None) => api::error_documented(
             StatusCode::NOT_FOUND,
             "Not Found",
@@ -310,10 +339,6 @@ async fn access_token(
     if let Err(r) = check_jwt(&fake, &headers) {
         return r;
     }
-    let granted = match asked_permissions(&body) {
-        Ok(p) => p,
-        Err((status, why)) => return api::error(status, why),
-    };
     let now = fake.now();
     let token = format!("ghs_{}", crate::random(36));
     let t = token.clone();
@@ -327,13 +352,22 @@ async fn access_token(
             if i.suspended_at.is_some() {
                 return Ok(Minting::Suspended);
             }
-            q::insert_installation_token(tx, &t, installation, now, now + TOKEN_TTL)?;
-            Ok(Minting::Made)
+            let held = crate::grants::held(tx, installation)?;
+            let granted = match crate::grants::mint(&held, &body) {
+                Ok(set) => set,
+                Err((status, why)) => return Ok(Minting::Refused(status, why)),
+            };
+            let kept = serde_json::to_string(&granted).unwrap_or_default();
+            q::insert_installation_token(tx, &t, installation, now, now + TOKEN_TTL, &kept)?;
+            Ok(Minting::Made(granted))
         })
         .await;
     match made {
-        Ok(Minting::Made) => {
-            fake.state().app_tokens.record(installation, &granted);
+        Ok(Minting::Refused(status, why)) => api::error(status, why),
+        Ok(Minting::Made(granted)) => {
+            fake.state()
+                .app_tokens
+                .record(installation, &json!(granted));
             (
                 StatusCode::CREATED,
                 axum::Json(json!({
@@ -356,7 +390,8 @@ async fn access_token(
 
 /// What minting a token found.
 enum Minting {
-    Made,
+    Made(crate::grants::Set),
+    Refused(StatusCode, &'static str),
     NoSuch,
     Suspended,
 }
@@ -531,7 +566,11 @@ fn setup_redirect(setup: &str, installation: i64, action: &str, state: Option<&s
 
 /// The installation as GitHub's webhooks carry it; `suspended_by` is who suspended it, while it
 /// is suspended (the account's owner, as the API lists it).
-fn installation_json(i: &q::InstallationRow, suspended_by: Value) -> Value {
+fn installation_json(
+    i: &q::InstallationRow,
+    held: &crate::grants::Set,
+    suspended_by: Value,
+) -> Value {
     json!({
         "id": i.id,
         "client_id": null,
@@ -546,8 +585,8 @@ fn installation_json(i: &q::InstallationRow, suspended_by: Value) -> Value {
         "app_slug": SLUG,
         "target_id": i.account_id,
         "target_type": i.account_type,
-        "permissions": permissions(),
-        "events": crate::api::EVENTS,
+        "permissions": held,
+        "events": crate::grants::events(held),
         "created_at": rfc3339(i.created_at),
         "updated_at": rfc3339(i.suspended_at.unwrap_or(i.created_at)),
         "suspended_by": suspended_by,
@@ -585,7 +624,7 @@ fn installation_delivery(
         "installation",
         json!({
             "action": action,
-            "installation": installation_json(i, suspended_by),
+            "installation": installation_json(i, &crate::grants::held(c, i.id)?, suspended_by),
             "repositories": repos,
             "requester": null,
             "sender": sender,
@@ -749,4 +788,35 @@ impl Fake {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = url;
     }
+}
+
+/// Makes the control port's `PUT /grants` (`grants.rs`); an owner's approval sends `installation`
+/// `new_permissions_accepted`. An error is what's wrong with the change.
+pub(crate) async fn grant(
+    fake: &Fake,
+    r: crate::grants::Change,
+) -> Result<Result<(), String>, fake_db::Error> {
+    let done = fake
+        .state()
+        .truth
+        .write(move |tx| {
+            let approved = match crate::grants::change(tx, &r)? {
+                Ok(approved) => approved,
+                Err(why) => return Ok(Err(why)),
+            };
+            let Some(id) = approved else {
+                return Ok(Ok(None));
+            };
+            let i = q::installation(tx, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            let sender = match q::user_row(tx, i.account_id)? {
+                Some(u) => user_json(u.id, &u.login, u.avatar_url.as_deref()),
+                None => user_json(i.account_id, &i.account_login, None),
+            };
+            installation_delivery(tx, "new_permissions_accepted", &i, &[], &sender)
+                .map(|d| Ok(Some(d)))
+        })
+        .await?;
+    Ok(done.map(|delivery| {
+        fake.state().webhooks.send(delivery.into_iter().collect());
+    }))
 }

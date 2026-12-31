@@ -15,7 +15,12 @@ graphql-parser = "0.4"
 fake-db = { workspace = true }
 # The PR view's recorded PR (`fixture::recorded`): its v1 head, files and base, seeded.
 fixture = { workspace = true }
+# Git's own listener (`git.rs`): HTTP/2 without TLS, with what axum's server doesn't expose.
+h2 = "0.4"
 hmac = "0.12"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http2", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 mirror-db = { workspace = true }
 # The images the fake serves: attachments and its stand-in for the web's image hosts.
 png = "0.18"

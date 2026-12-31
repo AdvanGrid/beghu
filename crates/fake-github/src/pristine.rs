@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 /// An account that sees every repo of the fixture.
 const LOGIN: &str = "tomsj";
+/// How many of a PR's commits the server asks the lines of (`repo_store/code.rs`).
+const LINES_OF: i64 = 1_000;
 /// A sync that reads no PR for this long has stopped.
 const STUCK: Duration = Duration::from_secs(120);
 
@@ -85,10 +87,10 @@ async fn sync(fixture: &Path, server: &Path, work: &Path) -> Result<(), String> 
         .map_err(|e| err(&e))?
         .map_err(|e| err(&e))?;
     fake.state().quotas.set_limit(Some(100_000_000));
-    let api = listener().await?;
-    let ctl = listener().await?;
+    let (api, git, ctl) = (listener().await?, listener().await?, listener().await?);
     let github = format!("http://{}", api.local_addr().map_err(|e| err(&e))?);
-    let faking = tokio::spawn(fake.serve(api, ctl));
+    let code = format!("http://{}", git.local_addr().map_err(|e| err(&e))?);
+    let faking = tokio::spawn(fake.serve(api, git, ctl));
 
     // A free port, as of now: the server opens it itself.
     let port = listener().await?.local_addr().map_err(|e| err(&e))?.port();
@@ -105,6 +107,7 @@ async fn sync(fixture: &Path, server: &Path, work: &Path) -> Result<(), String> 
         .env("BEGHU_TOKEN_KEY", random(64))
         .env("GITHUB_API_URL", &github)
         .env("GITHUB_WEB_URL", &github)
+        .env("GITHUB_GIT_URL", &code)
         .env("GITHUB_CLIENT_ID", &id)
         .env("GITHUB_CLIENT_SECRET", &secret)
         .env("GITHUB_WEBHOOK_SECRET", &secret)
@@ -166,10 +169,10 @@ async fn sync(fixture: &Path, server: &Path, work: &Path) -> Result<(), String> 
         let tail = lines[lines.len().saturating_sub(20)..].join("\n");
         format!("{e}; the server's last lines:\n{tail}")
     })?;
-    // Emptied by the checkpoint.
+    // Emptied by the checkpoint. A repo's directory has its large files.
     for e in std::fs::read_dir(data.join("repos")).map_err(|e| err(&e))? {
         let path = e.map_err(|e| err(&e))?.path();
-        if path.extension().is_none_or(|x| x != "db") {
+        if !path.is_dir() && path.extension().is_none_or(|x| x != "db") {
             std::fs::remove_file(path).map_err(|e| err(&e))?;
         }
     }
@@ -195,15 +198,16 @@ fn open_prs(mirror: &Path) -> rusqlite::Result<BTreeMap<i64, HashSet<i64>>> {
     Ok(all)
 }
 
-/// The PRs the store at `path` has; none while it isn't there yet.
+/// The PRs the store at `path` has with their commits, first screen and lines; none while it isn't
+/// there yet.
 fn held(path: &Path) -> HashSet<i64> {
-    let heads = || {
+    let whole = || {
         let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        repo_db::q::pull_heads(&c)
+        repo_db::q::open_code(&c, LINES_OF)
     };
-    heads()
-        .map(|all| all.into_iter().map(|p| p.number).collect())
-        .unwrap_or_default()
+    let all = whole().unwrap_or_default();
+    let all = all.into_iter().filter(|p| !p.missing);
+    all.map(|p| p.number).collect()
 }
 
 /// Signs [`LOGIN`] in to the server at `url`, once it answers, as a browser would.

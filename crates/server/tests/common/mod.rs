@@ -78,6 +78,8 @@ pub struct Stack {
     pub http: reqwest::Client,
     /// Fake GitHub's API (and web) origin.
     pub fake_api: String,
+    /// Its git.
+    pub fake_git: String,
     /// The built web app the server serves: `index.html`, `assets/` and Vite's manifest.
     pub web: PathBuf,
     /// The running server's own runtime, shut down when a restart replaces it, so nothing the
@@ -291,12 +293,14 @@ async fn start_seeded(
         .unwrap()
         .unwrap();
     let api = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let git = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ctl = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let (api_url, ctl_url) = (
+    let (api_url, git_url, ctl_url) = (
         format!("http://{}", api.local_addr().unwrap()),
+        format!("http://{}", git.local_addr().unwrap()),
         format!("http://{}", ctl.local_addr().unwrap()),
     );
-    tokio::spawn(fake.serve(api, ctl));
+    tokio::spawn(fake.serve(api, git, ctl));
 
     let web = dir.path().join("web");
     std::fs::create_dir_all(&web).unwrap();
@@ -325,6 +329,7 @@ async fn start_seeded(
             .build()
             .unwrap(),
         fake_api: api_url,
+        fake_git: git_url,
         web,
         server_rt: None,
         server_task: None,
@@ -498,6 +503,7 @@ impl Stack {
             github: beghu_server::GitHubConfig {
                 api_url: self.fake_api.clone(),
                 web_url: self.fake_api.clone(),
+                git_url: self.fake_git.clone(),
                 client_id: CLIENT_ID.into(),
                 client_secret: CLIENT_SECRET.into(),
                 app_id: fake_github::DEV_APP_ID.to_string(),

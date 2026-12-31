@@ -307,6 +307,13 @@ pub(crate) async fn middleware(State(fake): State<Fake>, req: Request, next: Nex
     res
 }
 
+/// What the rules do to a git call at `path` (`git.rs`): they delay it, or fail it with this answer.
+pub(crate) async fn git(fake: &Fake, method: &Method, path: &str) -> Option<Response> {
+    let (delays, fail, _) = fake.state().faults.on_call(method, path);
+    tokio::time::sleep(delays.before + delays.after).await;
+    fail.map(|f| failure(&f, fake.now(), None))
+}
+
 /// No answer: the connection is closed before a status line goes out. (A response body that
 /// fails at once makes hyper drop the connection with the head still unsent.)
 fn dropped() -> Response {

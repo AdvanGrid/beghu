@@ -6,6 +6,7 @@
 //!   writes in `writes.rs`), the App's grant and token revocation, the
 //!   App's installation tokens and the GraphQL queries beghu makes. Later tickets add endpoints as
 //!   they need them.
+//! - The git listener serves the code of the PRs over HTTP/2 (`git.rs`): beghu's `GITHUB_GIT_URL`.
 //! - The control listener takes runtime faults (latency, the next N calls failing, down, and
 //!   webhook drops, delays, duplicates and reorders), outside edits, token lifetimes,
 //!   revocations and a reset, and reports the fake's state.
@@ -28,12 +29,15 @@ mod control;
 mod edits;
 mod events;
 mod faults;
+mod git;
+mod grants;
 mod graphql;
 mod history;
 mod hook_deliveries;
 mod issue_edges;
 mod moves;
 mod oauth;
+mod objects;
 mod pristine;
 mod pulls;
 mod quota;
@@ -88,6 +92,7 @@ pub(crate) struct State {
     truth: fake_db::Truth,
     /// The PRs' code (`code.rs`).
     code: code::Code,
+    git: git::Git,
     /// How many requests came with each kind of token, per endpoint (`calls.rs`).
     calls: calls::Calls,
     cfg: Config,
@@ -224,6 +229,7 @@ impl Fake {
         Ok(Fake(Arc::new(State {
             truth,
             code,
+            git: Default::default(),
             calls: Default::default(),
             setup_url: Mutex::new(cfg.setup_url.clone()),
             ttl: Mutex::new(Ttl::of(&cfg)),
@@ -242,10 +248,12 @@ impl Fake {
         })))
     }
 
-    /// Serves the GitHub side on `api` and the control port on `ctl` until either fails.
+    /// Serves the GitHub side on `api`, its git on `git` and the control port on `ctl` until one
+    /// of them fails.
     pub async fn serve(
         self,
         api: tokio::net::TcpListener,
+        git: tokio::net::TcpListener,
         ctl: tokio::net::TcpListener,
     ) -> std::io::Result<()> {
         let api_app = axum::Router::new()
@@ -264,6 +272,10 @@ impl Fake {
             // Not GitHub: the web's image hosts, which posts name (`web_hosts.rs`).
             .merge(web_hosts::router())
             .fallback(api::not_found)
+            .layer(axum::middleware::from_fn_with_state(
+                self.clone(),
+                grants::middleware,
+            ))
             .layer(axum::middleware::from_fn_with_state(
                 self.clone(),
                 quota::middleware,
@@ -286,9 +298,11 @@ impl Fake {
         if let Some(rx) = self.state().webhooks.take_receiver() {
             tokio::spawn(webhooks::run(self.clone(), rx));
         }
-        tokio::try_join!(async { axum::serve(api, api_app).await }, async {
-            axum::serve(ctl, ctl_app).await
-        },)?;
+        tokio::try_join!(
+            async { axum::serve(api, api_app).await },
+            git::serve(self, git),
+            async { axum::serve(ctl, ctl_app).await },
+        )?;
         Ok(())
     }
 

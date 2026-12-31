@@ -26,6 +26,7 @@ fn fixture() -> PathBuf {
 
 struct Fake {
     api: String,
+    git: String,
     ctl: String,
     http: reqwest::Client,
     _dir: tempfile::TempDir,
@@ -49,11 +50,14 @@ async fn start() -> Fake {
         .unwrap()
         .unwrap();
     let api = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let git = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ctl = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let git_addr = git.local_addr().unwrap();
     let (api_addr, ctl_addr) = (api.local_addr().unwrap(), ctl.local_addr().unwrap());
-    tokio::spawn(fake.serve(api, ctl));
+    tokio::spawn(fake.serve(api, git, ctl));
     Fake {
         api: format!("http://{api_addr}"),
+        git: format!("http://{git_addr}"),
         ctl: format!("http://{ctl_addr}"),
         http: reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())

@@ -196,19 +196,6 @@ async fn user(State(fake): State<Fake>, TokenUser(id): TokenUser) -> Response {
     }
 }
 
-pub(crate) const EVENTS: [&str; 10] = [
-    "issues",
-    "issue_comment",
-    "label",
-    "milestone",
-    "pull_request",
-    "pull_request_review",
-    "sub_issues",
-    "issue_dependencies",
-    "issue_relates_to",
-    "repository",
-];
-
 /// `secs` since the Unix epoch as an RFC 3339 UTC timestamp, as GitHub writes times.
 pub fn rfc3339(secs: i64) -> String {
     // Days from the civil calendar (Howard Hinnant's algorithm).
@@ -289,7 +276,8 @@ async fn installations(
                     Some(_) => q::user_row(c, i.account_id)?,
                     None => None,
                 };
-                out.push((i, by));
+                let held = crate::grants::held(c, i.id)?;
+                out.push((i, by, held));
             }
             Ok(out)
         })
@@ -303,7 +291,7 @@ async fn installations(
         .iter()
         .skip(((page - 1) * per_page) as usize)
         .take(per_page as usize)
-        .map(|(i, by)| {
+        .map(|(i, by, held)| {
             installation_json(
                 &fake,
                 &Installation {
@@ -313,6 +301,7 @@ async fn installations(
                     account_type: &i.account_type,
                     created_at: i.created_at,
                     suspended_at: i.suspended_at,
+                    held: held.clone(),
                 },
                 by.as_ref().map(|u| (u.id, u.login.as_str())),
             )
@@ -339,6 +328,8 @@ pub(crate) struct Installation<'a> {
     pub account_type: &'a str,
     pub created_at: i64,
     pub suspended_at: Option<i64>,
+    /// What it grants.
+    pub held: crate::grants::Set,
 }
 
 /// An installation in GitHub's shape (`/user/installations`, `/repos/{owner}/{repo}/installation`),
@@ -362,8 +353,8 @@ pub(crate) fn installation_json(fake: &Fake, i: &Installation, by: Option<(i64, 
         "app_slug": "beghu-dev",
         "target_id": i.account_id,
         "target_type": i.account_type,
-        "permissions": crate::app::permissions(),
-        "events": EVENTS,
+        "permissions": i.held,
+        "events": crate::grants::events(&i.held),
         "created_at": rfc3339(i.created_at),
         "updated_at": rfc3339(i.suspended_at.unwrap_or(i.created_at)),
         "single_file_name": null,

@@ -3,7 +3,7 @@
 //! `git` binary. Nothing here writes to the clone.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -248,6 +248,74 @@ impl Repo {
             None,
         )?;
         Ok(code == 0)
+    }
+
+    /// What `git upload-pack` answers over HTTP, git's protocol v2: to `asked`, a command of it, or
+    /// with none, which it speaks. As GitHub has it, it filters and gives any object by SHA. A
+    /// refusal is in the answer.
+    pub fn upload_pack(&self, asked: Option<&[u8]>) -> Result<Vec<u8>> {
+        let mut c = command();
+        c.env("GIT_PROTOCOL", "version=2")
+            .args(["-c", "uploadpack.allowFilter=true"])
+            .args(["-c", "uploadpack.allowAnySHA1InWant=true"])
+            .args(["upload-pack", "--strict", "--stateless-rpc"]);
+        if asked.is_none() {
+            c.arg("--http-backend-info-refs");
+        }
+        c.arg(&self.dir);
+        let (_, out, err) = run(&mut c, asked)?;
+        match out.is_empty() {
+            false => Ok(out),
+            true => Err(format!("git upload-pack: {}", err.trim())),
+        }
+    }
+
+    /// The kind and size of each of `shas`; `None` for one the repo doesn't hold.
+    pub fn sizes(&self, shas: &[String]) -> Result<Vec<Option<(String, i64)>>> {
+        let asked: String = shas.iter().map(|s| format!("{s}\n")).collect();
+        let out = self.git(&["cat-file", "--batch-check"], Some(asked.as_bytes()))?;
+        let one = |l: &str| {
+            let mut words = l.split(' ').skip(1);
+            let kind = words.next()?.to_owned();
+            Some((kind, words.next()?.parse().ok()?))
+        };
+        Ok(text(out)?.lines().map(one).collect())
+    }
+
+    /// Who wrote each of the commits `shas`, and the lines it adds and takes away against its first
+    /// parent.
+    pub fn commit_lines(&self, shas: &[String]) -> Result<Vec<(String, i64, i64)>> {
+        let asked: String = shas.iter().map(|s| format!("{s}\n")).collect();
+        let args = [
+            "log",
+            "--no-walk=unsorted",
+            "--stdin",
+            "--diff-merges=first-parent",
+            "-M",
+            "--numstat",
+            "--format=commit %H %an",
+        ];
+        let out = text(self.git(&args, Some(asked.as_bytes()))?)?;
+        let mut found: HashMap<&str, (String, i64, i64)> = HashMap::new();
+        let mut at = "";
+        for line in out.lines().filter(|l| !l.is_empty()) {
+            if let Some(rest) = line.strip_prefix("commit ") {
+                let (sha, author) = rest.split_once(' ').unwrap_or((rest, ""));
+                at = sha;
+                found.insert(sha, (author.to_owned(), 0, 0));
+                continue;
+            }
+            // A binary's are `-`.
+            let mut n = line.split('\t').map(|n| n.parse::<i64>().unwrap_or(0));
+            if let Some(c) = found.get_mut(at) {
+                c.1 += n.next().unwrap_or(0);
+                c.2 += n.next().unwrap_or(0);
+            }
+        }
+        let missing = |s: &String| format!("git told nothing of commit {s}");
+        shas.iter()
+            .map(|s| found.get(s.as_str()).cloned().ok_or_else(|| missing(s)))
+            .collect()
     }
 
     /// The commit `name` (a ref) points at; `None` when there's no such ref.

@@ -103,8 +103,12 @@ async fn until_section(
     .await
 }
 
+/// Waits for the PR's files, and its commits from its repo's history.
 async fn until_read(s: &Stack, b: &Browser, pr: &Pr) -> Value {
-    until_section(s, b, pr, "the PR read", |p| !p.is_null()).await
+    until_section(s, b, pr, "the PR read", |p| {
+        p["commits_digest"].is_string() && p["reading"].is_null()
+    })
+    .await
 }
 
 /// The PR's file list, at the address its section gives: its folders.
@@ -177,17 +181,22 @@ async fn pull_reads(s: &Stack) -> u64 {
         })
 }
 
-/// Waits until the fake has had no more requests for 3 s: whatever ran has ended.
+/// Waits until the fake has had no more requests with installations' tokens for 3 s: whatever ran
+/// has ended. Answers how many were for PRs ([`pull_reads`]).
 async fn quiet(s: &Stack) -> u64 {
-    let (mut last, mut since) = (pull_reads(s).await, std::time::Instant::now());
+    let calls = || async {
+        let state = s.fake("GET", "/state", Value::Null).await;
+        state["calls"]["installation"].clone()
+    };
+    let (mut last, mut since) = (calls().await, std::time::Instant::now());
     while since.elapsed() < Duration::from_secs(3) {
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let now = pull_reads(s).await;
+        let now = calls().await;
         if now != last {
             (last, since) = (now, std::time::Instant::now());
         }
     }
-    last
+    pull_reads(s).await
 }
 
 /// The next `event` on the tab's stream that names the PR.
@@ -281,8 +290,8 @@ async fn an_import_reads_every_open_prs_files_and_commits() {
     let p = section(&s, &b, &large).await;
     assert_eq!((&p["files"], &p["commits"]), (&json!(332), &json!(289)));
     let listed = commits(&s, &b, &large, &p).await;
-    assert_eq!(listed.len(), 250, "GitHub lists the newest 250");
-    assert_eq!(p["head"], listed[249].as_str());
+    assert_eq!(listed.len(), 289, "all of them, where GitHub lists 250");
+    assert_eq!(p["head"], listed[288].as_str());
     let typical = state_pr(&s, &b, TYPICAL).await;
     let p = section(&s, &b, &typical).await;
     assert_eq!((&p["files"], &p["commits"]), (&json!(7), &json!(2)));
@@ -389,7 +398,10 @@ async fn the_detail_has_the_busiest_folders_and_the_last_commits() {
         file("README.md", 40, 2),
     ];
     push(&s, &pr, json!({ "files": changed, "commits": 4 })).await;
-    let p = until_section(&s, &b, &pr, "the push", |p| p["files"] == 9).await;
+    let p = until_section(&s, &b, &pr, "the push", |p| {
+        p["files"] == 9 && p["updating"].is_null() && p["last_commits"][0]["additions"].is_i64()
+    })
+    .await;
     let folder = |path: &str, files: i64, additions: i64, deletions: i64, written: i64| json!({ "path": path, "files": files, "additions": additions, "deletions": deletions, "written": written });
     assert_eq!(
         p["busiest"],
@@ -412,7 +424,7 @@ async fn the_detail_has_the_busiest_folders_and_the_last_commits() {
     // The last three commits, newest first, each with its message's first line only.
     let (_, all) = s.api(&mut b.clone(), &commits_at(&pr, &p)).await;
     let newest: Vec<Value> = (all["commits"].as_array().unwrap().iter().rev().take(3))
-        .map(|c| json!({ "sha": c["sha"], "title": c["message"].as_str().unwrap().lines().next().unwrap(), "author": c["author"], "at": c["at"] }))
+        .map(|c| json!({ "sha": c["sha"], "title": c["message"].as_str().unwrap().lines().next().unwrap(), "author": c["author"], "at": c["at"], "additions": c["additions"], "deletions": c["deletions"] }))
         .collect();
     assert_eq!(newest.len(), 3);
     assert_eq!(newest[0]["sha"], p["head"]);
@@ -446,10 +458,13 @@ async fn a_push_is_read_at_once_and_told_to_every_tab() {
     )
     .await["head"]
         .clone();
+    // GitHub's own facts first, then what git says.
     let ev = told(&mut tab, "pull", &pr).await;
-    assert_eq!(ev["parts"], json!(["head", "commits"]));
-    let p = section(&s, &b, &pr).await;
-    assert_eq!(p["head"], head);
+    assert_eq!(ev["parts"][0], "head");
+    let p = until_section(&s, &b, &pr, "the push's commits", |p| {
+        p["head"] == head && p["updating"].is_null()
+    })
+    .await;
     assert_eq!(p["files"], old["files"].as_i64().unwrap() + 1);
     assert_eq!(p["additions"], old["additions"].as_i64().unwrap() + 3);
     assert_eq!(p["updating"], Value::Null);
@@ -459,8 +474,8 @@ async fn a_push_is_read_at_once_and_told_to_every_tab() {
         (&new["status"], &new["additions"]),
         (&json!("added"), &json!(3))
     );
-    // One page of files and one of commits: the PR's own totals came with its read-back.
-    assert_eq!(pull_reads(&s).await - reads, 2);
+    // One page of files: the PR's own totals came with its read-back, its commits over git.
+    assert_eq!(pull_reads(&s).await - reads, 1);
     let now = commits(&s, &b, &pr, &p).await;
     assert_eq!(now[..before.len()], before);
     assert_eq!(now.len(), before.len() + 1);
@@ -510,7 +525,10 @@ async fn a_force_push_replaces_the_commits() {
     let old = until_read(&s, &b, &pr).await;
     let before = commits(&s, &b, &pr, &old).await;
     let head = push(&s, &pr, json!({ "force": true, "commits": 1 })).await["head"].clone();
-    let p = until_section(&s, &b, &pr, "the force-push", |p| p["head"] == head).await;
+    let p = until_section(&s, &b, &pr, "the force-push", |p| {
+        p["head"] == head && p["updating"].is_null()
+    })
+    .await;
     let now = commits(&s, &b, &pr, &p).await;
     assert_eq!(p["commits"], now.len());
     assert_eq!(head, now.last().unwrap().as_str());
@@ -534,7 +552,7 @@ async fn a_new_base_branch_reads_the_same_head_again() {
     assert!(p["files"].as_i64().unwrap() > 300, "{p}");
     assert!(p["commits"].as_i64().unwrap() > 200, "{p}");
     let now = commits(&s, &b, &pr, &p).await;
-    assert_eq!(now.len(), 250);
+    assert_eq!(p["commits"], now.len());
     // Against the old one the head's commits were others, at another address.
     let before = commits_at(&pr, &old);
     assert_eq!(s.get(&mut b.clone(), &before).await.status(), 404);
@@ -554,8 +572,8 @@ async fn a_closed_pr_goes_after_its_day_and_selecting_it_reads_it_again() {
     let other = state_pr(&s, &b, ONE_COMMIT).await;
     let old = until_read(&s, &b, &pr).await;
     until_read(&s, &b, &other).await;
-    // The push's own webhook is lost, so only the close's read can find it.
-    s.fake("POST", "/faults/webhooks", json!({ "drop": 1 }))
+    // The push's own webhooks are lost, so only the close's read can find it.
+    s.fake("POST", "/faults/webhooks", json!({ "drop": 2 }))
         .await;
     let head = push(&s, &pr, json!({})).await["head"].clone();
     s.edit(json!({ "repo": pr.repo, "number": pr.number, "state": "closed" }))
@@ -584,8 +602,8 @@ async fn reading_ahead_leaves_a_fifth_of_the_quota_and_a_selection_does_not_wait
     assert_eq!(pull_reads(&s).await, 0, "nothing is read ahead");
     assert_eq!(select(&s, &b, &picked).await, 204);
     until_read(&s, &b, &picked).await;
-    // The PR, its files and its commits, and nothing beside them.
-    assert_eq!(pull_reads(&s).await, 3);
+    // The PR and its files, and nothing beside them.
+    assert_eq!(pull_reads(&s).await, 2);
     assert!(section(&s, &b, &other).await.is_null());
     s.fake("PUT", "/quota", json!({ "remaining": null })).await;
     until_read(&s, &b, &other).await;
@@ -633,14 +651,12 @@ async fn lists_that_never_agree_with_the_totals_are_kept_after_the_last_attempt(
     let pr = open_prs(&s, &b, "repo:acme/web").await.remove(0);
     let mut tab = s.stream(&b).await;
     tab.reset().await;
-    // One commit too few or too many, and not the head: as while GitHub catches up with a push,
-    // but for good.
-    let odd = "3333333333333333333333333333333333333333";
-    let commit = json!({ "sha": odd, "commit": { "message": "Odd", "author": null, "committer": null }, "author": null });
+    // Other files than the totals say: as while GitHub catches up with a push, but for good.
+    let odd = json!({ "filename": "odd.txt", "status": "added", "additions": 1, "deletions": 0, "sha": "3333333333333333333333333333333333333333" });
     s.fake(
         "POST",
         "/faults/rewrite",
-        json!({ "endpoint": pr.github("/commits"), "count": 50, "raw": json!([commit]).to_string() }),
+        json!({ "endpoint": pr.github("/files"), "count": 50, "raw": json!([odd]).to_string() }),
     )
     .await;
     assert_eq!(select(&s, &b, &pr).await, 204);
@@ -648,8 +664,10 @@ async fn lists_that_never_agree_with_the_totals_are_kept_after_the_last_attempt(
         assert_eq!(told(&mut tab, "fetch", &pr).await["attempt"], attempt);
     }
     let p = until_read(&s, &b, &pr).await;
-    assert!(!files(&s, &b, &pr, &p).await.is_empty());
-    assert_eq!(commits(&s, &b, &pr, &p).await, [odd]);
+    let kept = files(&s, &b, &pr, &p).await;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0]["path"], "odd.txt");
+    assert!(!commits(&s, &b, &pr, &p).await.is_empty());
     // And that's settled: another selection asks only whether the PR moved.
     let reads = quiet(&s).await;
     assert_eq!(select(&s, &b, &pr).await, 204);
@@ -773,7 +791,7 @@ async fn after_five_attempts_a_read_gives_up_until_the_pr_is_selected_again() {
     // An answer that isn't what GitHub sends is a failure too.
     fail(
         &s,
-        json!({ "endpoint": pr.github("/commits"), "status": 500, "count": 5 }),
+        json!({ "endpoint": pr.github("/files"), "status": 500, "count": 5 }),
     )
     .await;
     assert_eq!(select(&s, &b, &pr).await, 204);
@@ -842,8 +860,9 @@ async fn two_accounts_share_one_store_and_losing_access_closes_it() {
     let owner = tomsj(&s).await;
     let member = s.sign_in("ilze-k").await;
     let pr = open_prs(&s, &member, "repo:acme/web").await.remove(0);
-    let p = until_read(&s, &owner, &pr).await;
+    until_read(&s, &owner, &pr).await;
     quiet(&s).await;
+    let p = section(&s, &owner, &pr).await;
     let reads = pull_reads(&s).await;
     assert_eq!(
         section(&s, &member, &pr).await,
@@ -965,7 +984,7 @@ async fn a_selection_finds_the_push_no_webhook_told_of() {
     assert_eq!(select(&s, &b, &pr).await, 204);
     assert_eq!(quiet(&s).await - reads, 1);
 
-    s.fake("POST", "/faults/webhooks", json!({ "drop": 1 }))
+    s.fake("POST", "/faults/webhooks", json!({ "drop": 2 }))
         .await;
     let head = push(&s, &pr, json!({ "touch": 2 })).await["head"].clone();
     tokio::time::sleep(Duration::from_secs(2)).await;
@@ -993,7 +1012,7 @@ async fn a_sweep_brings_the_push_no_webhook_told_of() {
     let b = tomsj(&s).await;
     let pr = open_prs(&s, &b, "repo:acme/web").await.remove(0);
     until_read(&s, &b, &pr).await;
-    s.fake("POST", "/faults/webhooks", json!({ "drop": 1 }))
+    s.fake("POST", "/faults/webhooks", json!({ "drop": 2 }))
         .await;
     let head = push(&s, &pr, json!({})).await["head"].clone();
     let ready = |p: &Value| p["head"] == head && p["updating"].is_null();

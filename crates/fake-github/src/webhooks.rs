@@ -358,6 +358,15 @@ pub(crate) async fn run(fake: crate::Fake, mut rx: mpsc::UnboundedReceiver<(Inst
         let started = std::time::Instant::now();
         let body = serde_json::to_vec(&d.payload).expect("JSON values serialise");
         let installation = d.payload["installation"]["id"].as_i64().unwrap_or(0);
+        // GitHub sends an installation the events its permissions bring.
+        let event = d.event;
+        let sent = fake
+            .state()
+            .truth
+            .read(move |c| crate::grants::subscribed(c, installation, event));
+        if matches!(sent.await, Ok(false)) {
+            continue;
+        }
         // GitHub's delivery log names the headers as GitHub wrote them.
         let headers: Vec<(&'static str, String)> = vec![
             ("Accept", "*/*".into()),
