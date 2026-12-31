@@ -983,7 +983,6 @@ async fn rest(
             let packed = std::mem::take(&mut files.packed);
             write_files(app, &job.target, packed, |_| Ok(true)).await?;
             further.store(true, Ordering::Relaxed);
-            tell(app, &job.target, &["code"]);
             Ok::<_, Failed>(files)
         })
         .buffer_unordered(BATCHES_AT_ONCE)
@@ -1186,7 +1185,6 @@ async fn sizes(p: &Pull<'_>, sides: &[Side], further: &AtomicBool) -> Result<(),
     })
     .await?;
     further.store(true, Ordering::Relaxed);
-    tell(p.app, &p.job.target, &["code"]);
     Ok(())
 }
 

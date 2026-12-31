@@ -500,10 +500,16 @@ async fn a_selected_pr_is_kept_whole_through_pushes_until_nobody_selects_it() {
     let pr = state_pr(&s, &b, LARGE).await;
     let partial = store.files(LARGE).await;
     let first = |files: &[Kept]| files.iter().filter(|f| f.kept == 1).count();
+    quiet(&s).await;
+    let mut tab = s.stream(&b).await;
+    tab.reset().await;
     assert_eq!(select(&s, &b, &pr).await, 204);
     store
         .until_code(LARGE, "the PR whole", |c| c.level == 2)
         .await;
+    // The panel shows nothing of those files: it isn't told to read the PR again for them.
+    let events = tab.events_for(Duration::from_secs(2)).await;
+    assert!(events.iter().all(|e| e.event != "pull"), "{events:?}");
     let all = store.files(LARGE).await;
     let drawn = |f: &&Kept| (1..=50_000).contains(&f.lines);
     assert!(all.iter().filter(drawn).count() > 300);
