@@ -28,6 +28,10 @@ pub enum Code {
     Old { pr: u32, commits: usize },
     /// This many small generated files, in one commit.
     Files(usize),
+    /// One file of every kind (`kinds.rs`), over a base of its own.
+    Kinds,
+    /// A file of 17.6 MB (`kinds.rs`), over a base of its own.
+    Huge,
 }
 
 /// PR 191 at its real commits: the large case of the perf gates.
@@ -41,8 +45,12 @@ pub const TOO_MANY_FILES: i64 = 9_104;
 pub const BEHIND: i64 = 9_105;
 /// Its branch is in someone's fork, so only `refs/pull/<n>/head` has it.
 pub const FORK: i64 = 9_106;
+/// One file of each kind the PR view's Files tells apart.
+pub const KINDS: i64 = 9_107;
+/// The largest file the perf gates open.
+pub const HUGE: i64 = 9_108;
 
-pub const STATE_PRS: [StatePr; 6] = [
+pub const STATE_PRS: [StatePr; 8] = [
     StatePr {
         number: LARGE,
         title: "Large: 332 files in 289 commits, beghu's PR 191 as it merged",
@@ -108,5 +116,23 @@ pub const STATE_PRS: [StatePr; 6] = [
             pr: 218,
             commits: 2,
         },
+    },
+    StatePr {
+        number: KINDS,
+        title: "Every kind of file: text, binary, LFS, submodule, moved, mode only, too long",
+        body: "Text in Latin-1, a file over 100 KB compressed, a line of 5,000 characters, and one file with 61,000 changed lines, which is more than beghu draws.",
+        base_ref: "state/kinds-base",
+        head_ref: "state/kinds",
+        fork: None,
+        code: Code::Kinds,
+    },
+    StatePr {
+        number: HUGE,
+        title: "Huge: 100 changed lines in a file of 17.6 MB",
+        body: "1,012,002 lines of JSON.",
+        base_ref: "state/huge-base",
+        head_ref: "state/huge",
+        fork: None,
+        code: Code::Huge,
     },
 ];

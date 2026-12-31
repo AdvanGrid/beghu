@@ -141,6 +141,8 @@ pub enum Edit {
     /// The path takes these bytes.
     Bytes {
         path: String,
+        /// `100644`, or `100755` for one that runs.
+        mode: &'static str,
         bytes: Vec<u8>,
     },
     Remove {
@@ -543,9 +545,9 @@ impl Repo {
                     Edit::Blob { path, mode, sha } => {
                         s.extend(format!("M {mode} {sha} {}\n", quoted(path)).bytes());
                     }
-                    Edit::Bytes { path, bytes } => {
+                    Edit::Bytes { path, mode, bytes } => {
                         s.extend(
-                            format!("M 100644 inline {}\ndata {}\n", quoted(path), bytes.len())
+                            format!("M {mode} inline {}\ndata {}\n", quoted(path), bytes.len())
                                 .bytes(),
                         );
                         s.extend(bytes);

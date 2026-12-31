@@ -13,6 +13,7 @@
 //! It needs the whole history: a shallow clone fails, saying what to run.
 
 use crate::git::{Edit, File, NewCommit, Parent, Repo, clone_objects};
+use crate::kinds::{self, Change};
 use crate::state::{Code, STATE_PRS};
 use crate::{git, recorded};
 use mirror_db::q;
@@ -348,6 +349,12 @@ enum Source {
         point: &'static str,
         count: usize,
     },
+    /// Files over a base branch of the PR's own, which has them as they were.
+    Based {
+        point: &'static str,
+        base_ref: &'static str,
+        change: Change,
+    },
 }
 
 /// A repo to make: its refs besides its PRs', and its PRs.
@@ -464,6 +471,16 @@ fn plan(tx: &Connection) -> rusqlite::Result<Vec<Plan>> {
                     point: BEGHU_OPEN,
                     count,
                 },
+                Code::Kinds => Source::Based {
+                    point: BEGHU_OPEN,
+                    base_ref: s.base_ref,
+                    change: kinds::kinds([BEGHU_POINT, BEGHU_MAIN]),
+                },
+                Code::Huge => Source::Based {
+                    point: BEGHU_OPEN,
+                    base_ref: s.base_ref,
+                    change: kinds::huge(),
+                },
             }
         } else {
             Source::Merged {
@@ -570,9 +587,11 @@ fn make_repo(plan: &Plan, dir: &Path, clone: PathBuf) -> git::Result<Pulls> {
     let mut commits: Vec<NewCommit> = Vec::new();
     // Each made PR's: its place in `out.pulls`, and its commits' in `commits`.
     let mut made: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
-    let mut lists: Vec<(usize, String, usize)> = Vec::new();
+    let mut lists: Vec<(usize, Parent, usize)> = Vec::new();
+    // The base branches made for a PR: their names, and their commits' places in `commits`.
+    let mut bases: Vec<(&str, usize)> = Vec::new();
     for pr in &plan.prs {
-        let (base, diff, edits, wanted) = match &pr.code {
+        let (base, diff, edits, wanted): (Parent, _, _, _) = match &pr.code {
             Source::Real { base, head } => {
                 let log = repo.log(base, head)?;
                 out.diffs.push(repo.files(base, head)?);
@@ -606,11 +625,30 @@ fn make_repo(plan: &Plan, dir: &Path, clone: PathBuf) -> git::Result<Pulls> {
                         })
                     }
                 };
-                (*point, a.diff, a.edits.clone(), *commits)
+                let base = Parent::Sha((*point).to_owned());
+                (base, a.diff, a.edits.clone(), *commits)
             }
             Source::Files { point, count } => {
                 out.diffs.push(Vec::new());
-                (*point, out.diffs.len() - 1, small_files(*count), 1)
+                let base = Parent::Sha((*point).to_owned());
+                (base, out.diffs.len() - 1, small_files(*count), 1)
+            }
+            Source::Based {
+                point,
+                base_ref,
+                change,
+            } => {
+                commits.push(NewCommit {
+                    author: pr.author.clone(),
+                    at: pr.created,
+                    message: "The files as they were".into(),
+                    parents: vec![Parent::Sha((*point).to_owned())],
+                    edits: change.before.clone(),
+                });
+                bases.push((base_ref, commits.len() - 1));
+                out.diffs.push(Vec::new());
+                let base = Parent::Made(commits.len() - 1);
+                (base, out.diffs.len() - 1, change.after.clone(), 1)
             }
         };
         let n = wanted.clamp(1, edits.len().max(1));
@@ -624,25 +662,32 @@ fn make_repo(plan: &Plan, dir: &Path, clone: PathBuf) -> git::Result<Pulls> {
                     k => MESSAGES[(pr.id as usize + k) % MESSAGES.len()].to_owned(),
                 },
                 parents: vec![match k {
-                    0 => Parent::Sha(base.to_owned()),
+                    0 => base.clone(),
                     _ => Parent::Made(first + k - 1),
                 }],
                 edits: edits[edits.len() * k / n..edits.len() * (k + 1) / n].to_vec(),
             });
         }
-        if matches!(pr.code, Source::Files { .. }) {
-            lists.push((diff, base.to_owned(), first + n - 1));
+        if matches!(pr.code, Source::Files { .. } | Source::Based { .. }) {
+            lists.push((diff, base.clone(), first + n - 1));
         }
         made.push((out.pulls.len(), first..first + n));
         out.pulls.push(Pull {
             issue: pr.id,
             diff,
-            base: base.to_owned(),
+            base: match &base {
+                Parent::Sha(sha) => sha.clone(),
+                // Its commit, once it's made.
+                Parent::Made(_) => String::new(),
+            },
             commits: Vec::new(),
         });
     }
     let shas = repo.commit_all(&commits)?;
     for (pull, range) in made {
+        if let Some(Parent::Made(base)) = commits[range.start].parents.first() {
+            out.pulls[pull].base = shas[*base].clone();
+        }
         out.pulls[pull].commits = range
             .map(|i| Commit {
                 sha: shas[i].clone(),
@@ -652,13 +697,20 @@ fn make_repo(plan: &Plan, dir: &Path, clone: PathBuf) -> git::Result<Pulls> {
             .collect();
     }
     for (diff, base, head) in lists {
-        out.diffs[diff] = repo.files(&base, &shas[head])?;
+        let base = match &base {
+            Parent::Sha(sha) => sha,
+            Parent::Made(n) => &shas[*n],
+        };
+        out.diffs[diff] = repo.files(base, &shas[head])?;
     }
     let mut refs: Vec<(String, String)> = plan
         .heads
         .iter()
         .map(|(name, sha)| (format!("refs/heads/{name}"), (*sha).to_owned()))
         .collect();
+    for (name, at) in bases {
+        refs.push((format!("refs/heads/{name}"), shas[at].clone()));
+    }
     for (pr, pull) in plan.prs.iter().zip(&out.pulls) {
         if let Some(c) = pull.commits.last() {
             refs.push((format!("refs/pull/{}/head", pr.number), c.sha.clone()));
@@ -684,6 +736,7 @@ fn small_files(count: usize) -> Vec<Edit> {
                 })
                 .collect();
             Edit::Bytes {
+                mode: "100644",
                 path: format!("data/readings/{:03}/station-{:05}.csv", k / 60, k),
                 bytes: text.into_bytes(),
             }
