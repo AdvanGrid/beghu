@@ -114,8 +114,16 @@ export function Privacy() {
         <li>
           The code of a pull request is deleted a day after it closes, and a file that a push
           replaced an hour after the push. A closed pull request someone opens again is read again,
-          and deleted a day after it was last opened. All of a repo's code and history goes at once
-          when its owner takes the Contents permission back, and with the rest of the repo's copy.
+          and deleted a day after it was last opened. Pieces of files deleted this way can stay in
+          the unused space of beghu's database until something else is written over them. Nothing
+          reads them.
+        </li>
+        <li>
+          All of a repo's code and history is deleted, so that nothing of it stays in beghu's files,
+          when the repo's owner uninstalls or suspends beghu or takes the repo out of the
+          installation, and once nobody who used beghu in the last 30 days syncs it. If only the
+          Contents permission is taken back, that happens as soon as beghu learns of it: the first
+          time GitHub refuses it the code, and within a day at the latest.
         </li>
         <li>
           Disconnecting an account (from the account menu) also revokes beghu's access on GitHub

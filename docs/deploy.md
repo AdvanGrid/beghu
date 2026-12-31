@@ -203,7 +203,7 @@ What's on it:
 | `control.db` (with `-wal`, `-shm` while running) | Accounts, sessions, encrypted tokens, synced repos, webhook deliveries, preferences. The only state that can't be rebuilt. |
 | `backups/` | The control DB's backups. See [Backups and restore](#backups-and-restore). |
 | `mirrors/<github user id>.db` | Each account's mirror. It's disposable: it's rebuilt from GitHub if it's lost, and never backed up. |
-| `repos/<github repo id>.db` | A repo store: the totals, file lists and commits of the repo's open PRs, the repo's history (its commits, without files) and the code its open PRs change, compressed, for every account that syncs it. Disposable as the mirrors are, and never backed up: it's fetched again. A closed PR's rows go a day after it closed; the whole file goes once only dormant accounts, or none, sync the repo. The code and history also go at once when the installation withdraws Contents. |
+| `repos/<github repo id>.db` | A repo store: the totals, file lists and commits of the repo's open PRs, the repo's history (its commits, without files) and the code its open PRs change, compressed, for every account that syncs it. Disposable as the mirrors are, and never backed up: it's fetched again. A closed PR's rows go a day after it closed; the whole file goes once only dormant accounts, or none, sync the repo. The code and history also go when beghu may not read them any more: see [What a withdrawal deletes](#what-a-withdrawal-deletes). |
 | `repos/<github repo id>/blobs/<sha>.zst` | That code's larger files, over 100 KB each. They go with the store. |
 | `analyses/<github user id>.db` | Each account's PR view analysis runs and latest analyses. Not backed up (an analysis is made again by running the agent again); deleted with the mirror when the account goes dormant or disconnects. An account that loses access to a repo loses its analyses of that repo's PRs. An ended run is kept 30 days, to tell its agent why it ended, then pruned by the daily check. |
 | `assets/` | The web build's hashed assets, this build's and the ones still kept from earlier builds. |
@@ -221,6 +221,11 @@ synced. Measured on beghu's own PRs, kept whole: 34 KB for one of 7 files, 3.1 M
 PR nobody has selected takes less, its first screen's files alone: 5,694 open PRs across 11 repos
 took 25.5 MB, their repos' history included. Those PRs share most of their files, so plan by the
 first two.
+
+Memory: git's answers share a budget of 256 MB, for all repos together, by what they hold unpacked; one
+that doesn't fit waits. A repo's first history comes in parts if it's too long for one answer. A repo
+with more than a million commits goes without its history: its PRs show GitHub's own list of their
+commits (at most 250) and no code, and the server logs that once. A file over 64 MB isn't fetched.
 
 ## The GitHub App
 
@@ -267,6 +272,20 @@ at startup and logs a warning that names what's missing.
 Taking a permission back needs no approval, and GitHub doesn't say so by webhook. beghu notices at
 the first refusal, or in the daily check. When it's Contents, it deletes the history and code it
 kept of that installation's repos.
+
+### What a withdrawal deletes
+
+When Contents is withdrawn, when beghu is uninstalled or suspended, and when a repo is taken out of
+the installation, beghu deletes the repo's code and history so that no byte of them is left in
+`repos/`: not in the store's file, its WAL or `blobs/`. The store is written anew without them, which
+needs memory for what stays (its PRs' file lists, a few MB). If something keeps that from finishing (a
+reader, a stop), beghu logs it and goes on within the hour, or at the next start. A store nobody syncs
+any more goes altogether, file and all.
+
+Ordinary pruning (a closed PR, a replaced file) deletes the rows and `blobs/` files, gives the space
+back and empties the WAL, but bytes of what was deleted can stay in unused parts of the store's pages
+until they're written over. Deleting a file doesn't erase the volume's own blocks or snapshots:
+encrypt the volume if that matters to you.
 
 ## Starting and stopping
 
