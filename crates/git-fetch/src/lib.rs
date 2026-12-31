@@ -49,12 +49,17 @@ pub struct Limits {
     pub objects: u32,
     /// One object, inflated or made from its delta.
     pub object: u64,
-    /// Every object of a pack together, deltas included: what an answer holds in memory.
+    /// Every object of a pack together, deltas included, and what keeping each takes ([`EACH`]): what
+    /// an answer holds in memory.
     pub inflated: u64,
     /// The longest an answer may take, and be silent for.
     pub time: Duration,
     pub silence: Duration,
 }
+
+/// What an object takes in memory beside its own bytes: its name, its places in three tables, and
+/// the allocator's share.
+pub const EACH: u64 = 200;
 
 impl Default for Limits {
     fn default() -> Limits {

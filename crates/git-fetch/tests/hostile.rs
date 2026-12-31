@@ -8,10 +8,12 @@
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
-use git_fetch::{Answer, Error, Kind, Limits, Object, Oid, Trees, parse_commit};
+use git_fetch::{Answer, Error, Fetch, Git, Kind, Limits, Object, Oid, Token, Trees, parse_commit};
 use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY as SHA1, digest};
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const COMMIT: u8 = 1;
 const TREE: u8 = 2;
@@ -202,6 +204,14 @@ fn what_would_not_fit_is_refused_by_its_header() {
         let got = a.push(&bytes, &mut |_| {});
         assert!(matches!(got, Err(Error::TooMuch(_))), "{got:?}");
     }
+    // So many of them that keeping each would take more than there's room for, whatever they hold.
+    let many = Limits {
+        objects: u32::MAX,
+        ..limits()
+    };
+    let head = [b"PACK\0\0\0\x02".as_slice(), &20_000u32.to_be_bytes()].concat();
+    let (_, end) = read_by(&answer(&head), 1 << 20, many);
+    assert!(matches!(end, Err(Error::TooMuch(_))), "{end:?}");
     let endless = [vec![BLOB << 4 | 128], vec![255; 9], vec![1]].concat();
     assert!(refused(&pack(&[endless])).contains("an object's size"));
     // Each is small enough, together they aren't.
@@ -479,4 +489,120 @@ fn kinds_are_told_apart() {
         "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     );
     assert!(refused(&pack(&[object(5, b"x")])).contains("an object's kind"));
+}
+
+/// An HTTP/2 frame (RFC 9113, 4.1).
+fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+    let len = (payload.len() as u32).to_be_bytes();
+    let id = stream.to_be_bytes();
+    [&len[1..], &[kind, flags], &id, payload].concat()
+}
+
+/// A git host whose every answer is a 200 whose body is `part`, sent again and again with `wait`
+/// between, and never ends: where it is.
+fn endless(part: Vec<u8>, wait: Duration) -> String {
+    const HEADERS: u8 = 1;
+    const SETTINGS: u8 = 4;
+    fn serve(mut io: TcpStream, part: &[u8], wait: Duration) -> std::io::Result<()> {
+        // The client's preface, then its frames up to the request.
+        io.read_exact(&mut [0; 24])?;
+        let stream = loop {
+            let mut head = [0; 9];
+            io.read_exact(&mut head)?;
+            let len = u32::from_be_bytes([0, head[0], head[1], head[2]]);
+            io.read_exact(&mut vec![0; len as usize])?;
+            if head[3] == HEADERS {
+                break u32::from_be_bytes([head[5], head[6], head[7], head[8]]);
+            }
+        };
+        io.write_all(&frame(SETTINGS, 0, 0, b""))?;
+        // `:status: 200` is the eighth of HPACK's own entries.
+        io.write_all(&frame(HEADERS, 4, stream, &[0x88]))?;
+        loop {
+            io.write_all(&frame(0, 0, stream, part))?;
+            std::thread::sleep(wait);
+        }
+    }
+    let host = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", host.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for io in host.incoming().flatten() {
+            let part = part.clone();
+            // It ends when the client goes.
+            std::thread::spawn(move || drop(serve(io, &part, wait)));
+        }
+    });
+    at
+}
+
+/// How the host's answer to each kind of question ended, and how long that took.
+async fn asked(host: &str, limits: Limits) -> Vec<(Error, Duration)> {
+    let token = Token::installation("t");
+    let mut ends = Vec::new();
+    for question in 0..3 {
+        // A connection each: the host answers one question on it.
+        let git = Git::new(host, limits.clone()).unwrap();
+        let began = Instant::now();
+        let end = match question {
+            0 => {
+                let fetch = Fetch::blobs(vec![Oid([1; 20])]);
+                git.fetch("a/b", &token, &fetch, |_| {}).await
+            }
+            1 => git.refs("a/b", &token, &[]).await.map(drop),
+            _ => git.warm("a/b", &token).await,
+        };
+        ends.push((end.unwrap_err(), began.elapsed()));
+    }
+    ends
+}
+
+/// A line that makes nothing, and costs what it takes to receive.
+fn padding() -> Vec<u8> {
+    line(&[b'.'; 900])
+}
+
+#[tokio::test]
+async fn an_answer_that_goes_on_is_stopped_at_the_bytes_it_may_have() {
+    let few = Limits {
+        received: 20_000,
+        ..limits()
+    };
+    // A list of branches is read as one: each line is a ref.
+    let refs = line(format!("{} refs/heads/a\n", "a".repeat(40)).as_bytes());
+    for part in [padding(), refs] {
+        let ends = asked(&endless(part.clone(), Duration::ZERO), few.clone()).await;
+        let of_refs = part != padding();
+        for (k, (end, _)) in ends.iter().enumerate() {
+            // The padding is no list, which its first line shows.
+            if k != 1 || of_refs {
+                let too_much = matches!(end, Error::TooMuch(what) if *what == "bytes received");
+                assert!(too_much, "{ends:?}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_stops_or_drips_ends_when_its_time_does() {
+    let short = |time: u64, silence: u64| Limits {
+        time: Duration::from_millis(time),
+        silence: Duration::from_millis(silence),
+        ..limits()
+    };
+    let timed_out = |ends: Vec<(Error, Duration)>| {
+        for (k, (end, took)) in ends.iter().enumerate() {
+            // Neither part is a list of branches, which ends that question at once.
+            let as_it_should = match k {
+                1 => matches!(end, Error::Bad(_)),
+                _ => matches!(end, Error::Http(why) if why.contains("timed out")),
+            };
+            assert!(as_it_should && *took < Duration::from_secs(20), "{ends:?}");
+        }
+    };
+    // Nothing comes after the first part.
+    let silent = endless(padding(), Duration::from_secs(3_600));
+    timed_out(asked(&silent, short(60_000, 300)).await);
+    // Something always does, never long after the last, and never the end.
+    let drips = endless(line(b"\x02."), Duration::from_millis(50));
+    timed_out(asked(&drips, short(700, 30_000)).await);
 }

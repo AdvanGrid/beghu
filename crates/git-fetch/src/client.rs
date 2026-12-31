@@ -2,7 +2,7 @@
 //! GitHub answers one with no `info/refs` before it, so there's a round trip less. That one is only
 //! for keeping the connection.
 
-use crate::answer::{Answer, Ref, Refs};
+use crate::answer::{Answer, RECEIVED, Ref, Refs};
 use crate::{Error, Limits, Object, Oid};
 use base64::Engine as _;
 use bytes::Bytes;
@@ -10,6 +10,9 @@ use futures_util::StreamExt as _;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, RETRY_AFTER};
 use reqwest::{RequestBuilder, Response, StatusCode};
 use std::time::Duration;
+
+/// The most a list of branches may take: it's kept whole, and only named ones are asked for.
+const REFS_MAX: u64 = 16 << 20;
 
 /// Who's asking. Its token shows in no message and no `Debug`.
 #[derive(Clone)]
@@ -43,8 +46,8 @@ pub struct Fetch {
     /// Commits held already, with all before them: none of that is sent.
     pub haves: Vec<Oid>,
     pub filter: Option<Filter>,
-    /// The wanted commits alone, without their history.
-    pub shallow: bool,
+    /// How many commits deep, the wanted ones the first: their whole history without.
+    pub depth: Option<u32>,
 }
 
 impl Fetch {
@@ -54,7 +57,16 @@ impl Fetch {
             wants,
             haves,
             filter: Some(Filter::Trees),
-            shallow: false,
+            depth: None,
+        }
+    }
+
+    /// No more than `depth` commits deep. Of those at the end the parents don't come: a history too
+    /// long for one answer goes on with them as its next `wants`.
+    pub fn deep(self, depth: u32) -> Fetch {
+        Fetch {
+            depth: Some(depth),
+            ..self
         }
     }
 
@@ -63,7 +75,7 @@ impl Fetch {
         Fetch {
             wants: commits,
             filter: Some(Filter::Blobs),
-            shallow: true,
+            depth: Some(1),
             ..Fetch::default()
         }
     }
@@ -77,9 +89,7 @@ impl Fetch {
 
     fn body(&self) -> Vec<u8> {
         let mut args = vec!["no-progress".to_owned(), "ofs-delta".to_owned()];
-        if self.shallow {
-            args.push("deepen 1".to_owned());
-        }
+        args.extend(self.depth.map(|n| format!("deepen {n}")));
         match self.filter {
             Some(Filter::Trees) => args.push("filter tree:0".to_owned()),
             Some(Filter::Blobs) => args.push("filter blob:none".to_owned()),
@@ -212,7 +222,7 @@ impl Git {
         let mut args = vec!["symrefs".to_owned()];
         args.extend(prefixes.iter().map(|p| format!("ref-prefix {p}")));
         let res = self.ask(repo, token, command("ls-refs", &args)).await?;
-        let mut refs = Refs::new(self.limits.received);
+        let mut refs = Refs::new(self.limits.received.min(REFS_MAX));
         let mut bytes = res.bytes_stream();
         while let Some(chunk) = bytes.next().await {
             refs.push(&chunk.map_err(http_error)?)?;
@@ -224,8 +234,13 @@ impl Git {
     /// been idle for 30 seconds.
     pub async fn warm(&self, repo: &str, token: &Token) -> Result<(), Error> {
         let url = format!("{}/{repo}.git/info/refs?service=git-upload-pack", self.url);
-        let res = self.send(self.http.get(url), token).await?;
-        res.bytes().await.map(drop).map_err(http_error)
+        let mut bytes = self.send(self.http.get(url), token).await?.bytes_stream();
+        let mut left = self.limits.received;
+        while let Some(chunk) = bytes.next().await {
+            let came = chunk.map_err(http_error)?.len() as u64;
+            left = left.checked_sub(came).ok_or(RECEIVED)?;
+        }
+        Ok(())
     }
 }
 

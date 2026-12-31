@@ -2,7 +2,7 @@
 //! objects, and the SHA-1 of all that. An object is its kind and size, for a delta its base, and a
 //! zlib stream. Each is handed over the moment it's whole.
 
-use crate::{Error, Kind, Limits, Object, Oid};
+use crate::{EACH, Error, Kind, Limits, Object, Oid};
 use bytes::Bytes;
 use flate2::{Decompress, FlushDecompress, Status};
 use ring::digest::{Context, SHA1_FOR_LEGACY_USE_ONLY as SHA1, digest};
@@ -113,7 +113,10 @@ impl Pack {
                     return Err(Error::Bad("not a pack"));
                 }
                 self.left = number(8);
-                if self.left > self.limits.objects {
+                // Known before the first of them came.
+                if self.left > self.limits.objects
+                    || u64::from(self.left) * EACH > self.limits.inflated
+                {
                     return Err(Error::TooMuch("objects in a pack"));
                 }
                 self.took(head);
@@ -270,6 +273,7 @@ impl Pack {
             _ => return Err(Error::Bad("an object's kind")),
         };
         self.room(size)?;
+        self.inflated += EACH;
         Ok(Some((n, what, size as usize)))
     }
 

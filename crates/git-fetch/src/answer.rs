@@ -6,6 +6,8 @@
 use crate::pack::Pack;
 use crate::{Error, Limits, Object, Oid};
 
+/// Past [`Limits::received`].
+pub(crate) const RECEIVED: Error = Error::TooMuch("bytes received");
 /// The longest message git gives that's kept.
 const SAID_MAX: usize = 300;
 
@@ -43,8 +45,8 @@ impl Answer {
                 Line::Flush => *ended = true,
                 Line::Between => {}
                 Line::Text(line) if !*in_pack => {
-                    // Before it, the sections on what's shared and where a history was cut: beghu
-                    // asked for neither.
+                    // Before it, the sections on what's shared, which beghu doesn't ask for, and on
+                    // where a history was cut, which the commits themselves show.
                     *in_pack = line.trim_ascii_end() == b"packfile";
                 }
                 Line::Text(line) => match line.split_first() {
@@ -105,10 +107,7 @@ impl Lines {
         bytes: &[u8],
         each: &mut dyn FnMut(Line<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.left = self
-            .left
-            .checked_sub(bytes.len() as u64)
-            .ok_or(Error::TooMuch("bytes received"))?;
+        self.left = self.left.checked_sub(bytes.len() as u64).ok_or(RECEIVED)?;
         self.buf.extend_from_slice(bytes);
         let mut at = 0;
         while let Some(len) = self.buf.get(at..at + 4) {
