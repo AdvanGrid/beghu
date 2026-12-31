@@ -22,6 +22,9 @@ struct Node {
     date: i64,
 }
 
+/// A commit to add: its name, its parents, and when it was committed.
+pub(super) type Dated = (Oid, Vec<Oid>, i64);
+
 /// A commit whose parent isn't in the history: the history isn't whole.
 #[derive(Debug)]
 pub(super) struct Unrooted;
@@ -42,7 +45,7 @@ impl Graph {
     }
 
     /// Adds commits, in any order. All of them or, when one's parent is missing, none.
-    pub fn add(&mut self, commits: &[(Oid, Vec<Oid>, i64)]) -> Result<(), Unrooted> {
+    pub fn add(&mut self, commits: &[Dated]) -> Result<(), Unrooted> {
         let new: Vec<_> = commits.iter().filter(|c| !self.has(&c.0)).collect();
         let coming: HashSet<Oid> = new.iter().map(|c| c.0).collect();
         let known = |p: &Oid| coming.contains(p) || self.has(p);

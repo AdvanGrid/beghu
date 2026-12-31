@@ -43,7 +43,7 @@ struct Waiting {
 
 /// What the driver does next.
 enum Next {
-    Read(Target, Want),
+    Read(Target, Box<Want>),
     /// A PR waits to be read ahead; whether the quota lets it is to be seen.
     Ahead,
     Wait,
@@ -79,7 +79,7 @@ impl Line {
         match self.waiting.remove(&key) {
             Some(w) => {
                 self.running.insert(key, selected);
-                Next::Read(w.target, w.want)
+                Next::Read(w.target, Box::new(w.want))
             }
             None => Next::Wait,
         }
@@ -198,7 +198,7 @@ async fn drive_line(app: App, installation: i64) {
                         installation,
                         key,
                     };
-                    read::run(&app, &target, want).await;
+                    read::run(&app, &target, *want).await;
                 });
             }
             Next::Ahead => {

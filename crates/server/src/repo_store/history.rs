@@ -4,7 +4,7 @@
 //! once.
 
 use super::code::{self, Failed, Job, Priority, hex, oid};
-use super::graph::Graph;
+use super::graph::{Dated, Graph};
 use crate::App;
 use git_fetch::{Commit, Error, Fetch, Kind, Oid, parse_commit};
 use mirror_db::Caller;
@@ -48,7 +48,7 @@ impl Histories {
     }
 }
 
-fn load(c: &Connection) -> QueryResult<(Vec<(Oid, Vec<Oid>, i64)>, HashMap<String, Oid>)> {
+fn load(c: &Connection) -> QueryResult<(Vec<Dated>, HashMap<String, Oid>)> {
     let commits = q::commit_graph(c)?.into_iter().filter_map(|r| {
         let parents = r.parents.chunks(20).filter_map(Oid::from_bytes).collect();
         Some((Oid::from_bytes(&r.sha)?, parents, r.committed_at))

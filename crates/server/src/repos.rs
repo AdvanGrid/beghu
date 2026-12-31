@@ -570,7 +570,7 @@ async fn picker(app: &App, account: i64) -> Result<RepoPicker, ApiError> {
     // One installation an owner.
     let owners: BTreeMap<&str, i64> = rows
         .iter()
-        .filter_map(|r| Some((&*r.owner, r.installation_id)))
+        .map(|r| (&*r.owner, r.installation_id))
         .collect();
     let waiting = owners.into_iter().filter_map(|(owner, installation)| {
         Some(WaitingOwner {
