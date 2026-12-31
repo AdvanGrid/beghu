@@ -674,7 +674,7 @@ reason = "What PR 191 (332 files, 289 commits) kept whole takes in its repo's st
 
 [gates."sync.memory.mb"]
 max = 44.4
-measured = 40.2
+measured = 31.1
 target = 512
 reason = "beghu's memory at its most (Linux's VmHWM) while pushes to the typical PR and to PR 191 are read, and both are selected and so kept whole, above what it was before the first, with no other user."
 
