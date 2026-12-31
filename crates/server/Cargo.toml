@@ -53,6 +53,10 @@ url = "2"
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
+# How many heaps glibc makes (`main.rs`): already in the build through tokio.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 # What `./dev-ctl analysis record` reads back of an accepted upload (`tests/recorded.rs`).
 analysis-fixtures = { path = "../analysis-fixtures" }

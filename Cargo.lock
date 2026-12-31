@@ -256,6 +256,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "imagesize",
+ "libc",
  "md-ast",
  "mirror-db",
  "rand 0.9.5",
