@@ -7,6 +7,8 @@
 //!   (`file.rs`);
 //! - `GET /api/{owner}/{repo}/pulls/{n}/commits/{digest}`: the commits.
 //!
+//! What a link to Files needs first, that list and one file's diff, is one answer (`file.rs`).
+//!
 //! Both lists are `private, immutable`, so each is named by what's in it (the head alone doesn't
 //! name the commits: a base branch that moves gives it others) and by the version of the form it's
 //! sent in. A new list has a new address, and an old one is a `404`, which tells the tab to read the
@@ -34,7 +36,7 @@ use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use mirror_db::Caller;
-use repo_db::q;
+use repo_db::{Connection, QueryResult, q};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -345,6 +347,37 @@ pub(super) fn immutable(body: impl Serialize) -> Response {
     res
 }
 
+/// PR `number`'s file list as the store has it now, with its address; `None` while nothing of it is
+/// read. `code`: whether the account may have what came with Contents.
+pub(super) fn list(
+    c: &Connection,
+    number: i64,
+    code: bool,
+) -> QueryResult<Option<(String, PullFiles)>> {
+    let named = || -> QueryResult<_> {
+        let Some(p) = q::pull(c, number)? else {
+            return Ok(None);
+        };
+        let read = q::pull_code(c, number)?.filter(|r| code && sides_known(&p, r));
+        Ok(Some((files_address(&p, read.as_ref()), read.is_some())))
+    };
+    let at = named()?;
+    let files = q::files(c, number)?;
+    let sides = q::sides(c, number)?;
+    // A push stored meanwhile: these may be another list's, and nothing wrong is kept for good.
+    let Some((at, read)) = at else {
+        return Ok(None);
+    };
+    if named()?.is_none_or(|(now, _)| now != at) {
+        return Ok(None);
+    }
+    let files = PullFiles {
+        diffs: read.then_some(diff::VERSION),
+        folders: folders::group(files, if read { &sides } else { &[] }),
+    };
+    Ok(Some((at, files)))
+}
+
 /// `GET /api/{owner}/{repo}/pulls/{n}/files/{digest}`.
 pub async fn files(
     State(app): State<App>,
@@ -356,25 +389,12 @@ pub async fn files(
     let files = app
         .repo_store()
         .read(&app, s.account, repo.id, move |c, code| {
-            // The list first: if a push is stored between the two, the address is the old list's no
-            // more, and nothing wrong is kept for good.
-            let files = q::files(c, number)?;
-            let sides = q::sides(c, number)?;
-            let Some(p) = q::pull(c, number)? else {
-                return Ok(None);
-            };
-            let read = q::pull_code(c, number)?.filter(|r| code && sides_known(&p, r));
-            let at = files_address(&p, read.as_ref());
-            Ok((at == digest).then_some((files, read.map(|_| sides))))
+            Ok(list(c, number, code)?.filter(|(at, _)| *at == digest))
         })
         .await?
         .flatten()
         .ok_or(ApiError::Gone)?;
-    let (files, sides) = files;
-    Ok(immutable(PullFiles {
-        diffs: sides.is_some().then_some(diff::VERSION),
-        folders: folders::group(files, &sides.unwrap_or_default()),
-    }))
+    Ok(immutable(files.1))
 }
 
 /// `GET /api/{owner}/{repo}/pulls/{n}/commits/{digest}`.

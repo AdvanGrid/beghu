@@ -643,6 +643,10 @@ pub fn router(app: App) -> Router {
             get(repo_store::diff),
         )
         .route(
+            "/{owner}/{repo}/pulls/{number}/opening",
+            get(repo_store::opening),
+        )
+        .route(
             "/{owner}/{repo}/pulls/{number}/blobs/{sha}/lines/{range}",
             get(repo_store::lines),
         )

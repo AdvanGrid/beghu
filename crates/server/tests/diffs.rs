@@ -341,6 +341,63 @@ async fn diffs_are_worked_out_before_anyone_asks_and_go_with_the_code() {
     );
 }
 
+/// What a link to Files needs, in one answer that asks GitHub nothing: the list, and the diff of the
+/// file it opens at if it's here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_to_files_is_answered_with_the_list_and_the_file_it_opens() {
+    let (s, b, l) = with_first_screens(TYPICAL).await;
+    let opening = async |file: &str| {
+        let at = l.pr.api(&format!("opening{file}"));
+        let res = s.get(&mut b.clone(), &at).await;
+        assert_eq!(res.status(), 200);
+        assert_eq!(res.headers()["cache-control"], "no-store");
+        res.json::<Value>().await.unwrap()
+    };
+    let digest = section(&s, &b, &l.pr).await["digest"].clone();
+    let list = l.pr.api(&format!("files/{}", digest.as_str().unwrap()));
+    let (_, list) = s.api(&mut b.clone(), &list).await;
+    let o = opening("").await;
+    assert_eq!((&o["digest"], &o["files"]), (&digest, &list));
+    let first = list["folders"][0]["files"][0]["path"].as_str().unwrap();
+    assert_eq!(o["open"]["path"], first);
+    assert_eq!(o["open"]["diff"], l.diff(&s, &b, first).await);
+    let last = list["folders"].as_array().unwrap().last().unwrap()["files"][0]["path"]
+        .as_str()
+        .unwrap();
+    let diff = l.diff(&s, &b, last).await;
+    let o = opening(&format!("?file={last}")).await;
+    assert_eq!(o["open"], json!({ "path": last, "diff": diff }));
+    // One the PR doesn't change: the first.
+    assert_eq!(opening("?file=no/such").await["open"]["path"], first);
+
+    // A file with a name that needs escaping.
+    let named = "docs/read me+first.md";
+    let one = json!({ "changes": [{ "path": named, "text": "Read me\n" }] });
+    push(&s, &l.pr, one).await;
+    let l = until(WAIT, "the pushed file", || async {
+        let l = listed(&s, &b, &l.pr).await;
+        l.files.contains_key(named).then_some(l)
+    })
+    .await;
+    let diff = l.diff(&s, &b, named).await;
+    for escaped in ["docs/read+me%2Bfirst.md", "docs%2Fread%20me%2Bfirst.md"] {
+        let o = opening(&format!("?file={escaped}")).await;
+        assert_eq!(o["open"], json!({ "path": named, "diff": diff }));
+    }
+
+    // Without Contents the list goes out as the detail names it, and nothing of a file.
+    let gone = json!({ "login": OWNER, "withhold": ["contents"] });
+    s.fake("PUT", "/grants", gone).await;
+    push(&s, &l.pr, json!({})).await;
+    let o = until(WAIT, "no diffs", || async {
+        let o = opening("").await;
+        o["files"]["diffs"].is_null().then_some(o)
+    })
+    .await;
+    assert_eq!(o["open"], Value::Null);
+    assert!(o["files"]["folders"][0]["files"][0]["sha"].is_string());
+}
+
 /// A stack whose store has what's read ahead, and no more of `number`'s files.
 async fn with_first_screens(number: i64) -> (Stack, Browser, Listed) {
     let s = start_with(ahead).await;
@@ -399,6 +456,11 @@ async fn a_file_github_fails_is_tried_again_and_after_five_says_so() {
     }
     let last = told(&mut tab, "fetch", &l.pr).await;
     assert_eq!((&last["attempt"], &last["wait"]), (&json!(5), &Value::Null));
+    // A link to it has the list, and asks for it by its blobs.
+    let link = l.pr.api(&format!("opening?file={path}"));
+    let (_, o) = s.api(&mut b.clone(), &link).await;
+    assert_eq!(o["open"], Value::Null);
+    assert_eq!(o["files"]["diffs"], l.version);
     // Asked for again, it's tried again, and waited for through the attempts that fail.
     s.fake("DELETE", "/faults", json!({})).await;
     fail(&s, failing(2)).await;
@@ -424,6 +486,7 @@ async fn an_account_without_the_repo_gets_no_file_of_it() {
         l.at(path),
         pr.api(&format!("blobs/{blob}/lines/1-5")),
         pr.api(&format!("blobs/{blob}/line/1/0")),
+        pr.api("opening"),
     ];
     for at in &at {
         assert_eq!(s.api(&mut member.clone(), at).await.0, 200, "{at}");

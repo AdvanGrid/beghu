@@ -144,6 +144,9 @@ pub const PANEL_CHUNK: &str = "assets/IssuePanel-test.js";
 pub const TREE_CHUNK: &str = "assets/IssueTree-test.js";
 /// Where its PR view chunk is.
 pub const VIEW_CHUNK: &str = "assets/View-test.js";
+/// Where the chunks of its tabs are: Files', and the canvas's, Path's and Order's.
+pub const FILES_CHUNK: &str = "assets/Files-test.js";
+pub const EXPLORERS_CHUNK: &str = "assets/Explorers-test.js";
 /// The chunk the PR view shares with the PR panel's, which the view imports.
 pub const SHARED_CHUNK: &str = "assets/Analyse-test.js";
 
@@ -161,6 +164,19 @@ pub fn manifest() -> String {
             "src": "src/pr-view/View.tsx",
             "isDynamicEntry": true,
             "imports": ["index.html", "_Analyse-test.js"],
+            "dynamicImports": ["src/pr-view/files/Files.tsx", "src/pr-view/Explorers.tsx"],
+        },
+        "src/pr-view/files/Files.tsx": {
+            "file": FILES_CHUNK,
+            "src": "src/pr-view/files/Files.tsx",
+            "isDynamicEntry": true,
+            "imports": ["index.html", "_Analyse-test.js"],
+        },
+        "src/pr-view/Explorers.tsx": {
+            "file": EXPLORERS_CHUNK,
+            "src": "src/pr-view/Explorers.tsx",
+            "isDynamicEntry": true,
+            "imports": ["src/pr-view/View.tsx", "index.html"],
         },
         "_Analyse-test.js": {
             "file": SHARED_CHUNK,

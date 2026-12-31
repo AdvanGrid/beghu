@@ -118,6 +118,11 @@ actions! {
     OpenOnGitHub = "openOnGitHub",
     OpenFolder = "openFolder",
     AllFolders = "allFolders",
+    PrView = "prView",
+    NextFile = "nextFile",
+    PreviousFile = "previousFile",
+    WholeFile = "wholeFile",
+    FoldGroup = "foldGroup",
 }
 
 /// An account's own bindings, by action: each action's bindings, one per line, `""` for one left

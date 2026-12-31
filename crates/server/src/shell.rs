@@ -16,9 +16,10 @@
 //! chunks' hashed names come from the build's Vite manifest, read once at startup.
 //!
 //! A PR view's URL (`/:owner/:repo/pull/:number/view`) shows no list or filter bar, so it gets
-//! neither's preload: `/api/me`, the PR's detail and its analysis graph
-//! (`/api/:owner/:repo/pulls/:number/analysis`), and the view's chunk with the chunks it imports.
-//! A cold open is then shell → (entry ∥ chunk ∥ graph) → draw.
+//! neither's preload: `/api/me`, the PR's detail and what its tab draws ([`shows_files`]): what Files
+//! opens with (`/api/:owner/:repo/pulls/:number/opening`, with the URL's own `file=`) or the analysis
+//! graph (`…/analysis`), and the chunks of the view and of that tab with the chunks they import.
+//! A cold open is then shell → (entry ∥ chunks ∥ reads) → draw.
 //!
 //! The shell names the build it belongs to (`<meta name="beghu-build">`, the server's build id),
 //! since its scripts are that build's. A tab compares it with the `X-Beghu-Build` of beghu's
@@ -41,6 +42,10 @@ const PANEL_MODULE: &str = "src/IssuePanel.tsx";
 const TREE_MODULE: &str = "src/IssueTree.tsx";
 /// The PR view's source module (`web/src/router.tsx` imports it lazily).
 const VIEW_MODULE: &str = "src/pr-view/View.tsx";
+/// The source modules of its tabs: Files', and the one of the three that draw the analysis (the
+/// view imports them lazily).
+const FILES_MODULE: &str = "src/pr-view/files/Files.tsx";
+const EXPLORERS_MODULE: &str = "src/pr-view/Explorers.tsx";
 
 /// The built web app's shell: the template and what it preloads besides data.
 pub struct Shell {
@@ -49,9 +54,11 @@ pub struct Shell {
     panel_chunk: String,
     /// Tree mode's chunk, `assets/IssueTree-<hash>.js`.
     tree_chunk: String,
-    /// The PR view's chunk, `assets/View-<hash>.js`, then the chunks it imports statically
-    /// (code it shares with the PR panel's), the entry's aside.
-    view_chunks: Vec<String>,
+    /// The PR view's chunk, `assets/View-<hash>.js`, and Files', then the chunks they import
+    /// statically (code shared with the PR panel's), the entry's aside.
+    files_chunks: Vec<String>,
+    /// The same with the chunk of the canvas's tabs instead.
+    explorer_chunks: Vec<String>,
 }
 
 impl Shell {
@@ -84,30 +91,30 @@ impl Shell {
                 .map(str::to_owned)
                 .ok_or_else(|| bad(format!("names no assets/*.js chunk for {module}")))
         };
-        // The view's chunk and what it imports, at any depth, but the entry (first-load JS).
-        let mut view_chunks = vec![chunk(VIEW_MODULE)?];
-        let mut todo = vec![VIEW_MODULE.to_owned()];
-        let mut seen = std::collections::HashSet::from([VIEW_MODULE.to_owned()]);
-        while let Some(module) = todo.pop() {
-            for import in manifest[&module]["imports"]
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                let Some(key) = import.as_str() else { continue };
-                if manifest[key]["isEntry"].as_bool() == Some(true) || !seen.insert(key.to_owned())
-                {
-                    continue;
+        // The view's chunk with a tab's, and what they import, at any depth, but the entry
+        // (first-load JS).
+        let with = |tab: &str| {
+            let mut chunks = Vec::new();
+            let mut todo = vec![tab.to_owned(), VIEW_MODULE.to_owned()];
+            let mut seen: std::collections::HashSet<String> = todo.iter().cloned().collect();
+            while let Some(module) = todo.pop() {
+                chunks.push(chunk(&module)?);
+                let imports = manifest[&module]["imports"].as_array();
+                for key in imports.into_iter().flatten().filter_map(|i| i.as_str()) {
+                    let entry = manifest[key]["isEntry"].as_bool() == Some(true);
+                    if !entry && seen.insert(key.to_owned()) {
+                        todo.push(key.to_owned());
+                    }
                 }
-                view_chunks.push(chunk(key)?);
-                todo.push(key.to_owned());
             }
-        }
+            Ok::<_, String>(chunks)
+        };
         Ok(Shell {
             template,
             panel_chunk: chunk(PANEL_MODULE)?,
             tree_chunk: chunk(TREE_MODULE)?,
-            view_chunks,
+            files_chunks: with(FILES_MODULE)?,
+            explorer_chunks: with(EXPLORERS_MODULE)?,
         })
     }
 
@@ -118,8 +125,12 @@ impl Shell {
             escape_attr(build)
         );
         if view_at(path).is_some() {
-            tags.push_str(&view_preloads(path));
-            for c in &self.view_chunks {
+            let query = query.unwrap_or("");
+            tags.push_str(&view_preloads(path, query));
+            for c in match shows_files(query) {
+                true => &self.files_chunks,
+                false => &self.explorer_chunks,
+            } {
                 tags.push_str(&format!(
                     r#"<link rel="modulepreload" crossorigin href="/{}">"#,
                     escape_attr(c)
@@ -188,6 +199,29 @@ fn view_at(path: &str) -> Option<(&str, &str, &str)> {
     (whole && kind == "pull" && view == "view").then_some((owner, repo, number))
 }
 
+/// Whether a PR view's URL shows Files, by its query string, as the web app reads it (`tabOf` in
+/// `web/src/viewUrl.ts`): its `tab` says, and without one it does unless it carries anything of the
+/// canvas's.
+fn shows_files(query: &str) -> bool {
+    let pairs = || {
+        query
+            .split('&')
+            .map(|p| p.split_once('=').unwrap_or((p, "")))
+    };
+    let tab = pairs().find(|(key, _)| *key == "tab");
+    match tab.map(|(_, tab)| tab) {
+        Some("files") => true,
+        Some("canvas" | "path" | "order") => false,
+        _ => !pairs().any(|(key, _)| OF_THE_CANVAS.contains(&key)),
+    }
+}
+
+/// The canvas's own parameters (`web/src/pr-view/state.ts`).
+const OF_THE_CANVAS: [&str; 11] = [
+    "at", "sel", "lens", "show", "colour", "boxes", "outlines", "lines", "scenario", "chapter",
+    "path",
+];
+
 /// Whether a URL segment names an owner or repo as GitHub would, so the app's escaping of it is
 /// the shell's.
 fn plain_name(n: &str) -> bool {
@@ -203,8 +237,9 @@ fn preload_tag(href: &str) -> String {
 }
 
 /// A PR view's data preloads: `/api/me`, and for a plain owner, repo and number in range the PR's
-/// detail and its analysis graph, in the form the app fetches (`web/src/analysis.ts`).
-fn view_preloads(path: &str) -> String {
+/// detail and what its tab draws, in the form the app fetches (`web/src/analysis.ts`): the URL's
+/// `file=` goes along as it's written.
+fn view_preloads(path: &str, query: &str) -> String {
     let mut hrefs = vec![String::from("/api/me")];
     if let Some((owner, repo, number)) = view_at(path)
         .filter(|(owner, repo, number)| {
@@ -213,7 +248,13 @@ fn view_preloads(path: &str) -> String {
         .and_then(|(owner, repo, number)| Some((owner, repo, number.parse::<i64>().ok()?)))
     {
         hrefs.push(format!("/api/at/{owner}/{repo}/{number}"));
-        hrefs.push(format!("/api/{owner}/{repo}/pulls/{number}/analysis"));
+        let of = format!("/api/{owner}/{repo}/pulls/{number}");
+        let file = query.split('&').find(|p| p.starts_with("file="));
+        hrefs.push(match (shows_files(query), file) {
+            (true, Some(file)) => format!("{of}/opening?{file}"),
+            (true, None) => format!("{of}/opening"),
+            (false, _) => format!("{of}/analysis"),
+        });
     }
     hrefs.iter().map(|h| preload_tag(h)).collect()
 }

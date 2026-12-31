@@ -45,7 +45,7 @@ mod read;
 mod serve;
 
 pub(crate) use code::{LINES_QUERY, SIZES_QUERY};
-pub use file::{diff, line, lines};
+pub use file::{diff, line, lines, opening};
 pub use serve::{PullSection, commits, files, section, select};
 
 use crate::App;

@@ -9,8 +9,11 @@
 //!   gap's ([`lines`]), [`AT_ONCE`] at the most.
 //! - `GET /api/{owner}/{repo}/pulls/{n}/blobs/{sha}/line/{line}/{from}`: what a line has from
 //!   character `{from}` on, for one that was cut ([`line`]).
+//! - `GET /api/{owner}/{repo}/pulls/{n}/opening`: what Files opens with ([`opening`]), for a link
+//!   followed cold, whose page knows none of the names above. `?file=` is the file it's for, the
+//!   list's first without it.
 //!
-//! All are `private, immutable`: a blob's name is its content. A file that isn't here yet is fetched
+//! The first three are `private, immutable`: a blob's name is its content. A file that isn't here yet is fetched
 //! (`diffs.rs`), and the request is held until it is; one that GitHub failed five times is a `503`.
 //! A pair of blobs is only worked out for a PR that changes the one to the other. What was asked
 //! for once is answered for as long as the store has it, so a page that's a push behind goes on; an
@@ -23,18 +26,19 @@
 
 use super::code::{MOST_LINES, SUBMODULE};
 use super::diffs::{self, Came, Pair, What};
-use super::serve::{immutable, readable, target};
+use super::folders::PullFile;
+use super::serve::{PullFiles, immutable, list, readable, target};
 use crate::App;
 use crate::analyses::runs::pr_number;
 use crate::auth::Session;
 use crate::error::ApiError;
 use axum::Json;
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use diff::{Diff, Line, Part, read_lines};
-use repo_db::{File, Sha, q};
-use serde::Serialize;
+use repo_db::{Connection, File, QueryResult, RepoStores, Sha, q};
+use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Read as _};
 use std::ops::Range;
 use std::time::Duration;
@@ -158,6 +162,30 @@ pub struct PullBlobLine {
     pub more: usize,
 }
 
+/// What Files opens with. All of it is left out for a PR beghu has read nothing of.
+#[derive(Serialize, TS, Default)]
+#[ts(export)]
+pub struct PullOpening {
+    /// Names the file list, as the detail does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub digest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub files: Option<PullFiles>,
+    /// The file it opens at, if beghu has its diff.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub open: Option<PullOpenFile>,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct PullOpenFile {
+    pub path: String,
+    pub diff: PullFileDiff,
+}
+
 /// A blob's name in an address; `none` for a side that isn't there.
 fn sha(name: &str) -> Result<Option<Sha>, ApiError> {
     if name == "none" {
@@ -167,15 +195,37 @@ fn sha(name: &str) -> Result<Option<Sha>, ApiError> {
     Ok(Some(id.0))
 }
 
+/// A diff the store has, and its files.
+struct Here {
+    what: What,
+    changes: Vec<u8>,
+    old: Option<File>,
+    new: Option<File>,
+}
+
+impl Here {
+    fn find(
+        stores: &RepoStores,
+        c: &Connection,
+        repo: i64,
+        pair: Pair,
+    ) -> QueryResult<Option<Here>> {
+        let (old, new) = pair.names();
+        let Some(d) = q::diff(c, old, new)?.filter(|d| d.version == ::diff::VERSION) else {
+            return Ok(None);
+        };
+        Ok(pair.files(stores, c, repo)?.map(|(old, new)| Here {
+            what: What::of(d.kind),
+            changes: d.changes,
+            old,
+            new,
+        }))
+    }
+}
+
 /// What the store has of the file.
 enum Found {
-    /// Its diff and its files.
-    Here {
-        what: What,
-        changes: Vec<u8>,
-        old: Option<File>,
-        new: Option<File>,
-    },
+    Here(Here),
     /// The PR changes it, but it isn't all here.
     Side(q::SideOfRow),
 }
@@ -213,33 +263,17 @@ pub async fn diff(
                 if !code {
                     return Ok(None);
                 }
-                let (old, new) = pair.names();
-                let held = q::diff(c, old, new)?;
-                if let Some(d) = held.filter(|d| d.version == ::diff::VERSION)
-                    && let Some((old, new)) = pair.files(&stores, c, id)?
-                {
-                    return Ok(Some(Found::Here {
-                        what: What::of(d.kind),
-                        changes: d.changes,
-                        old,
-                        new,
-                    }));
+                if let Some(here) = Here::find(&stores, c, id, pair)? {
+                    return Ok(Some(Found::Here(here)));
                 }
+                let (old, new) = pair.names();
                 Ok(q::side_of(c, number, old, new)?.map(Found::Side))
             })
             .await?
             .flatten()
             .ok_or(ApiError::Gone)?;
         let side = match found {
-            Found::Here {
-                what,
-                changes,
-                old,
-                new,
-            } => {
-                let answer = blocking(move || answer(what, &changes, old, new));
-                return Ok(immutable(answer.await?));
-            }
+            Found::Here(here) => return Ok(immutable(blocking(move || answer(here)).await?)),
             Found::Side(side) => side,
         };
         let sizes = PullFileSizes {
@@ -283,6 +317,80 @@ pub async fn diff(
     }
 }
 
+/// A changed file's blobs, if both are known.
+fn pair_of(f: &PullFile) -> Option<Pair> {
+    let id = |s: &str| s.parse::<git_fetch::Oid>().ok().map(|o| o.0);
+    let old = match &f.old {
+        Some(old) => Some(id(old)?),
+        None => None,
+    };
+    Some(match &*f.status {
+        "removed" => Pair {
+            old: Some(old.or(id(&f.sha))?),
+            new: None,
+        },
+        _ => Pair {
+            old,
+            new: Some(id(&f.sha)?),
+        },
+    })
+}
+
+#[derive(Deserialize)]
+pub struct Opens {
+    file: Option<String>,
+}
+
+/// `GET /api/{owner}/{repo}/pulls/{n}/opening`. It answers with what's here: a file that isn't is
+/// asked for by its blobs, as the list names them.
+pub async fn opening(
+    State(app): State<App>,
+    Extension(s): Extension<Session>,
+    Path((owner, name, number)): Path<(String, String, String)>,
+    Query(Opens { file }): Query<Opens>,
+) -> Result<Response, ApiError> {
+    let number = pr_number(&number)?;
+    let repo = readable(&app, &s, &owner, &name).await?;
+    let (stores, id) = (app.repo_store().stores.clone(), repo.id);
+    let found = app
+        .repo_store()
+        .read(&app, s.account, id, move |c, code| {
+            let Some((digest, files)) = list(c, number, code)? else {
+                return Ok(None);
+            };
+            let mut all = files.folders.iter().flat_map(|f| &f.files);
+            let asked = file.and_then(|path| all.clone().find(|f| f.path == path));
+            let open = asked
+                .or_else(|| all.next())
+                .filter(|_| files.diffs.is_some());
+            let here = match open.and_then(|f| Some((f, pair_of(f)?))) {
+                Some((f, pair)) if pair.old != pair.new => {
+                    Here::find(&stores, c, id, pair)?.map(|h| (f.path.clone(), h))
+                }
+                _ => None,
+            };
+            Ok(Some((digest, files, here)))
+        })
+        .await?
+        // The account can't read it any more.
+        .ok_or(ApiError::Gone)?;
+    let Some((digest, files, here)) = found else {
+        return Ok(for_now(PullOpening::default()));
+    };
+    let open = match here {
+        Some((path, here)) => {
+            let diff = blocking(move || answer(here)).await?;
+            Some(PullOpenFile { path, diff })
+        }
+        None => None,
+    };
+    Ok(for_now(PullOpening {
+        digest: Some(digest),
+        files: Some(files),
+        open,
+    }))
+}
+
 /// An answer that will be another.
 fn for_now(body: impl Serialize) -> Response {
     let mut res = Json(body).into_response();
@@ -311,12 +419,13 @@ fn open(file: &Option<File>) -> io::Result<Box<dyn BufRead + Send>> {
     }
 }
 
-fn answer(
-    what: What,
-    changes: &[u8],
-    old: Option<File>,
-    new: Option<File>,
-) -> io::Result<PullFileDiff> {
+fn answer(here: Here) -> io::Result<PullFileDiff> {
+    let Here {
+        what,
+        changes,
+        old,
+        new,
+    } = here;
     let sizes = || PullFileSizes {
         old_size: old.as_ref().map(|f| f.size),
         new_size: new.as_ref().map(|f| f.size),
@@ -337,7 +446,7 @@ fn answer(
             })
         }
         What::Lines => {
-            let d = Diff::decode(changes)
+            let d = Diff::decode(&changes)
                 .ok_or_else(|| io::Error::other("a stored diff that isn't one"))?;
             PullFileDiff::Lines(file_lines(&d, open(&old)?, open(&new)?)?)
         }
