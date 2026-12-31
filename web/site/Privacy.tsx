@@ -123,7 +123,8 @@ export function Privacy() {
           when the repo's owner uninstalls or suspends beghu or takes the repo out of the
           installation, and once nobody who used beghu in the last 30 days syncs it. If only the
           Contents permission is taken back, that happens as soon as beghu learns of it: the first
-          time GitHub refuses it the code, and within a day at the latest.
+          time GitHub refuses it the code, and within a day at the latest. The lists of its open pull
+          requests' files and commits stay then, because GitHub gives those without that permission.
         </li>
         <li>
           Disconnecting an account (from the account menu) also revokes beghu's access on GitHub

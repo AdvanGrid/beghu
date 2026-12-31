@@ -277,8 +277,9 @@ kept of that installation's repos.
 
 When Contents is withdrawn, when beghu is uninstalled or suspended, and when a repo is taken out of
 the installation, beghu deletes the repo's code and history so that no byte of them is left in
-`repos/`: not in the store's file, its WAL or `blobs/`. The store is written anew without them, which
-needs memory for what stays (its PRs' file lists, a few MB). If something keeps that from finishing (a
+`repos/`: not in the store's file, its WAL or `blobs/`. What stays is what GitHub gives without
+Contents: its open PRs' file lists, and the newest 250 commits of each. The store is written anew with
+only that, in memory first (a few MB). If something keeps that from finishing (a
 reader, a stop), beghu logs it and goes on within the hour, or at the next start. A store nobody syncs
 any more goes altogether, file and all.
 
