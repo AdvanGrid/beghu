@@ -316,9 +316,9 @@ async fn a_push_tops_the_history_up_and_a_push_to_the_base_moves_how_far_behind(
     let before = calls(&s).await;
 
     let new = json!({ "commits": 3, "changes": [{ "path": "docs/new.md", "text": "one\ntwo\n" }] });
-    push(&s, &pr, new).await;
+    let head = push(&s, &pr, new).await["head"].clone();
     until_section(&s, &b, &pr, "the push", |p| {
-        p["updating"] == true || p["commits"] == 4
+        p["head"] == head && p["updating"].is_null()
     })
     .await;
     as_git_has_it(&s, &b, Some(&store), &pr, "main").await;
@@ -916,9 +916,14 @@ async fn contents_withdrawn_takes_the_code_with_it() {
     // read meanwhile either: what keeps git's connection notices.
     s.fake("PUT", "/grants", json!({ "withhold": ["contents"] }))
         .await;
+    // The tab reads only when it's told, and that's enough for what's missing and GitHub's list.
     loop {
         let ev = tab.event_within(Duration::from_secs_f64(WAIT)).await;
-        if ev.expect("the tab told").event == "reset" {
+        if ev.expect("the tab told").event != "reset" {
+            continue;
+        }
+        let p = section(&s, &b, &pr).await;
+        if p["missing"].is_object() && p["commits_digest"].is_string() {
             break;
         }
     }

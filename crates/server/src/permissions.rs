@@ -277,7 +277,7 @@ async fn heard(app: &App, now: Granted) {
 
 /// The open tabs of the accounts that see a repo of `installation` read again what depends on
 /// what it grants.
-async fn tell(app: &App, installation: i64) {
+pub(crate) async fn tell(app: &App, installation: i64) {
     for account in app.hub().live_accounts() {
         let sees = app
             .mirrors()

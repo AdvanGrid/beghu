@@ -509,7 +509,8 @@ pub async fn catch_up(app: &App, repo: i64) {
             app,
             &target,
             updated.get(&p.number).copied().unwrap_or(0),
-            false,
+            // Someone looks at it now: it goes first.
+            s.looked_at(repo, p.number).is_some(),
         );
     }
     code::queue_bases(app, &repo_itself);
@@ -543,10 +544,11 @@ async fn repo_target(app: &App, repo: i64) -> Option<Target> {
     None
 }
 
-/// Deletes what was read with Contents, if the repo's installation doesn't grant it any more.
-async fn follow_contents(app: &App, repo: i64) {
+/// Deletes what was read with Contents, if the repo's installation doesn't grant it any more;
+/// whether there was any.
+async fn follow_contents(app: &App, repo: i64) -> bool {
     let Some(t) = repo_target(app, repo).await else {
-        return;
+        return false;
     };
     let withheld = |app: &App| {
         app.permissions()
@@ -554,7 +556,7 @@ async fn follow_contents(app: &App, repo: i64) {
             .is_some()
     };
     if !withheld(app) {
-        return;
+        return false;
     }
     let s = app.repo_store();
     s.code.histories.forget(repo).await;
@@ -565,10 +567,12 @@ async fn follow_contents(app: &App, repo: i64) {
                 "repo store: {}/{}: Contents was withdrawn; its code is deleted",
                 t.owner, t.name
             );
+            return true;
         }
         Ok(false) | Err(dbrt::Error::Sealed | dbrt::Error::Deleted) => {}
         Err(e) => eprintln!("repo store: deleting repo {repo}'s code: {e}"),
     }
+    false
 }
 
 /// What `installation` grants of Contents changed: its repos' code is read, or deleted.
@@ -576,9 +580,14 @@ pub(crate) fn contents_changed(app: &App, installation: i64) {
     app.spawn(move |app| async move {
         for repo in synced(&app).await {
             let t = repo_target(&app, repo).await;
-            if t.is_some_and(|t| t.installation == installation) {
-                catch_up(&app, repo).await;
+            if t.is_none_or(|t| t.installation != installation) {
+                continue;
             }
+            if follow_contents(&app, repo).await {
+                // Its PRs have GitHub's own list of their commits from here on.
+                crate::permissions::tell(&app, installation).await;
+            }
+            catch_up(&app, repo).await;
         }
     });
 }
