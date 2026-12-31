@@ -7,7 +7,7 @@
         "actions?": "string",
         "checks?": "string",
         "contents?": "string",
-        "issues": "string",
+        "issues?": "string",
         "merge_queues?": "string",
         "metadata?": "string",
         "pull_requests?": "string",
