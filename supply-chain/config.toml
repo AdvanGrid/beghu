@@ -88,6 +88,10 @@ criteria = "safe-to-deploy"
 version = "6.2.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.bstr]]
+version = "1.14.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.bytes]]
 version = "1.12.1"
 criteria = "safe-to-deploy"
@@ -226,6 +230,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.ghash]]
 version = "0.5.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.gix-imara-diff]]
+version = "0.3.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.graphql-parser]]
