@@ -664,6 +664,9 @@ pub(crate) async fn analysed(app: &App, repo: i64, number: i64) {
 /// after 30 seconds, and finds out that Contents was withdrawn ([`code::warm`]).
 async fn keep_warm(app: App) {
     let s = app.repo_store();
+    if !s.cfg.read_ahead {
+        return;
+    }
     // The repos that didn't answer: one that GitHub renamed or deleted a moment ago, say. Another of
     // the installation's is asked next time, and the log hears of each once until it answers.
     let (mut silent, mut said) = (HashSet::new(), HashSet::new());

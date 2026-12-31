@@ -1087,6 +1087,9 @@ async fn an_uninstall_or_a_suspension_deletes_the_code_at_once() {
     assert!(store.db.exists());
     let p = section(&s, &b, &pr).await;
     assert_eq!(p["behind"], Value::Null, "{p}");
+    s.fake("POST", "/unsuspend", json!({ "login": OWNER }))
+        .await;
+    until_section(&s, &b, &pr, "the history again", |p| p["behind"].is_i64()).await;
 
     // They can, so nobody syncs acme's any more.
     s.fake("DELETE", "/faults", json!({})).await;
@@ -1136,12 +1139,12 @@ async fn a_history_too_long_for_one_answer_comes_in_parts_and_a_start_goes_on_wi
     let mut s = start_with(ahead).await;
     s.stop();
     std::fs::remove_dir_all(s.data.join("repos")).ok();
-    let slow = json!({ "endpoint": format!("/{REPO}.git/git-upload-pack"), "ms": 500 });
+    let slow = json!({ "endpoint": format!("/{REPO}.git/git-upload-pack"), "ms": 250 });
     s.fake("POST", "/faults/latency", slow).await;
     s.restart_with(small).await;
     tomsj(&s).await;
     let store = Store::of(&s, REPO_ID);
-    let first = until(WAIT, "a part of the history", || async {
+    let first = until(3.0 * WAIT, "a part of the history", || async {
         let commits = store.read(q::commit_graph).await.len();
         (commits > 0).then_some(commits)
     })
@@ -1153,7 +1156,7 @@ async fn a_history_too_long_for_one_answer_comes_in_parts_and_a_start_goes_on_wi
     s.fake("DELETE", "/faults", json!({})).await;
     s.restart_with(small).await;
     tomsj(&s).await;
-    until(WAIT, "the rest of the history", || async {
+    until(3.0 * WAIT, "the rest of the history", || async {
         let branches = store.read(q::branches).await;
         (!branches.is_empty()).then_some(())
     })

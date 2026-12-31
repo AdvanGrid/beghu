@@ -74,6 +74,8 @@ CREATE TABLE blobs (
   data BLOB
 );
 CREATE INDEX blobs_unused ON blobs(unused_since) WHERE unused_since IS NOT NULL;
+-- Few are outside: found without reading past every file that's in a row.
+CREATE INDEX blobs_outside ON blobs(sha, packed) WHERE data IS NULL;
 
 -- What's true of all of the repo's code, in one row.
 CREATE TABLE code_state (
