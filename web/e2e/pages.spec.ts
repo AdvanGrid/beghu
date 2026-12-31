@@ -51,17 +51,36 @@ async function showsTab(page: Page, t: string): Promise<void> {
   await expect.poll(async () => (await page.getByRole("tabpanel").boundingBox())!.x).toBe(0);
 }
 
-/** `el` covers the window, from its top to its foot. */
-async function covers(page: Page, el: Locator, foot = 0): Promise<void> {
+/** The bottom bar's height. */
+const BAR = 25;
+
+/**
+ * `el` covers the window from its top to its foot, or to the bottom bar while that shows: with a
+ * mouse, and otherwise as its status says something (after sync.spec.ts it does: "sync degraded").
+ */
+async function covers(page: Page, el: Locator, { mouse = false } = {}): Promise<void> {
   const { width, height } = page.viewportSize()!;
-  await expect.poll(() => el.boundingBox()).toEqual({ x: 0, y: 0, width, height: height - foot });
+  await expect
+    .poll(async () => {
+      const bar = mouse || (await by(page, "status").textContent()) !== "" ? BAR : 0;
+      const box = await el.boundingBox();
+      return box && { ...box, foot: box.y + box.height + bar };
+    })
+    .toMatchObject({ x: 0, y: 0, width, foot: height });
 }
 
+/** What the page threw that nothing caught. */
+let thrown: Error[];
+
 test.beforeEach(async ({ page }) => {
+  thrown = [];
+  page.on("pageerror", (e) => thrown.push(e));
   await page.context().route("https://github.com/**", (route) => route.fulfill({ contentType: "text/html", body: "GitHub" }));
   await page.goto("/auth/login?login=tomsj");
   await page.waitForURL((u) => u.pathname === "/issues");
 });
+
+test.afterEach(() => expect(thrown).toEqual([]));
 
 for (const width of [390, 884, 1000]) {
   for (const kind of ["issue", "PR"] as const) {
@@ -147,15 +166,29 @@ test("a touch screen of 932 × 430 gets pages", async ({ page }) => {
 });
 
 test("the bottom bar shows on a page only while it says something, over nothing of the page", async ({ page }) => {
+  // A healthy account's stream, whatever the other specs did to this one's sync.
+  const quiet = `event: reset\ndata: {"build":"dev"}\n\nevent: status\ndata: {"import":null,"sync":null}\n\n`;
+  await page.route("**/api/stream*", (route) => route.fulfill({ contentType: "text/event-stream", body: quiet }));
   await openPr(page, TYPICAL);
-  await covers(page, by(page, "page"));
+  await expect(by(page, "status")).toHaveText("");
   await expect(by(page, "status")).toBeHidden();
+  await covers(page, by(page, "page"));
   // A stream that's down for 3 s says so.
+  await page.unroute("**/api/stream*");
   await page.route("**/api/stream*", (route) => route.abort());
-  await page.reload();
   await expect(by(page, "status")).toHaveText(/reconnecting/, { timeout: 20_000 });
   await expect(by(page, "status")).toBeInViewport({ ratio: 1 });
-  await covers(page, by(page, "page"), 25);
+  await covers(page, by(page, "page"));
+});
+
+test("the app's other panels are pages too, from edge to edge", async ({ page }) => {
+  for (const [path, perf] of [["/repos", "repo-picker"], ["/prefs", "prefs"], ["/cli/login", "cli-login"], ["/new", "create"]] as const) {
+    await page.goto(path);
+    await expect(by(page, perf).getByRole("heading").first()).toBeVisible();
+    await covers(page, by(page, "page"));
+    // No line down its side, as there is beside the list.
+    expect(await by(page, perf).evaluate((el) => el.clientWidth), path).toBe(page.viewportSize()!.width);
+  }
 });
 
 test.describe("a PR's tabs", () => {
@@ -207,6 +240,8 @@ test.describe("a PR's tabs", () => {
     await finger.move({ x: 230, y: 506 });
     const beside = by(page, "pull-beside");
     await expect(beside).toHaveAttribute("data-tab", "files");
+    // It makes nothing to scroll to sideways.
+    expect(await detail(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     // Edge to edge with it, as far as the finger went once it was sideways.
     const [here, there] = [(await page.getByRole("tabpanel").boundingBox())!, (await beside.boundingBox())!];
     expect(here.x).toBeLessThan(-70);
@@ -231,6 +266,41 @@ test.describe("a PR's tabs", () => {
     expect(gave).toBeLessThan(80);
     await held.lift();
     await showsTab(page, "brief");
+  });
+
+  test("a swipe from a tab that has the focus takes the focus along, as a key does", async ({ page }) => {
+    await openPr(page, TYPICAL);
+    await tab(page, "brief").focus();
+    await swipe(page, { x: 330, y: 500 }, { x: 100, y: 500 }, { rest: 400 });
+    await showsTab(page, "files");
+    await expect(tab(page, "files")).toBeFocused();
+    await page.keyboard.press("3");
+    await showsTab(page, "checks");
+    await expect(tab(page, "checks")).toBeFocused();
+    // From there, the arrows go on.
+    await page.keyboard.press("ArrowRight");
+    await expect(tab(page, "commits")).toBeFocused();
+  });
+
+  test("a window that gets wide in the middle of a swipe shows the tab in the panel, where it was", async ({ page }) => {
+    await openPr(page, TYPICAL);
+    const finger = await press(page, { x: 330, y: 500 });
+    await finger.move({ x: 200, y: 500 });
+    await expect(by(page, "pull-beside")).toHaveCount(1);
+    await size(page, 1000, 844);
+    await expect(by(page, "divider")).toBeVisible();
+    const still = async () => {
+      await expect(by(page, "pull-beside")).toHaveCount(0);
+      await expect.poll(async () => (await page.getByRole("tabpanel").boundingBox())!.x).toBe((await detail(page).boundingBox())!.x);
+    };
+    await still();
+    await expect(chosen(page)).toHaveAttribute("data-tab", "brief");
+    await finger.lift();
+    await size(page, 390, 844);
+    await showsTab(page, "brief");
+    // The next swipe is as any.
+    await swipe(page, { x: 330, y: 500 }, { x: 100, y: 500 }, { rest: 400 });
+    await showsTab(page, "files");
   });
 
   test("a swipe let go short comes back, and a flick as short switches", async ({ page }) => {
@@ -404,7 +474,7 @@ test.describe("with a mouse and a keyboard", () => {
 
   test("the hint line and the key caps show, on pages too, and say what the PR view's keys do", async ({ page }) => {
     await openPr(page, TYPICAL, "files");
-    await covers(page, by(page, "page"), 25);
+    await covers(page, by(page, "page"), { mouse: true });
     await expect(by(page, "hints")).toBeInViewport({ ratio: 1 });
     await expect(by(page, "all-folders").locator("kbd")).toBeVisible();
     await page.goto(VIEW);
@@ -431,7 +501,7 @@ test.describe("with a mouse and a keyboard", () => {
 
   test("a mouse's window of 932 × 430 keeps the panel beside the list", async ({ page }) => {
     await size(page, 932, 430);
-    await openPr(page, TYPICAL).catch(() => {});
+    await page.goto(TYPICAL);
     await expect(by(page, "divider")).toBeVisible();
     await expect(by(page, "page-bar")).toHaveCount(0);
     await page.goto(VIEW);

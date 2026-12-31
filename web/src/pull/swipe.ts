@@ -85,6 +85,13 @@ export function createSwipe(o: { scroller: () => HTMLElement; track: () => HTMLE
     settling?.cancel();
     if (settling) done();
   };
+  /** The open tab alone, in its place, wherever the finger and the glide were. */
+  const drop = () => {
+    finger = theirs = undefined;
+    settling?.cancel();
+    draw(0);
+    done();
+  };
   const back = () => {
     const was = finger;
     finger = undefined;
@@ -155,8 +162,9 @@ export function createSwipe(o: { scroller: () => HTMLElement; track: () => HTMLE
     settle();
   };
 
-  createEffect(pages, (on) => {
-    if (!on) return;
+  createEffect(pages, (on, was) => {
+    // Beside the list there's no swiping: a finger that was down moves nothing any more.
+    if (!on) return void (was && drop());
     const el = o.scroller();
     el.addEventListener("touchstart", start, { passive: true });
     // Not passive: once it's the tabs' drag, the page keeps still.
@@ -168,18 +176,11 @@ export function createSwipe(o: { scroller: () => HTMLElement; track: () => HTMLE
       el.removeEventListener("touchmove", move);
       el.removeEventListener("touchend", end);
       el.removeEventListener("touchcancel", back);
-      finger = undefined;
-      finish();
     };
   });
   // A tab opened another way meanwhile (a key, a push's link).
   createEffect(pullTab, (tab) => {
-    if (finger?.from !== undefined || untrack(beside)?.tab === tab) {
-      finger = undefined;
-      draw(0);
-      finish();
-      done();
-    }
+    if (finger?.from !== undefined || untrack(beside)?.tab === tab) drop();
   });
   onCleanup(() => settling?.cancel());
   return { beside, moving };

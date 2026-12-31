@@ -86,6 +86,11 @@ export function PullTabs(props: {
   const { beside, moving } = createSwipe({ scroller: () => props.scroller(), track: () => track, places: untrack(() => props.places) });
   /** The tabs that are drawn: the open one, and in a swipe the one beside it. */
   const drawn = createMemo(() => PULL_TABS.filter((t) => t === pullTab() || t === beside()?.tab), { equals: (a, b) => a.join() === b.join() });
+  // Another tab opened by a key or a swipe: the focus goes along if a tab had it, so the arrows go
+  // on from the open one.
+  createEffect(pullTab, (tab) => {
+    if (document.activeElement?.role === "tab" && strip.contains(document.activeElement)) document.getElementById(tabId(tab))?.focus({ preventScroll: true });
+  });
   // The open tab's name comes to the middle of the strip, if it scrolls.
   createEffect(
     () => ({ tab: pullTab(), paged: pages() }),
@@ -133,32 +138,34 @@ export function PullTabs(props: {
           )}
         </For>
       </div>
-      <div ref={track} data-perf="pull-track" {...stylex.attrs(s.track, moving() && s.moving)} style={{ "--room": `${room()}px` }}>
-        <For each={drawn()}>
-          {(t) => {
-            const by = () => (beside()?.tab === t ? beside() : undefined);
-            return (
-              <div
-                role={by() ? undefined : "tabpanel"}
-                id={by() ? undefined : TAB_PANEL}
-                aria-labelledby={by() ? undefined : tabId(t)}
-                aria-hidden={by() ? "true" : undefined}
-                inert={by() !== undefined}
-                data-perf={by() ? "pull-beside" : "pull-panel"}
-                data-tab={t}
-                {...stylex.attrs(t === "discussion" ? s.discussion : s.panel, by() && s.beside)}
-                style={{ "--side": by()?.side, "--lift": `${by()?.lift ?? 0}px` }}
-              >
-                <Show when={t !== "discussion"} fallback={props.discussion()}>
-                  {/* Another PR's tab is built afresh: nothing of the last one's shows while it loads. */}
-                  <Show when={props.d.id} keyed>
-                    <Content tab={t} />
+      <div {...stylex.attrs(moving() && s.swiping)}>
+        <div ref={track} data-perf="pull-track" {...stylex.attrs(s.track, moving() && s.moving)} style={{ "--room": `${room()}px` }}>
+          <For each={drawn()}>
+            {(t) => {
+              const by = () => (beside()?.tab === t ? beside() : undefined);
+              return (
+                <div
+                  role={by() ? undefined : "tabpanel"}
+                  id={by() ? undefined : TAB_PANEL}
+                  aria-labelledby={by() ? undefined : tabId(t)}
+                  aria-hidden={by() ? "true" : undefined}
+                  inert={by() !== undefined}
+                  data-perf={by() ? "pull-beside" : "pull-panel"}
+                  data-tab={t}
+                  {...stylex.attrs(t === "discussion" ? s.discussion : s.panel, by() && s.beside)}
+                  style={{ "--side": by()?.side, "--lift": `${by()?.lift ?? 0}px` }}
+                >
+                  <Show when={t !== "discussion"} fallback={props.discussion()}>
+                    {/* Another PR's tab is built afresh: nothing of the last one's shows while it loads. */}
+                    <Show when={props.d.id} keyed>
+                      <Content tab={t} />
+                    </Show>
                   </Show>
-                </Show>
-              </div>
-            );
-          }}
-        </For>
+                </div>
+              );
+            }}
+          </For>
+        </div>
       </div>
     </>
   );
@@ -273,6 +280,10 @@ const s = stylex.create({
       default: "inline-flex",
       "@container (max-width: 479px)": "none",
     },
+  },
+  // What a swipe draws past the sides is nothing to scroll to.
+  swiping: {
+    overflowX: "clip",
   },
   track: {
     position: "relative",

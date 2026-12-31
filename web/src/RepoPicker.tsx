@@ -203,7 +203,7 @@ const s = stylex.create({
     backgroundColor: colors.bg,
     borderInlineStartColor: colors.line,
     borderInlineStartStyle: "solid",
-    borderInlineStartWidth: 1,
+    borderInlineStartWidth: { default: 1, [media.pages]: 0 },
     display: "flex",
     flexBasis: 0,
     flexDirection: "column",
