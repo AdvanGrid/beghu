@@ -160,6 +160,10 @@ criteria = "safe-to-deploy"
 version = "1.0.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.equivalent]]
+version = "1.0.3"
+criteria = "safe-to-deploy"
+
 [[exemptions.errno]]
 version = "0.3.14"
 criteria = "safe-to-deploy"
@@ -186,6 +190,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.flate2]]
 version = "1.1.10"
+criteria = "safe-to-deploy"
+
+[[exemptions.fnv]]
+version = "1.0.7"
 criteria = "safe-to-deploy"
 
 [[exemptions.form_urlencoded]]
@@ -222,6 +230,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.graphql-parser]]
 version = "0.4.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.h2]]
+version = "0.4.21"
 criteria = "safe-to-deploy"
 
 [[exemptions.hashbrown]]
@@ -314,6 +326,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.imagesize]]
 version = "0.15.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.indexmap]]
+version = "2.15.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.inout]]

@@ -521,6 +521,8 @@ impl GitHub {
         let http = reqwest::Client::builder()
             .user_agent("beghu")
             .connect_timeout(Duration::from_secs(5))
+            // HTTP/2 is git's alone (`git-fetch`); the API's calls are as they were measured.
+            .http1_only()
             .timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
             .build()

@@ -65,6 +65,8 @@ impl Fetcher {
             let b = reqwest::Client::builder()
                 .user_agent("beghu")
                 .connect_timeout(cfg.connect)
+                // HTTP/2 is git's alone (`git-fetch`).
+                .http1_only()
                 .redirect(reqwest::redirect::Policy::none())
                 .no_proxy();
             let b = if guarded {

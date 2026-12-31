@@ -1,0 +1,23 @@
+[package]
+name = "git-fetch"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "beghu's own small git client: commits, trees and blobs over git's protocol v2, each pack taken apart as it arrives. It reads untrusted bytes, so every size, count and time is bounded. No SQL, no files."
+
+[dependencies]
+base64 = "0.22"
+bytes = "1"
+flate2 = "1"
+futures-util = { version = "0.3", default-features = false }
+# `http2`: GitHub's git answers many requests over one connection.
+reqwest = { workspace = true, features = ["http2", "rustls-tls", "stream"] }
+# SHA-1, for the objects' own names: already in the build through rustls.
+ring = "0.17"
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
