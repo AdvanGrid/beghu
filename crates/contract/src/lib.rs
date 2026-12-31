@@ -2,7 +2,8 @@
 //! (or to a Fake GitHub, to check the check) and diffs each answer's shape (fields and types,
 //! not values) with the fake's recorded templates (`crates/fake-github/templates/`).
 //!
-//! - The read run (nightly in CI) reads busy repos with read-only installation tokens, and
+//! - The read run (nightly in CI) reads the sandboxes with read-only installation tokens, git's
+//!   answers too, and
 //!   reads webhook payloads back from the App's delivery log.
 //! - The write run (weekly, and on changes to the fake's templates or beghu's GitHub client)
 //!   makes each of beghu's writes on the sandbox and undoes it in the same run.

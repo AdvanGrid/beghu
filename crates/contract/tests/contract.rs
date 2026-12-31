@@ -69,7 +69,7 @@ async fn start() -> Fake {
 
 impl Fake {
     async fn setup(&self) -> Setup {
-        Setup::against_fake(&self.api, "tomsj", (CLIENT_ID, CLIENT_SECRET))
+        Setup::against_fake(&self.api, &self.git, "tomsj", (CLIENT_ID, CLIENT_SECRET))
             .await
             .unwrap()
     }
