@@ -23,6 +23,8 @@ import { bare, serve } from "./analyses";
 type Json = Record<string, any>;
 const V2 = JSON.parse(readFileSync(fileURLToPath(new URL("../../fixtures/pr-view/beghu-191/analysis-v2.json", import.meta.url)), "utf8")) as Json;
 const VIEW = "/AdvanGrid/beghu/pull/191/view";
+/** The view on its canvas: a bare link opens Files. */
+const CANVAS = `${VIEW}?tab=canvas`;
 const GRAPH = "**/api/AdvanGrid/beghu/pulls/191/analysis";
 
 const nodeOf = (id: string): Json => V2.nodes.find((n: Json) => n.id === id);
@@ -63,7 +65,7 @@ async function signIn(context: BrowserContext, login = "tomsj"): Promise<Page> {
  * drawing into view (the start view shows its top left at 85% or more, and the canvas clips).
  */
 async function open(page: Page, search = "", opts: { fit?: boolean } = {}): Promise<void> {
-  await page.goto(VIEW + search);
+  await page.goto(search ? VIEW + search : CANVAS);
   // A first open may wait on Vite compiling the view, or the server reading the analysis.
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   if (opts.fit) {
@@ -1128,7 +1130,7 @@ test("The crumb (#219 §3) for a part, a line, a group, a conflict and several p
   const sel2 = () => new URL(p2.url()).searchParams.get("sel");
   const at2 = () => new URL(p2.url()).searchParams.get("at");
   const go2 = async (search: string) => {
-    await p2.goto(VIEW + search);
+    await p2.goto(search ? VIEW + search : CANVAS);
     await expect(p2.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   };
   const sub = v1.purposes.find((x: Json) => x.parent);

@@ -4,7 +4,6 @@
 //
 // It pushes to the state PRs and edits one's description, so it runs on its own after
 // pull-facts.spec.ts (playwright.config.ts). Nothing here depends on what a PR held before.
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
@@ -320,14 +319,12 @@ test("Files is a tree: walked, opened and closed with the keys, from the list an
   await page.keyboard.press("Shift+J");
   await expect(file(page, path)).toBeFocused();
   await expect(by(page, "file-tree").locator('[tabindex="0"]')).toHaveCount(1);
-  // A file's diff is on GitHub, at its place there.
-  const at = `https://github.com/${REPO}/pull/${SMALL}/files#diff-${createHash("sha256").update(path).digest("hex")}`;
-  await expect(file(page, path)).toHaveAttribute("href", at);
+  // A file's diff is in the PR view's Files (files.spec.ts); Back is the panel, the file focused.
   for (const key of ["o", "Enter"]) {
-    const opened = page.context().waitForEvent("page");
     await page.keyboard.press(key);
-    expect((await opened).url()).toBe(at);
-    await page.bringToFront();
+    await expect(by(page, "file-page")).toHaveAttribute("data-path", path, SHOWS);
+    await page.goBack();
+    await expect(file(page, path)).toBeFocused();
   }
   // ARIA's keys: ← to the folder, and again to close it; End and Home.
   await page.keyboard.press("ArrowLeft");
@@ -611,10 +608,10 @@ test("the hint line follows the tab, and the overlay has the PR's keys", async (
   const squeezed = async () => (await hints(page).innerText()).replace(/\s+/g, "");
   const say = (s: string) => s.replace(/\s+/g, "");
   for (const [key, line] of [
-    ["1", `${move}${scroll}1–5TabsvWhole description${help}`],
-    ["2", `${move}Shift+JNext folder or fileShift+KPrevious folder or fileoOpenShift+EAll folders${help}`],
-    ["3", `${move}${scroll}${help}`],
-    ["4", `${move}${scroll}${help}`],
+    ["1", `${move}${scroll}1–5TabspPR viewvWhole description${help}`],
+    ["2", `${move}Shift+JNext folder or fileShift+KPrevious folder or fileoOpenShift+EAll folderspPR view${help}`],
+    ["3", `${move}${scroll}pPR view${help}`],
+    ["4", `${move}${scroll}pPR view${help}`],
   ] as const) {
     await page.keyboard.press(key);
     await expect.poll(squeezed, `tab ${key}`).toBe(say(line));

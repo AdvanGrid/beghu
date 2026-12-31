@@ -25,6 +25,8 @@ const read = (v: string) => JSON.parse(readFileSync(fileURLToPath(new URL(`../..
 const V1 = read("v1");
 const V2 = read("v2");
 const VIEW = "/AdvanGrid/beghu/pull/191/view";
+/** The view on its canvas: a bare link opens Files. */
+const CANVAS = `${VIEW}?tab=canvas`;
 
 const drawing = (page: Page) => page.locator('[data-perf="order-drawing"]');
 const panel = (page: Page) => page.locator('[data-perf="view-panel"]');
@@ -122,12 +124,12 @@ test("the Order tab loads the order of actions: its own chunk, its own bar with 
   page.on("request", (r) => {
     if (/order\/Order|Order-[\w-]+\.js/.test(r.url())) chunks.push(r.url());
   });
-  await page.goto(VIEW);
+  await page.goto(CANVAS);
   await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   // Not loaded until its tab is on. The lens picker lists only the lenses.
   expect(chunks).toEqual([]);
   await expect(page.locator('[data-perf="picker-lens"] option')).toHaveText(["Modules and services", "Data flow", "External connections"]);
-  await expect(page.locator('[data-perf="tab-order"]')).toHaveText("Order");
+  await expect(page.locator('[data-perf="tab-order"]')).toHaveText("Order 4");
   const entries = await page.evaluate(() => history.length);
   await page.locator('[data-perf="tab-order"]').click();
   await expect.poll(() => param(page, "tab")).toBe("order");
@@ -157,7 +159,7 @@ test("the Order tab loads the order of actions: its own chunk, its own bar with 
   // A scenario and chapters are Order's: the Canvas tab drops them from the URL, and Order's tab
   // brings them back.
   await page.locator('[data-perf="tab-canvas"]').click();
-  await expect.poll(() => param(page, "tab")).toBeNull();
+  await expect.poll(() => param(page, "tab")).toBe("canvas");
   expect(param(page, "scenario")).toBeNull();
   await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/);
   await page.locator('[data-perf="tab-order"]').click();
@@ -180,7 +182,7 @@ test("the canvas's toolbar has no control greyed for the order of actions", asyn
   await expect(bar.locator("[title*='order of actions']")).toHaveCount(0);
   await page.locator('[data-perf="lines-menu"]').click();
   await expect(page.locator('[data-perf="lines-option"] input:disabled')).toHaveCount(0);
-  await page.goto(VIEW);
+  await page.goto(CANVAS);
   await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   await expect(page.locator("[data-perf='canvas-toolbar'] [title*='order of actions']")).toHaveCount(0);
 });
@@ -213,7 +215,7 @@ test("a step picked from the panel switches to Order in the same entry; a link t
   await page.goForward();
   await expect(drawing(page)).toHaveAttribute("data-drawn", sc.id, { timeout: 30_000 });
   await page.locator('[data-perf="tab-canvas"]').click();
-  await expect.poll(() => param(page, "tab")).toBeNull();
+  await expect.poll(() => param(page, "tab")).toBe("canvas");
   expect(param(page, "sel")).toBe(`step:${bare(sc.id)}/3`);
   await expect(panel(page).locator('[data-perf="step-panel"]')).toContainText(sc.steps[2].action);
 });
@@ -827,14 +829,14 @@ test("Order left by Back keeps its scenario: the Order tab again shows the one l
   const page = await signIn(context);
   await serve(page, "v1");
   const other = V1.scenarios[1];
-  await page.goto(VIEW);
+  await page.goto(CANVAS);
   await expect(page.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   await page.locator('[data-perf="tab-order"]').click();
   await expect(drawing(page)).toHaveAttribute("data-drawn", V1.scenarios[0].id, { timeout: 30_000 });
   await page.locator('[data-perf="scenario-picker"]').selectOption(other.id);
   await expect.poll(() => param(page, "scenario")).toBe(bare(other.id));
   await page.goBack();
-  await expect.poll(() => param(page, "tab")).toBeNull();
+  await expect.poll(() => param(page, "tab")).toBe("canvas");
   await page.locator('[data-perf="tab-order"]').click();
   await expect.poll(() => param(page, "tab")).toBe("order");
   expect(param(page, "scenario")).toBe(bare(other.id));

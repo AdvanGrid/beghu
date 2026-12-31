@@ -44,6 +44,8 @@ const SPLIT = read("cases/carried-split.after-v1.json");
 const SAMPLE = fileURLToPath(new URL("../../crates/analysis/tests/sample/analysis.json", import.meta.url));
 
 const VIEW = "/AdvanGrid/beghu/pull/191/view";
+/** The view on its canvas: a bare link opens Files. */
+const CANVAS = `${VIEW}?tab=canvas`;
 const GRAPH = "**/api/AdvanGrid/beghu/pulls/191/analysis";
 const CLAIMS = "**/api/AdvanGrid/beghu/pulls/191/analysis/*/v*/claims";
 
@@ -75,7 +77,7 @@ function apiRequests(page: Page): string[] {
 
 /** Opens the view at `search`, once the panel is up. */
 async function open(page: Page, search = ""): Promise<void> {
-  await page.goto(VIEW + search);
+  await page.goto(search ? VIEW + search : CANVAS);
   // A first open may wait on Vite compiling the view, or the server reading the analysis.
   await expect(panel(page)).toBeVisible({ timeout: 30_000 });
 }
@@ -135,9 +137,8 @@ test("The PR panel's PR view opens the view, and its ← goes back to the panel 
   const page = await signIn(context, "tomsj");
   const list = `?q=${encodeURIComponent("is:pr repo:AdvanGrid/beghu")}`;
   await page.goto(`/AdvanGrid/beghu/pull/191${list}`);
-  const main = page.locator('[data-perf="analyse-main"]');
-  await expect(main).toHaveAttribute("href", VIEW);
-  await main.click();
+  await page.locator('[data-perf="open-pr-view"]').click();
+  await page.locator('[data-perf="tab-canvas"]').click();
   await expect(panel(page)).toBeVisible({ timeout: 30_000 });
   expect(new URL(page.url()).pathname).toBe(VIEW);
   const back = page.locator('[data-perf="view-back"]');
@@ -533,7 +534,7 @@ test("A setting replaces its history entry, normalised, and the panel follows it
   await open(page, "?sel=part:crates-fake-github&lines=call,runtime,data,event&boxes=folder,outside-role&lens=modules");
   await page.locator('[data-perf="lines-menu"]').click();
   await tests.check();
-  await expect.poll(() => new URL(page.url()).search).toBe("?sel=part:crates-fake-github&lines=runtime,test,call,data,event");
+  await expect.poll(() => new URL(page.url()).search).toBe("?tab=canvas&sel=part:crates-fake-github&lines=runtime,test,call,data,event");
 });
 
 test("The graph failing replaces the canvas with Retry, the chrome stays; a failed migration says so", async ({ context }) => {
@@ -542,7 +543,7 @@ test("The graph failing replaces the canvas with Retry, the chrome stays; a fail
   await page.route(GRAPH, (route: Route) =>
     failing ? route.fulfill({ status: 500, json: { error: failing, message: "test" } }) : route.continue(),
   );
-  await page.goto(VIEW);
+  await page.goto(CANVAS);
   const failed = page.locator('[data-perf="view-failed"]');
   await expect(failed).toContainText("Couldn't load the analysis");
   await expect(page.locator('[data-perf="canvas"]')).toHaveCount(0);
@@ -1007,7 +1008,7 @@ test("NoAnalysis: the PR's details failing says the run can't start from here, a
   // The PR's detail, by where it is (a cold load) or by id (once the tab knows it).
   const detail = (u: URL) => u.pathname === `/api/at/acme/web/${number}` || /^\/api\/issues\/\d+$/.test(u.pathname);
   await page.route(detail, (route: Route) => route.fulfill({ status: 500, json: { error: "internal", message: "test" } }));
-  await page.goto(`/acme/web/pull/${number}/view`);
+  await page.goto(`/acme/web/pull/${number}/view?tab=canvas`);
   const empty = page.locator('[data-perf="no-analysis"]');
   await expect(empty.locator("h2")).toHaveText("No analysis of this PR yet");
   const failed = empty.locator('[data-perf="no-analysis-failed"]');
@@ -1026,7 +1027,7 @@ test("NoAnalysis: the empty state starts a run, shows it in the button's place, 
   const page = await signIn(context, "ilze-k");
   const { number, head, analysis } = await asSamplesPr(page);
 
-  await page.goto(`/acme/web/pull/${number}/view`);
+  await page.goto(`/acme/web/pull/${number}/view?tab=canvas`);
   const empty = page.locator('[data-perf="no-analysis"]');
   await expect(empty.locator("h2")).toHaveText("No analysis of this PR yet");
   await expect(empty).toContainText("Your own agent makes it: it checks out the PR");
@@ -1184,7 +1185,7 @@ test("An upload while the stream was down shows the pill once the stream's reset
     };
   });
   const { number, analysis } = await asSamplesPr(page);
-  await page.goto(`/acme/web/pull/${number}/view`);
+  await page.goto(`/acme/web/pull/${number}/view?tab=canvas`);
   const token = await startFromEmpty(page);
   await agentUploads(token, analysis);
   const body = page.locator('[data-perf="view-body"]');

@@ -27,6 +27,8 @@ import { committed } from "./analyses";
 type Json = Record<string, any>;
 const V2 = committed("v2");
 const VIEW = "/AdvanGrid/beghu/pull/191/view";
+/** The view on its canvas: a bare link opens Files. */
+const CANVAS = `${VIEW}?tab=canvas`;
 const GRAPH = "**/api/AdvanGrid/beghu/pulls/191/analysis";
 const tops = V2.purposes.filter((p: Json) => !p.parent);
 const nodeOf = (id: string): Json => V2.nodes.find((n: Json) => n.id === id);
@@ -83,7 +85,7 @@ async function signIn(page: Page): Promise<void> {
 }
 
 async function open(page: Page, search = ""): Promise<void> {
-  await page.goto(VIEW + search);
+  await page.goto(search ? VIEW + search : CANVAS);
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   await expect(drawer(page)).toBeVisible();
   await settled(page);
@@ -219,7 +221,7 @@ test("the drawer is at half from its first frames on a load, with no glide up to
     };
     requestAnimationFrame(tick);
   });
-  await page.goto(VIEW);
+  await page.goto(CANVAS);
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   await page.waitForFunction(() => (window as unknown as { frames: number[] }).frames.length >= 30);
   // Past its glide's 220 ms: none ran.
@@ -257,7 +259,7 @@ test("the map is at its fit from its first drawn frame on a load, with no glide 
     };
     requestAnimationFrame(tick);
   });
-  await page.goto(VIEW);
+  await page.goto(CANVAS);
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   // 40 frames is past the glide's 300 ms.
   await page.waitForFunction(() => (window as unknown as { views: unknown[] }).views.length >= 40);
@@ -301,7 +303,7 @@ test("a way out to the PR while the view loads, when it fails, and with no analy
     await held;
     await route.continue();
   });
-  await page.goto(VIEW, { waitUntil: "commit" });
+  await page.goto(CANVAS, { waitUntil: "commit" });
   await expect(page.locator('[data-perf="view-loading"]')).toBeAttached();
   await expect(out).toBeVisible();
   await expect(out).toHaveText("← #191");
@@ -312,7 +314,7 @@ test("a way out to the PR while the view loads, when it fails, and with no analy
   await page.unroute(GRAPH);
   // Failing: Retry, and the way out, which leads to the PR's panel.
   await page.route(GRAPH, (route: Route) => route.fulfill({ status: 500, json: { error: "internal", message: "test" } }));
-  await page.goto(VIEW);
+  await page.goto(CANVAS);
   await expect(page.locator('[data-perf="view-failed"]')).toContainText("Couldn't load the analysis");
   await expect(out).toBeVisible();
   await out.tap();
@@ -320,7 +322,7 @@ test("a way out to the PR while the view loads, when it fails, and with no analy
   await page.unroute(GRAPH);
   // No analysis yet: the empty state, and the way out.
   await page.route(GRAPH, (route: Route) => route.fulfill({ status: 404, json: { error: "no_analysis", message: "test" } }));
-  await page.goto(VIEW);
+  await page.goto(CANVAS);
   await expect(page.locator('[data-perf="no-analysis"]')).toBeVisible();
   await expect(out).toBeVisible();
   await expect(page.locator('[data-perf="app-header"]')).toBeHidden();
@@ -753,12 +755,12 @@ test("View's Map switch: the order of actions (a history entry, `tab=order`), ti
   await expect(elements(page).locator('[data-perf="phone-view"]')).toHaveCount(1);
   // Back undoes the switch, the map as it was; Blocks again is a new entry, the map fitted afresh.
   await page.goBack();
-  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBeNull();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("canvas");
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   await page.goForward();
   await expect(frame).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
   await blocks.tap();
-  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBeNull();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("canvas");
   expect(await page.evaluate(() => history.length)).toBe(entries + 2);
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   await settled(page);
@@ -780,7 +782,7 @@ test("Back from the order of actions to Blocks puts the map's view back as the e
   await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("order");
   await expect(page.locator('[data-perf="order-drawing"]')).toHaveAttribute("data-dir", "across", { timeout: 30_000 });
   await page.goBack();
-  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBeNull();
+  await expect.poll(() => new URL(page.url()).searchParams.get("tab")).toBe("canvas");
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   await settled(page);
   expect(await steadyView(page)).toEqual(left);

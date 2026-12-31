@@ -184,7 +184,7 @@ test("after a deploy, the PR view's picks, opens and Back stay in the page; leav
     await route.fulfill({ response: res, json: g });
   });
   await page.setViewportSize({ width: 1500, height: 900 });
-  await page.goto(`${status().urls.server}/AdvanGrid/beghu/pull/191/view`);
+  await page.goto(`${status().urls.server}/AdvanGrid/beghu/pull/191/view?tab=canvas`);
   const viewport = page.locator('[data-perf="canvas-viewport"]');
   await expect(viewport).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   expect(await build(page)).toBe("A");
@@ -221,7 +221,7 @@ test("after a deploy, a PR's claims kept in the HTTP cache from the old build do
   // No request routing here: it would turn the HTTP cache off.
   const claims = () => page.waitForResponse((r) => new URL(r.url()).pathname.endsWith("/claims"), { timeout: 60_000 });
   const first = claims();
-  await page.goto(`${status().urls.server}/AdvanGrid/beghu/pull/191/view`);
+  await page.goto(`${status().urls.server}/AdvanGrid/beghu/pull/191/view?tab=canvas`);
   // The claims are kept for a year (`immutable`), with the build that served them.
   expect((await first).headers()["x-beghu-build"]).toBe("A");
   await mark(page);
@@ -238,7 +238,8 @@ test("after a deploy, a PR's claims kept in the HTTP cache from the old build do
 
   // Back into the view on B: its claims come from the cache, still naming A.
   const again = claims();
-  await page.locator('[data-perf="analyse-main"]').click();
+  await page.locator('[data-perf="open-pr-view"]').click();
+  await page.locator('[data-perf="tab-canvas"]').click();
   expect((await again).headers()["x-beghu-build"]).toBe("A");
   await expect(page.locator('[data-perf="view-panel"]')).toBeVisible();
   // The tab runs B, as beghu does: leaving the view again stays in the page.
