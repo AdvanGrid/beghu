@@ -38,13 +38,21 @@ pub struct Packed {
     data: Vec<u8>,
 }
 
-/// Compresses a blob: work for a blocking thread.
-pub fn pack(sha: Sha, bytes: &[u8]) -> std::io::Result<Packed> {
-    Ok(Packed {
-        sha,
-        size: bytes.len() as i64,
-        data: zstd::bulk::compress(bytes, LEVEL)?,
-    })
+/// Compresses blobs, letting go of each as it goes: work for a blocking thread.
+pub fn pack<B: AsRef<[u8]>>(
+    blobs: impl IntoIterator<Item = (Sha, B)>,
+) -> std::io::Result<Vec<Packed>> {
+    // What it works in is larger than most blobs: one for all of them.
+    let mut zstd = zstd::bulk::Compressor::new(LEVEL)?;
+    let pack = |(sha, bytes): (Sha, B)| {
+        let bytes = bytes.as_ref();
+        // It comes with room for the worst case.
+        let mut data = zstd.compress(bytes)?;
+        data.shrink_to_fit();
+        let size = bytes.len() as i64;
+        Ok(Packed { sha, size, data })
+    };
+    blobs.into_iter().map(pack).collect()
 }
 
 fn unpack(data: &[u8], size: i64) -> std::io::Result<Vec<u8>> {

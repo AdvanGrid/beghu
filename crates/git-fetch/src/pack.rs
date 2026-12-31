@@ -57,6 +57,8 @@ pub(crate) struct Pack {
     /// Deltas whose base hasn't come, by that base.
     waiting: HashMap<Base, Vec<(u64, Vec<u8>)>>,
     scratch: Box<[u8]>,
+    /// The last object's, for the next: its tables are larger than most objects.
+    spare: Option<Box<Decompress>>,
 }
 
 impl Pack {
@@ -74,6 +76,7 @@ impl Pack {
             by_name: HashMap::new(),
             waiting: HashMap::new(),
             scratch: vec![0; CHUNK].into(),
+            spare: None,
         }
     }
 
@@ -130,12 +133,17 @@ impl Pack {
                 };
                 let at = self.at;
                 self.took(&buf[..n]);
+                let mut zlib = self
+                    .spare
+                    .take()
+                    .unwrap_or_else(|| Box::new(Decompress::new(true)));
+                zlib.reset(true);
                 self.state = State::Inflating {
                     at,
                     what,
                     size,
                     out: Vec::with_capacity(size.min(CHUNK)),
-                    zlib: Box::new(Decompress::new(true)),
+                    zlib,
                 };
                 Ok(Some(n))
             }
@@ -167,6 +175,10 @@ impl Pack {
                 if made > size - out.len() {
                     return Err(Error::Bad("an object larger than its header says"));
                 }
+                if out.capacity() - out.len() < made {
+                    // Twice as much as it has, and never past its size: it's kept as it is.
+                    out.reserve_exact(out.len().max(made).min(size - out.len()));
+                }
                 out.extend_from_slice(&self.scratch[..made]);
                 self.took(&buf[..used]);
                 if status == Status::StreamEnd {
@@ -174,6 +186,7 @@ impl Pack {
                         return Err(Error::Bad("an object smaller than its header says"));
                     }
                     self.left -= 1;
+                    self.spare = Some(zlib);
                     self.whole(at, what, out, sink)?;
                     self.state = self.between();
                     return Ok(Some(used));

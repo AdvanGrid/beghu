@@ -943,11 +943,7 @@ async fn bring(
         };
         let mut left: HashSet<Sha> = wants.into_iter().collect();
         let (packed, left) = blocking(move || {
-            let packed = came
-                .into_iter()
-                .filter(|(id, _)| left.remove(id))
-                .map(|(id, data)| repo_db::pack(id, &data))
-                .collect::<std::io::Result<Vec<Packed>>>();
+            let packed = repo_db::pack(came.into_iter().filter(|(id, _)| left.remove(id)));
             (packed, left)
         })
         .await?;
