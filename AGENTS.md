@@ -139,7 +139,10 @@ CI runs all of these; run them before you commit:
 - **The allowed exceptions**, each saying why in its file: md-ast's GFM spec conformance run
   (`crates/md-ast/src/gfm_spec.rs`, 670 examples scored on comrak's HTML), md-ast's work counts
   (`crates/md-ast/src/scaling.rs`), the server's render cache tests (the `tests`
-  module of `crates/server/src/markdown.rs`), which count renders no HTTP answer shows, the
+  module of `crates/server/src/markdown.rs`), which count renders no HTTP answer shows,the
+  code tests (`crates/server/tests/code.rs`), which read the repo store on the disk beside the
+  server (its files, how long they stay and what a crash leaves no answer shows; they never write
+  to a database), the
   web's highlight.js output reader under hostile input (`web/src/md/hljs.test.ts`), which only
   ever sees highlight.js's own escaped output through the app, and its `splitLines`, which cuts
   that output into a snippet's numbered lines (a multi-line string, comment or template literal

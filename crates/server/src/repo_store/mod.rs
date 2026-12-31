@@ -45,6 +45,7 @@ use crate::App;
 use crate::config::{Config, RepoStoreConfig};
 use crate::github::Role;
 use crate::live::StreamFetch;
+use code::Failed;
 use keep::{keep_under, prune, tidy_later};
 use mirror_db::Caller;
 pub(crate) use read::{Facts, Target};
@@ -602,21 +603,22 @@ pub(crate) async fn analysed(app: &App, repo: i64, number: i64) {
 
 /// While anyone who syncs a repo of an installation has beghu open, its git answers at once: one
 /// small question every [`RepoStoreConfig::warm_every`] keeps the connection GitHub would close
-/// after 30 seconds.
+/// after 30 seconds, and finds out that Contents was withdrawn ([`code::warm`]).
 async fn keep_warm(app: App) {
     let s = app.repo_store();
     loop {
         tokio::time::sleep(s.cfg.warm_every).await;
-        if let Some(t) = watched(&app).await
-            && let Err(e) = code::warm(&app, &t).await
-        {
-            eprintln!("repo store: keeping git's connection: {e}");
+        for t in watched(&app).await {
+            if let Err(Failed::Again { why, .. }) = code::warm(&app, &t).await {
+                eprintln!("repo store: keeping git's connection: {why}");
+            }
         }
     }
 }
 
-/// A repo with Contents that someone with beghu open syncs.
-async fn watched(app: &App) -> Option<Target> {
+/// A repo of each installation with Contents that someone with beghu open syncs one of.
+async fn watched(app: &App) -> Vec<Target> {
+    let mut found: Vec<Target> = Vec::new();
     for account in app.hub().live_accounts() {
         let repos = app
             .mirrors()
@@ -625,12 +627,13 @@ async fn watched(app: &App) -> Option<Target> {
         for repo in repos.unwrap_or_default() {
             if let Some(t) = repo_target(app, repo.id).await
                 && app.permissions().reads_code(t.installation)
+                && found.iter().all(|f| f.installation != t.installation)
             {
-                return Some(t);
+                found.push(t);
             }
         }
     }
-    None
+    found
 }
 
 /// A PR read back from GitHub (`pulls.rs`), as every webhook about it has it: its store follows. One that closed gets a last read; a closed one the store

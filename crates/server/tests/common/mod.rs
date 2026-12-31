@@ -4,6 +4,8 @@
 //! OAuth web flow a browser takes.
 #![allow(dead_code)] // each test binary uses its own part of the harness
 
+pub mod pulls;
+
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

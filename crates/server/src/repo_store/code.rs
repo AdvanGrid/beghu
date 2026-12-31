@@ -470,18 +470,21 @@ where
     }
 }
 
-/// Keeps the connection to git open, through `t`'s repo.
-pub(super) async fn warm(app: &App, t: &Target) -> Result<(), String> {
-    let installations = app.installations();
-    let token = installations.token(t.installation, Scope::Code).await;
-    let token = token.map_err(|e| e.to_string())?;
+/// Keeps the connection to git open, through `t`'s repo. A refusal says that Contents was withdrawn
+/// (GitHub sends no webhook for it), so an open page hears of it with nothing being read.
+pub(super) async fn warm(app: &App, t: &Target) -> Result<(), Failed> {
+    let token = token(app, t).await?;
     let repo = format!("{}/{}", t.owner, t.name);
     let git = &app.repo_store().code.git;
-    let asked = git.warm(&repo, &Token::installation(&token)).await;
-    if matches!(asked, Err(Error::NoAccess)) {
-        installations.drop_token(t.installation, Scope::Code, &token);
+    match git.warm(&repo, &Token::installation(&token)).await {
+        Ok(()) => Ok(()),
+        Err(Error::NoAccess) => {
+            app.installations()
+                .drop_token(t.installation, Scope::Code, &token);
+            Err(withheld(app, t, "git says there's no such repo").await)
+        }
+        Err(e) => Err(Failed::again(e.to_string())),
     }
-    asked.map_err(|e| e.to_string())
 }
 
 /// GitHub refused something that needs Contents: whether it's still granted is read again.
