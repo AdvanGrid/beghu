@@ -151,7 +151,7 @@ async fn stream(fake: &Fake, req: hyper::Request<Incoming>) -> Result<Response, 
     let refuse = |n: u32| n.checked_sub(1);
     let refusing = &fake.state().git.refuse;
     if refusing
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, refuse)
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, refuse)
         .is_ok()
     {
         return Err(h2::Reason::REFUSED_STREAM.into());
