@@ -65,10 +65,10 @@ pub struct PullSection {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub behind: Option<i64>,
-    /// `true` while its code is read for the first time.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[ts(optional, as = "Option<bool>")]
-    pub reading: bool,
+    /// While its code is read for the first time, with every other open PR's or on its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reading: Option<PullReading>,
     /// Why beghu can't read its code, if it can't.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -81,6 +81,17 @@ pub struct PullSection {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub updating: bool,
+}
+
+/// Whose code is read for the first time.
+#[derive(Serialize, TS, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum PullReading {
+    /// The whole repo's: it was synced, or its owner let beghu read code, a moment ago.
+    Repo,
+    /// The PR's.
+    Pull,
 }
 
 /// One of a PR's last commits, as its Brief shows it.
@@ -153,14 +164,19 @@ pub async fn section(
                 true => q::pull_code(c, number)?,
                 false => None,
             };
+            let reading = match (code, &read) {
+                (true, None) if q::catching_up(c, number)? => Some(PullReading::Repo),
+                (true, None) => Some(PullReading::Pull),
+                _ => None,
+            };
             let busiest = match p.busiest.as_deref().and_then(folders::from_kept) {
                 Some(kept) => kept,
                 None => folders::busiest(q::files(c, number)?),
             };
-            Ok(Some((p, busiest, commits, read, code)))
+            Ok(Some((p, busiest, commits, read, reading, code)))
         })
         .await;
-    let (p, busiest, commits, read, code) = match held {
+    let (p, busiest, commits, read, reading, code) = match held {
         Ok(p) => p.flatten()?,
         Err(e) => {
             eprintln!("repo store: reading PR {number} of repo {repo}: {e}");
@@ -180,12 +196,11 @@ pub async fn section(
             .as_ref()
             .filter(|_| p.closed_at.is_none())
             .map(|r| r.behind),
-        reading: code && read.is_none() && !failed(),
+        reading: reading.filter(|_| !failed()),
         missing: match code {
             true => None,
             false => missing(app, account, repo).await,
         },
-
         head: p.head_sha,
         files: p.file_count,
         additions: p.additions,

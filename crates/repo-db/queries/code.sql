@@ -40,6 +40,15 @@ ON CONFLICT (name) DO UPDATE SET sha = excluded.sha;
 -- param: number i64
 SELECT head, merge_base, behind, level, updated_at FROM pull_code WHERE number = :number;
 
+-- Whether the repo's code is still being read for the first time: PR `number` isn't the only open one
+-- without any, or none has any.
+-- name: catching_up :one
+-- param: number i64
+SELECT NOT EXISTS (SELECT 1 FROM pull_code)
+  OR EXISTS (SELECT 1 FROM pulls p WHERE p.closed_at IS NULL AND p.number <> :number
+               AND NOT EXISTS (SELECT 1 FROM pull_code c WHERE c.number = p.number))
+  AS "catching_up!: bool";
+
 -- The open PRs, by whether anything of their code is missing: another head, commits not from the
 -- history or without their lines, a file that should be here, or a binary's size.
 -- name: open_code :many

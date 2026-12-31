@@ -239,6 +239,7 @@ async fn a_push_is_read_at_once_and_told_to_every_tab() {
     );
     // One page of files: the PR's own totals came with its read-back, its commits over git.
     assert_eq!(pull_reads(&s).await - reads, 1);
+    let p = until_read(&s, &b, &pr).await;
     let now = commits(&s, &b, &pr, &p).await;
     assert_eq!(now[..before.len()], before);
     assert_eq!(now.len(), before.len() + 1);

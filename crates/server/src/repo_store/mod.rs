@@ -51,6 +51,7 @@ use mirror_db::Caller;
 pub(crate) use read::{Facts, Target};
 use repo_db::{Connection, QueryResult, RepoStores};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -75,6 +76,8 @@ pub struct RepoStore {
     tidying: Mutex<HashSet<i64>>,
     /// When the stores were last held against their ceiling; held while they are.
     measured: tokio::sync::Mutex<Option<Instant>>,
+    /// Whether something was put in one since.
+    grew: AtomicBool,
 }
 
 #[derive(Default)]
@@ -141,6 +144,7 @@ impl RepoStore {
             told: read::Told::default(),
             tidying: Mutex::default(),
             measured: tokio::sync::Mutex::default(),
+            grew: AtomicBool::default(),
         })
     }
 

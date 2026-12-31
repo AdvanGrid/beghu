@@ -3,7 +3,7 @@
 
 use super::*;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a change may take to land on a loaded machine.
 pub const WAIT: f64 = 60.0;
@@ -91,23 +91,28 @@ pub async fn until_section(
     what: &str,
     f: impl Fn(&Value) -> bool,
 ) -> Value {
-    until(WAIT, what, || async {
+    let deadline = Instant::now() + Duration::from_secs_f64(WAIT);
+    loop {
         let p = section(s, b, pr).await;
-        f(&p).then_some(p)
-    })
-    .await
+        if f(&p) {
+            return p;
+        }
+        assert!(Instant::now() < deadline, "{what}: not in time: {p}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
-/// Waits for the PR's files, and its commits from its repo's history with their lines: its lists'
-/// addresses change no more until something happens to it.
+/// Waits for the PR's files, and its commits from its repo's history, every one with its lines: its
+/// lists' addresses change no more until something happens to it.
 pub async fn until_read(s: &Stack, b: &Browser, pr: &Pr) -> Value {
-    until_section(s, b, pr, "the PR read", |p| {
-        let last = p["last_commits"].as_array();
-        let lines = last.is_some_and(|l| l.iter().all(|c| c["additions"].is_i64()));
-        p["commits_digest"].is_string()
-            && p["reading"].is_null()
-            && p["updating"].is_null()
-            && lines
+    until(WAIT, "the PR read", || async {
+        let p = section(s, b, pr).await;
+        if !p["commits_digest"].is_string() || !p["reading"].is_null() || !p["updating"].is_null() {
+            return None;
+        }
+        let (status, list) = s.api(&mut b.clone(), &commits_at(pr, &p)).await;
+        let whole = |l: &Vec<Value>| l.iter().all(|c| c["additions"].is_i64());
+        (status == 200 && list["commits"].as_array().is_some_and(whole)).then_some(p)
     })
     .await
 }

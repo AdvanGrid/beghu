@@ -2,7 +2,8 @@
 import type { PullCommit } from "./PullCommit";
 
 /**
- * The commits of a PR: the newest 250; the detail has the true total.
+ * The commits of a PR: all of them by the repo's history (10,000 at most), or GitHub's own newest
+ * 250; the detail has the true total.
  */
 export type PullCommits = { 
 /**

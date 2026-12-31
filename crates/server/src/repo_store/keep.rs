@@ -4,6 +4,7 @@
 use crate::App;
 use mirror_db::Caller;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 /// Deletes the repo's PRs that closed, and were last selected, longer ago than they're kept, and
@@ -68,19 +69,26 @@ pub(super) fn tidy_later(app: &App, repo: i64) {
 
 /// Keeps all stores together under [`RepoStoreConfig::max_bytes`]: the files nothing needs go
 /// first, then PRs kept whole go back to their first screen, the least recently selected first,
-/// then first screens go, the longest untouched first. Histories and lists stay.
+/// then first screens go, the longest untouched first. Histories and lists stay. At most once a
+/// minute: what a busy minute adds past that goes with the next time, an hour later at most.
 pub(super) async fn keep_under(app: &App) {
     let s = app.repo_store();
-    let most = s.cfg.max_bytes;
-    // One at a time: whoever comes meanwhile has nothing to add.
-    let Ok(mut measured) = s.measured.try_lock() else {
-        return;
-    };
-    if measured.is_some_and(|at| at.elapsed() < s.cfg.measure_every) {
-        return;
+    s.grew.store(true, Ordering::Relaxed);
+    // One at a time: whoever does it does it again for those who came meanwhile.
+    while let Ok(mut measured) = s.measured.try_lock() {
+        if !s.grew.swap(false, Ordering::Relaxed)
+            || measured.is_some_and(|at| at.elapsed() < s.cfg.measure_every)
+        {
+            return;
+        }
+        *measured = Some(Instant::now());
+        hold_under(app, s.cfg.max_bytes).await;
     }
-    *measured = Some(Instant::now());
-    if s.stores.disk().await.is_ok_and(|bytes| bytes <= most) {
+}
+
+async fn hold_under(app: &App, most: u64) {
+    let disk = app.repo_store().stores.disk().await;
+    if disk.is_ok_and(|bytes| bytes <= most) {
         return;
     }
     if let Err(e) = make_room(app, most).await

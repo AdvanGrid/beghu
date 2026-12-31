@@ -13,6 +13,7 @@ use fixture::git::Repo;
 use fixture::recorded::{OWNER, REPO_ID};
 use fixture::state::{BEHIND, FORK, LARGE, ONE_COMMIT, TYPICAL};
 use repo_db::{Caller, Connection, QueryResult, RepoStores, Sha, q};
+use rusqlite::OpenFlags;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -56,20 +57,41 @@ impl Kept {
 /// Repo `id`'s store, read beside the server.
 struct Store {
     stores: RepoStores,
+    db: PathBuf,
+    made: tokio::sync::OnceCell<()>,
     id: i64,
 }
 
 impl Store {
     fn of(s: &Stack, id: i64) -> Store {
-        let stores = RepoStores::new(s.data.join("repos"), repo_db::Config::default());
-        Store { stores, id }
+        let dir = s.data.join("repos");
+        Store {
+            db: dir.join(format!("{id}.db")),
+            stores: RepoStores::new(dir, repo_db::Config::default()),
+            made: Default::default(),
+            id,
+        }
+    }
+
+    /// The store, once the server has made it: opened before that it would be made here too, by two
+    /// at once, which SQLite takes for a broken file.
+    async fn stores(&self) -> &RepoStores {
+        let made = || async {
+            let c = Connection::open_with_flags(&self.db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+            q::holds_code(&c).ok().map(drop)
+        };
+        self.made
+            .get_or_init(|| until(WAIT, "the repo's store", made))
+            .await;
+        &self.stores
     }
 
     async fn read<T: Send + 'static>(
         &self,
         f: impl FnOnce(&Connection) -> QueryResult<T> + Send + 'static,
     ) -> T {
-        self.stores.read(self.id, Caller::Request, f).await.unwrap()
+        let stores = self.stores().await;
+        stores.read(self.id, Caller::Request, f).await.unwrap()
     }
 
     async fn code(&self, number: i64) -> Option<q::PullCodeRow> {
@@ -130,7 +152,7 @@ impl Store {
 
     /// The blob's content, if the store holds it.
     async fn blob(&self, sha: Sha) -> Option<Vec<u8>> {
-        self.stores.file(self.id, sha).await.unwrap()
+        self.stores().await.file(self.id, sha).await.unwrap()
     }
 
     async fn until_gone(&self, sha: Sha) {
@@ -529,7 +551,7 @@ async fn a_selected_pr_is_kept_whole_through_pushes_until_nobody_selects_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_prs_files_go_with_it_and_selecting_it_fetches_them_again() {
-    let s = start_with(|c| {
+    let mut s = start_with(|c| {
         brief(c);
         c.repo_store.closed_kept_for = Duration::from_secs(3);
     })
@@ -550,6 +572,9 @@ async fn a_closed_prs_files_go_with_it_and_selecting_it_fetches_them_again() {
         .await;
     until_section(&s, &b, &pr, "the prune", Value::is_null).await;
     store.until_gone(only).await;
+    // Kept for its day from here on: long enough to be read again on a busy machine.
+    s.restart_with(brief).await;
+    let b = tomsj(&s).await;
     // The base has moved on since: a closed PR is held against where it was then.
     let moved = json!({ "repo": REPO, "branch": "main", "commits": 2 });
     s.fake("POST", "/push", moved).await;
@@ -676,9 +701,12 @@ async fn over_the_ceiling_the_least_recently_selected_pr_goes_back_first() {
             { "path": "AAA/first.txt", "text": first },
             { "path": "AAA/large.txt", "text": noise(48_000, seed) },
         ]);
-        push(&s, &pr, json!({ "changes": changes })).await;
+        let head = push(&s, &pr, json!({ "changes": changes })).await["head"].clone();
+        until_section(&s, &b, &pr, "the push", |p| {
+            p["head"] == head && p["updating"].is_null()
+        })
+        .await;
         store.until_whole().await;
-        until_section(&s, &b, &pr, "the push", |p| p["updating"].is_null()).await;
         // The times of selections are whole seconds.
         tokio::time::sleep(Duration::from_millis(1_100)).await;
         assert_eq!(select(&s, &b, &pr).await, 204);
@@ -692,7 +720,7 @@ async fn over_the_ceiling_the_least_recently_selected_pr_goes_back_first() {
     let used = {
         let mut used = 0;
         for id in store.stores.held().unwrap() {
-            used += store.stores.used(id).await.unwrap();
+            used += Store::of(&s, id).stores().await.used(id).await.unwrap();
         }
         used
     };
@@ -827,7 +855,7 @@ async fn while_the_code_is_first_read_the_pr_says_so() {
     s.restart_with(ahead).await;
     let b = tomsj(&s).await;
     let pr = state_pr(&s, &b, TYPICAL).await;
-    let p = until_section(&s, &b, &pr, "the first read", |p| p["reading"] == true).await;
+    let p = until_section(&s, &b, &pr, "the first read", |p| p["reading"] == "repo").await;
     assert_eq!((&p["missing"], &p["behind"]), (&Value::Null, &Value::Null));
     assert_eq!(p["files"], 7, "its file list is there");
     let p = until_section(&s, &b, &pr, "the code", |p| p["reading"].is_null()).await;
@@ -884,9 +912,10 @@ async fn contents_withdrawn_takes_the_code_with_it() {
     let mut tab = s.stream(&b).await;
     tab.reset().await;
 
-    // GitHub says nothing of it. Nothing is read meanwhile either: what keeps git's connection
-    // notices.
-    withhold(&s, OWNER, &["contents"]).await;
+    // Whoever runs this beghu takes it from their App, and GitHub says nothing of it. Nothing is
+    // read meanwhile either: what keeps git's connection notices.
+    s.fake("PUT", "/grants", json!({ "withhold": ["contents"] }))
+        .await;
     loop {
         let ev = tab.event_within(Duration::from_secs_f64(WAIT)).await;
         if ev.expect("the tab told").event == "reset" {
@@ -899,7 +928,7 @@ async fn contents_withdrawn_takes_the_code_with_it() {
         "the history's list"
     );
     let cause = without_contents(&s, &b, &pr, 250).await;
-    assert_eq!(cause["who"], "installation");
+    assert_eq!(cause["who"], "app");
     until(WAIT, "the code tables empty", || async {
         let held = store.read(q::holds_code).await;
         let sides = store.read(|c| q::sides(c, LARGE)).await;

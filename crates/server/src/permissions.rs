@@ -86,8 +86,13 @@ pub struct MissingPermission {
 #[serde(tag = "who", rename_all = "lowercase")]
 #[ts(export)]
 pub enum MissingCause {
-    /// The installation hasn't approved it: an owner of `owner` does, at `url`.
-    Installation { owner: String, url: String },
+    /// The installation hasn't approved it: an owner of `owner`, or `owner` itself if it's a person,
+    /// does at `url`.
+    Installation {
+        owner: String,
+        personal: bool,
+        url: String,
+    },
     /// This server's App doesn't ask for it.
     App,
 }
@@ -181,6 +186,7 @@ impl Permissions {
                 cause: match asks {
                     true => MissingCause::Installation {
                         owner: i.owner.clone(),
+                        personal: i.personal,
                         url: self.settings(installation, i),
                     },
                     false => MissingCause::App,
@@ -323,7 +329,7 @@ pub async fn delivered(app: &App, event: &str, payload: &[u8]) {
 }
 
 /// GitHub refused `installation` something that names a permission: what it grants is read again,
-/// at most once a minute.
+/// and what the App asks for, whose owner may have dropped it, at most once a minute.
 pub async fn refused(app: &App, installation: i64) {
     let due = app.permissions().with(|k| {
         let now = Instant::now();
@@ -351,7 +357,22 @@ pub async fn refused(app: &App, installation: i64) {
 
 async fn read_one(app: &App, installation: i64) -> Result<Option<Granted>, github::Error> {
     let jwt = app.installations().jwt()?;
-    app.github().app_installation(&jwt, installation).await
+    let own = app.github().app_grants(&jwt).await?;
+    let now = app.github().app_installation(&jwt, installation).await?;
+    asks(app, own).await;
+    Ok(now)
+}
+
+/// What the App asks for now.
+async fn asks(app: &App, (permissions, events): (BTreeMap<String, String>, Vec<String>)) {
+    let own = Grants {
+        permissions,
+        events,
+    };
+    let p = app.permissions();
+    if p.with(|k| k.app.replace(own.clone())).as_ref() != Some(&own) {
+        p.keep(APP, "", false, &own).await;
+    }
 }
 
 /// Reads what the App asks for and what every installation grants it. Whether GitHub answered.
@@ -362,21 +383,15 @@ pub async fn read(app: &App) -> bool {
         let installed = app.github().app_installations(&jwt).await?;
         Ok::<_, github::Error>((own, installed))
     };
-    let ((permissions, events), installed) = match read.await {
+    let (own, installed) = match read.await {
         Ok(read) => read,
         Err(e) => {
             eprintln!("permissions: reading what the App was granted: {e}");
             return false;
         }
     };
-    let own = Grants {
-        permissions,
-        events,
-    };
+    asks(app, own).await;
     let p = app.permissions();
-    if p.with(|k| k.app.replace(own.clone())) != Some(own.clone()) {
-        p.keep(APP, "", false, &own).await;
-    }
     let known: Vec<i64> = p.with(|k| k.installations.keys().copied().collect());
     for id in known {
         if !installed.iter().any(|i| i.id == id) {
