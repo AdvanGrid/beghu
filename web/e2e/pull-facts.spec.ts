@@ -160,7 +160,7 @@ test("a PR nothing is read of yet says it's being read, and offers Retry once be
   const [number] = await unread(page, 1);
   // Its first request takes longer than the page's own loading.
   await fake("/faults/latency", { endpoint: `GET /repos/acme/web/pulls/${number}`, ms: 8000, count: 1 });
-  await fake("/faults/fail", { endpoint: `GET /repos/acme/web/pulls/${number}/commits`, status: 500, count: 5 });
+  await fake("/faults/fail", { endpoint: files("acme/web", number!), status: 500, count: 5 });
   await page.goto(`/acme/web/pull/${number}`);
   await expect(waiting(page)).toHaveText("Reading from GitHub…");
   await expect(page.locator('[data-perf="detail"]')).toBeVisible();
