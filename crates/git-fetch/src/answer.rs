@@ -143,10 +143,19 @@ impl Lines {
     }
 }
 
-/// The answer to `ls-refs`: `<name> <ref>` a line.
+/// Where a ref is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ref {
+    pub name: String,
+    pub id: Oid,
+    /// The ref it stands for: `HEAD`'s is the default branch.
+    pub target: Option<String>,
+}
+
+/// The answer to `ls-refs`: `<id> <name>` a line, and perhaps ` symref-target:<name>`.
 pub(crate) struct Refs {
     lines: Lines,
-    pub refs: Vec<(String, Oid)>,
+    pub refs: Vec<Ref>,
     ended: bool,
 }
 
@@ -170,14 +179,19 @@ impl Refs {
                     let mut words = line.trim_end_matches('\n').split(' ');
                     let id = words.next().unwrap_or_default().parse()?;
                     let name = words.next().ok_or(Error::Bad("a ref with no name"))?;
-                    refs.push((name.to_owned(), id));
+                    let target = words.find_map(|w| w.strip_prefix("symref-target:"));
+                    refs.push(Ref {
+                        name: name.to_owned(),
+                        id,
+                        target: target.map(str::to_owned),
+                    });
                 }
             }
             Ok(())
         })
     }
 
-    pub fn finish(self) -> Result<Vec<(String, Oid)>, Error> {
+    pub fn finish(self) -> Result<Vec<Ref>, Error> {
         match self.ended && self.lines.whole() {
             true => Ok(self.refs),
             false => Err(Error::Bad("the answer stopped short")),

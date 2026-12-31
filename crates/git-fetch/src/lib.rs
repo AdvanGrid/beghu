@@ -17,7 +17,7 @@ mod client;
 mod objects;
 mod pack;
 
-pub use answer::Answer;
+pub use answer::{Answer, Ref};
 pub use client::{Fetch, Filter, Git, Token};
 pub use objects::{Commit, Entry, Oid, Trees, parse_commit};
 

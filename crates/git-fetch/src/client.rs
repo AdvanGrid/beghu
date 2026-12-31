@@ -2,7 +2,7 @@
 //! GitHub answers one with no `info/refs` before it, so there's a round trip less. That one is only
 //! for keeping the connection.
 
-use crate::answer::{Answer, Refs};
+use crate::answer::{Answer, Ref, Refs};
 use crate::{Error, Limits, Object, Oid};
 use base64::Engine as _;
 use bytes::Bytes;
@@ -138,6 +138,16 @@ impl Git {
         })
     }
 
+    /// The same host over the same connection, with other limits on what an answer holds (its times
+    /// stay).
+    pub fn within(&self, limits: Limits) -> Git {
+        Git {
+            http: self.http.clone(),
+            url: self.url.clone(),
+            limits,
+        }
+    }
+
     async fn send(&self, req: RequestBuilder, token: &Token) -> Result<Response, Error> {
         let req = req
             .header(AUTHORIZATION, token.0.clone())
@@ -198,8 +208,9 @@ impl Git {
         repo: &str,
         token: &Token,
         prefixes: &[String],
-    ) -> Result<Vec<(String, Oid)>, Error> {
-        let args: Vec<String> = prefixes.iter().map(|p| format!("ref-prefix {p}")).collect();
+    ) -> Result<Vec<Ref>, Error> {
+        let mut args = vec!["symrefs".to_owned()];
+        args.extend(prefixes.iter().map(|p| format!("ref-prefix {p}")));
         let res = self.ask(repo, token, command("ls-refs", &args)).await?;
         let mut refs = Refs::new(self.limits.received);
         let mut bytes = res.bytes_stream();
