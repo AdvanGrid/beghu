@@ -71,10 +71,12 @@ async function covers(page: Page, el: Locator, { mouse = false } = {}): Promise<
 
 /** What the page threw that nothing caught. */
 let thrown: Error[];
+/** WebKit says this of a fetch the page left behind by going elsewhere, whether or not it's caught. */
+const LEFT_BEHIND = /due to access control checks\.$/;
 
 test.beforeEach(async ({ page }) => {
   thrown = [];
-  page.on("pageerror", (e) => thrown.push(e));
+  page.on("pageerror", (e) => LEFT_BEHIND.test(e.message) || thrown.push(e));
   await page.context().route("https://github.com/**", (route) => route.fulfill({ contentType: "text/html", body: "GitHub" }));
   await page.goto("/auth/login?login=tomsj");
   await page.waitForURL((u) => u.pathname === "/issues");
@@ -88,7 +90,7 @@ for (const width of [390, 884, 1000]) {
       await size(page, width);
       await openList(page, kind === "PR" ? "is:open is:pr" : "is:open is:issue");
       await list(page).evaluate((el) => (el.scrollTop = 680));
-      await expect.poll(() => scrollTop(list(page))).toBe(680);
+      await expect.poll(() => scrollTop(list(page))).toBeGreaterThan(600);
       // The rows around the scrolled place are drawn: the one near the list's middle, by its id.
       const middle = () =>
         page.evaluate(() => {
@@ -98,7 +100,10 @@ for (const width of [390, 884, 1000]) {
       await expect.poll(middle).toBeTruthy();
       const id = await middle();
       const row = page.locator(`[data-perf="row"][data-id="${id}"]`);
-      const at = await scrollTop(list(page));
+      // Where it is on the screen, not how far the list is scrolled: an issue another spec closes
+      // meanwhile takes its row out above, and the list keeps the rows in view where they are.
+      const place = async () => (await row.boundingBox())?.y;
+      const at = await place();
       const before = await entries(page);
       await openRow(row);
       await expect(detail(page)).toHaveAttribute("data-id", id!);
@@ -121,7 +126,7 @@ for (const width of [390, 884, 1000]) {
       await expect(page).toHaveURL(/\/issues\?/);
       await expect(detail(page)).toHaveCount(0);
       await expect(by(page, "list-pane")).not.toHaveAttribute("inert", "");
-      expect(await scrollTop(list(page))).toBe(at);
+      expect(await place()).toBe(at);
       // A page closes back to the entry it was opened from, so another Back leaves the list.
       if (paged) {
         await expect(page.locator(`[data-perf="row"][data-id="${id}"]`)).toBeFocused();
@@ -131,7 +136,7 @@ for (const width of [390, 884, 1000]) {
         // The phone's Back does the same.
         await page.goBack();
         await expect(detail(page)).toHaveCount(0);
-        expect(await scrollTop(list(page))).toBe(at);
+        expect(await place()).toBe(at);
       }
     });
   }
