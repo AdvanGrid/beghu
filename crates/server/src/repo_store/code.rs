@@ -115,6 +115,9 @@ pub(super) struct Code {
     pub lanes: Lanes,
     pub histories: Histories,
     queue: Mutex<HashMap<i64, Line>>,
+    /// How often each repo left its installation: a [`Job`] from before the last time writes
+    /// nothing more.
+    left: Mutex<HashMap<i64, u64>>,
 }
 
 impl Code {
@@ -128,7 +131,19 @@ impl Code {
             lanes: Lanes::default(),
             histories: Histories::default(),
             queue: Mutex::default(),
+            left: Mutex::default(),
         })
+    }
+
+    /// The repo left its installation: what's under way for it ends, and stores nothing.
+    pub fn leave(&self, repo: i64) {
+        let mut left = self.left.lock().unwrap_or_else(|e| e.into_inner());
+        *left.entry(repo).or_default() += 1;
+    }
+
+    fn left(&self, repo: i64) -> u64 {
+        let left = self.left.lock().unwrap_or_else(|e| e.into_inner());
+        left.get(&repo).copied().unwrap_or(0)
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut HashMap<i64, Line>) -> T) -> T {
@@ -143,6 +158,18 @@ pub(super) struct Job {
     pub updated_at: i64,
     /// Someone looks at it: all of its files are wanted.
     pub selected: bool,
+    /// The repo's count in [`Code::left`] when this was queued.
+    left: u64,
+}
+
+impl Job {
+    /// Whether what the job reads may be stored: Contents is granted, and the repo hasn't left the
+    /// installation since the job was queued.
+    fn allowed(&self, app: &App) -> bool {
+        let t = &self.target;
+        app.permissions().reads_code(t.installation)
+            && app.repo_store().code.left(t.repo) == self.left
+    }
 }
 
 /// A repo's jobs: the waiting by PR, and the ones under way with whether each is a selected PR's.
@@ -158,6 +185,7 @@ pub(super) fn queue(app: &App, t: &Target, updated_at: i64, selected: bool) {
     if !app.permissions().reads_code(t.installation) || !(selected || s.cfg.read_ahead) {
         return;
     }
+    let left = s.code.left(t.repo);
     s.code.with(|lines| {
         let job = lines
             .entry(t.repo)
@@ -168,7 +196,9 @@ pub(super) fn queue(app: &App, t: &Target, updated_at: i64, selected: bool) {
                 target: t.clone(),
                 updated_at,
                 selected,
+                left,
             });
+        job.left = left;
         job.target = t.clone();
         job.updated_at = job.updated_at.max(updated_at);
         job.selected |= selected;
@@ -464,7 +494,7 @@ where
     let all = app.repo_store().cfg.git_memory;
     let (mut most, much) = (all / 32, all / 2);
     loop {
-        if !app.permissions().reads_code(t.installation) {
+        if !job.allowed(app) {
             return Err(Failed::Withheld);
         }
         let token = token(app, t).await?;
@@ -550,16 +580,18 @@ async fn token(app: &App, t: &Target) -> Result<String, Failed> {
     }
 }
 
-/// Writes what was read with Contents, if it's granted still: once it's withdrawn, what's written
-/// before goes (`repo_store::contents_changed`), and nothing may come after.
-pub(super) async fn write<T, F>(app: &App, t: &Target, f: F) -> Result<T, Failed>
+/// Writes what `job` read with Contents, if it may still ([`Job::allowed`]): once Contents is
+/// withdrawn or the repo leaves its installation, what's written before goes
+/// (`repo_store::contents_changed`, `taken`), and nothing may come after.
+pub(super) async fn write<T, F>(app: &App, job: &Job, f: F) -> Result<T, Failed>
 where
     T: Send + 'static,
     F: FnOnce(&Transaction) -> QueryResult<T> + Send + 'static,
 {
-    let (asked, installation) = (app.clone(), t.installation);
-    let wrote = app.repo_store().stores.write(t.repo, Caller::Sweep, {
-        move |tx| match asked.permissions().reads_code(installation) {
+    let (asked, of) = (app.clone(), job.clone());
+    let stores = &app.repo_store().stores;
+    let wrote = stores.write(job.target.repo, Caller::Sweep, {
+        move |tx| match of.allowed(&asked) {
             true => f(tx).map(Some),
             false => Ok(None),
         }
@@ -568,11 +600,11 @@ where
 }
 
 /// As [`write`], for files: nothing needs them until a PR's sides say so.
-async fn write_files(app: &App, t: &Target, files: Vec<Packed>) -> Result<(), Failed> {
-    let (asked, installation) = (app.clone(), t.installation);
+async fn write_files(app: &App, job: &Job, files: Vec<Packed>) -> Result<(), Failed> {
+    let (asked, of) = (app.clone(), job.clone());
     let stores = &app.repo_store().stores;
-    let wrote = stores.put_files(t.repo, files, crate::now(), move |_| {
-        Ok(asked.permissions().reads_code(installation).then_some(()))
+    let wrote = stores.put_files(job.target.repo, files, crate::now(), move |_| {
+        Ok(of.allowed(&asked).then_some(()))
     });
     wrote.await?.ok_or(Failed::Withheld)
 }
@@ -768,7 +800,7 @@ async fn list_commits(p: &Pull<'_>, own: &[Oid]) -> Result<bool, Failed> {
     let (number, head, total) = (p.number(), hex(&p.head), own.len() as i64);
     let own = own.to_vec();
     let still = p.still();
-    let changed = write(p.app, &p.job.target, move |tx| {
+    let changed = write(p.app, p.job, move |tx| {
         if !still(tx)? {
             return Ok(Some(false));
         }
@@ -951,7 +983,7 @@ async fn bring(
             return Err(Failed::again("git left out files it was asked for"));
         }
         let packed = packed.map_err(|e| Failed::Db(dbrt::Error::Io(e)))?;
-        write_files(app, &job.target, packed).await?;
+        write_files(app, job, packed).await?;
     }
     Ok(too_large)
 }
@@ -968,7 +1000,7 @@ struct At {
 async fn put(p: &Pull<'_>, mut sides: Vec<Side>, at: At) -> Result<bool, Failed> {
     let (number, head, updated_at) = (p.number(), p.head, p.job.updated_at);
     let still = p.still();
-    write(p.app, &p.job.target, move |tx| {
+    write(p.app, p.job, move |tx| {
         if !still(tx)? {
             return Ok(false);
         }
@@ -1149,7 +1181,7 @@ async fn lines(p: &Pull<'_>, own: &[Oid], further: &AtomicBool) -> Result<(), Fa
             let Some(answers) = objects(p, LINES_QUERY, &names).await? else {
                 return Ok(());
             };
-            write(p.app, &p.job.target, move |tx| {
+            write(p.app, p.job, move |tx| {
                 for (id, a) in ids.iter().zip(answers) {
                     if let Ok(a) = serde_json::from_value::<Answer>(a) {
                         let login = a.author.and_then(|a| a.user).map(|u| u.login);
@@ -1209,7 +1241,7 @@ async fn sizes(p: &Pull<'_>, sides: &[Side], further: &AtomicBool) -> Result<(),
     }
     let number = p.number();
     let still = p.still();
-    write(p.app, &p.job.target, move |tx| {
+    write(p.app, p.job, move |tx| {
         if still(tx)? {
             for (k, s) in of {
                 let size = |b: Option<(Sha, i64)>| b.and_then(|b| known.get(&b.0).copied());
@@ -1259,7 +1291,7 @@ async fn bases(app: &App, job: &Job) -> Result<(), Failed> {
         return Ok(());
     }
     let behind: Vec<(i64, i64)> = moved.iter().map(|m| (m.0, m.2)).collect();
-    write(app, t, move |tx| {
+    write(app, job, move |tx| {
         for (number, behind) in behind {
             q::set_behind(tx, number, behind)?;
         }

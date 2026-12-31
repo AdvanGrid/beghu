@@ -275,7 +275,7 @@ async fn put(
     commits: Vec<(Oid, Commit)>,
     moved: Vec<(String, Oid)>,
 ) -> Result<(), Failed> {
-    code::write(app, &job.target, move |tx| {
+    code::write(app, job, move |tx| {
         for (id, c) in &commits {
             let parents: Vec<u8> = c.parents.iter().flat_map(|p| p.0).collect();
             let (at, authored) = (c.committed_at, c.authored_at);

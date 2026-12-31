@@ -604,6 +604,9 @@ async fn erase_code(app: &App, repo: i64, why: &str, still: impl Fn() -> bool) -
 /// its owner took them out of it. Their code goes now. The rest of each store follows once the
 /// accounts have stopped syncing the repo ([`delete_unused`]).
 pub(crate) fn taken(app: &App, repos: Vec<i64>) {
+    for repo in &repos {
+        app.repo_store().code.leave(*repo);
+    }
     app.spawn(move |app| async move {
         let held = app.repo_store().held().await.unwrap_or_default();
         for repo in repos.into_iter().filter(|r| held.contains(r)) {

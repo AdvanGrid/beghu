@@ -1101,6 +1101,47 @@ async fn an_uninstall_or_a_suspension_deletes_the_code_at_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_repo_taken_out_of_the_installation_keeps_nothing_of_a_fetch_under_way() {
+    let s = start_with(ahead).await;
+    let b = tomsj(&s).await;
+    let pr = state_pr(&s, &b, ONE_COMMIT).await;
+    let store = Store::of(&s, REPO_ID);
+    store.until_whole().await;
+    quiet(&s).await;
+    // The accounts can't be asked what they still see, so they go on syncing the repo.
+    fail(
+        &s,
+        json!({ "endpoint": "GET /user/installations", "status": 502, "count": 1_000 }),
+    )
+    .await;
+    let slow = json!({ "endpoint": "/*/*/git-upload-pack", "ms": 1_500, "count": 1_000 });
+    s.fake("POST", "/faults/latency", slow).await;
+    let before = calls(&s).await["GIT fetch"];
+    push(&s, &pr, json!({})).await;
+    until(WAIT, "a fetch under way", || async {
+        (calls(&s).await["GIT fetch"] > before).then_some(())
+    })
+    .await;
+
+    // The installation still grants Contents, for the repos it has left.
+    let removed = json!({
+        "action": "removed",
+        "installation": { "id": 41_000_001 },
+        "repositories_removed": [{ "id": REPO_ID, "full_name": REPO }],
+        "sender": { "id": 1, "login": "someone" },
+    });
+    let status = s
+        .deliver("installation_repositories", "taken-out", &removed)
+        .await;
+    assert!(status < 300, "{status}");
+    store.until_erased().await;
+    // Longer than what was under way took.
+    quiet_git(&s).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!store.read(q::holds_code).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_repo_nobody_syncs_has_no_store() {
     let s = start_with(ahead).await;
     let b = tomsj(&s).await;
