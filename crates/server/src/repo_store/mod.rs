@@ -22,10 +22,10 @@
 //!   repo and has at least Read on it, as its mirror says. A PR's detail carries its totals
 //!   ([`section`]); the file list and the commits have addresses of their own (`serve.rs`).
 //! - **How long it lives**: a store goes once no active account syncs its repo ([`delete_unused`],
-//!   as an account lets go of one, at startup and daily). A closed PR goes a day after it closed, or after it was last selected
-//!   ([`tend`], hourly and after a close). A file no PR here needs any more goes after an hour, a
-//!   PR nobody selected for a week goes back to its first screen, and all stores together stay
-//!   under a ceiling ([`keep_under`]).
+//!   as an account lets go of one, at startup and daily). A closed PR goes a day after it closed, or
+//!   after it was last selected ([`tend`], hourly and after a close). A file no PR here needs any
+//!   more goes after an hour, a PR nobody selected for a week goes back to its first screen, and all
+//!   stores together stay under a ceiling ([`keep_under`]).
 
 mod code;
 mod folders;
