@@ -113,6 +113,13 @@ function Picker() {
           {(o) => (
             <fieldset {...stylex.attrs(s.group)}>
               <legend {...stylex.attrs(s.owner)}>{o().owner}</legend>
+              <Show when={data().waiting.find((w) => w.owner === o().owner)}>
+                {(w) => (
+                  <a href={w().url} target="_blank" rel="noreferrer external" {...stylex.attrs(s.waiting)} data-perf="owner-waiting" data-owner={w().owner}>
+                    Waiting for approval of beghu's new permissions ↗
+                  </a>
+                )}
+              </Show>
               <For each={o().repos} keyed={(r) => r.id}>
                 {(r) => (
                   <label {...stylex.attrs(s.repo)} data-perf="pick-repo" data-repo={`${r().owner}/${r().name}`}>
@@ -260,6 +267,17 @@ const s = stylex.create({
     fontWeight: 600,
     letterSpacing: "0.04em",
     textTransform: "uppercase",
+    paddingBottom: 4,
+  },
+  waiting: {
+    textDecoration: {
+      default: "none",
+      ":hover": "underline",
+    },
+    color: colors.accent,
+    display: "block",
+    fontSize: 12,
+    lineHeight: "20px",
     paddingBottom: 4,
   },
   repo: {

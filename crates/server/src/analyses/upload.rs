@@ -427,6 +427,8 @@ async fn accept(
         a.run.number
     );
     announce(app, a.account, &a.repo(), a.run.number, Some(id.clone()));
+    let number = a.run.number;
+    app.spawn(move |app| async move { crate::repo_store::analysed(&app, repo_id, number).await });
     Ok((
         StatusCode::CREATED,
         Json(Accepted {

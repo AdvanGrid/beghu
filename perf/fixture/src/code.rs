@@ -455,6 +455,11 @@ fn plan(tx: &Connection) -> rusqlite::Result<Vec<Plan>> {
                     point: BEGHU_OPEN,
                     commits,
                 },
+                Code::Old { pr, commits } => Source::Merged {
+                    pr,
+                    point: BEGHU_POINT,
+                    commits,
+                },
                 Code::Files(count) => Source::Files {
                     point: BEGHU_OPEN,
                     count,

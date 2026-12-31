@@ -29,8 +29,16 @@ The server-side copy of a connected account's GitHub data: its issues and PRs, t
 _Avoid_: Database, replica, backend store
 
 **Repo store**:
-The server-side copy of what a synced repo's PRs change: each open PR's totals, file list and commits, read with the installation's token before anyone opens it. One per repo, shared by every connected account that syncs it, and shown only to one whose role lets it read the repo. It is disposable, like a mirror, and goes when no account that isn't dormant syncs the repo.
+The server-side copy of what a synced repo's PRs change: each open PR's totals, file list and commits, the repo's history and the code its PRs change, read with the installation's token before anyone opens it. One per repo, shared by every connected account that syncs it, and shown only to one whose role lets it read the repo. It is disposable, like a mirror, and goes when no account that isn't dormant syncs the repo.
 _Avoid_: Repo mirror, PR cache, diff store
+
+**First screen**:
+The files that fill about the first 100 rows of a PR's Files, by folder and by purpose. beghu keeps them for every open PR, so opening Files never waits on GitHub.
+_Avoid_: Preview, above the fold
+
+**Missing state**:
+What a feature shows in its own place when a permission it needs isn't granted: what's missing, and who can fix it.
+_Avoid_: Error, fallback, degraded mode
 
 **Selecting a PR**:
 Looking at a PR: opening it, or resting the pointer on it. beghu then reads it from GitHub ahead of every other and checks that its head is the one the repo store has. Unlike a selection (below), it's something the server is told.
@@ -121,7 +129,7 @@ How a post shows a file attachment that isn't an image or video: a small link wi
 _Avoid_: File link, download button
 
 **Fake GitHub**:
-A stand-in for GitHub used in local dev and CI. It keeps its own copy of the fixture, whose PRs are made of beghu's own merged commits, answers the API calls beghu makes, signs in fixture users and sends webhooks back, with latency and failures set at runtime. Never used in production.
+A stand-in for GitHub used in local dev and CI. It keeps its own copy of the fixture, whose PRs are made of beghu's own merged commits, answers the API calls beghu makes, serves those PRs' code over git, signs in fixture users and sends webhooks back, with latency and failures set at runtime. Never used in production.
 _Avoid_: Mock GitHub, GitHub stub, stand-in
 
 **Held change**:
@@ -181,15 +189,15 @@ An answer from GitHub that no longer fits its template: a field gone, or of anot
 _Avoid_: Breakage, mismatch
 
 **Read run**:
-The nightly half of the contract check: reads on busy repos with read-only tokens, plus the webhook payloads read back from the App's delivery log.
+The nightly half of the contract check: reads on the two sandboxes with read-only tokens, git's among them, plus the webhook payloads read back from the App's delivery log.
 _Avoid_: Nightly check
 
 **Write run**:
-The weekly half of the contract check: each of beghu's writes made on the sandbox and undone in the same run, which then checks the sandbox is as it found it.
+The weekly half of the contract check: each of beghu's writes made on a sandbox and undone in the same run, which then checks the sandbox is as it found it.
 _Avoid_: Write test
 
 **Sandbox**:
-`AdvanGrid/beghu-sandbox`, the one real repo beghu's tooling writes to: the contract check's write run, and dev mode against real GitHub, which refuses writes anywhere else.
+`AdvanGrid/beghu-sandbox`, the real repo beghu's tooling writes to: the contract check's write run, and dev mode against real GitHub, which refuses writes anywhere else. The public `AdvanGrid/beghu-queue-sandbox` is the second one, for what needs a merge queue or running Actions. The contract check's App is on these two and nothing else.
 _Avoid_: Test repo, scratch repo
 
 **Machine user**:

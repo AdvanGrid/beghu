@@ -6,8 +6,38 @@
 -- param: installation_id i64
 -- param: now i64
 -- param: expires_at i64
-INSERT INTO fake_installation_tokens (token, installation_id, created_at, expires_at)
-VALUES (:token, :installation_id, :now, :expires_at);
+-- param: permissions &str
+INSERT INTO fake_installation_tokens (token, installation_id, created_at, expires_at, permissions)
+VALUES (:token, :installation_id, :now, :expires_at, :permissions);
+
+-- What a live installation token was minted with.
+-- name: token_permissions :opt
+-- param: token &str
+-- param: now i64
+SELECT t.permissions FROM fake_installation_tokens t
+WHERE t.token = :token AND t.expires_at > :now;
+
+-- name: app_permissions :opt
+SELECT a.permissions FROM fake_app a WHERE a.id = 1;
+
+-- name: set_app_permissions :exec
+-- param: permissions &str
+INSERT INTO fake_app (id, permissions) VALUES (1, :permissions)
+ON CONFLICT (id) DO UPDATE SET permissions = excluded.permissions;
+
+-- name: installation_permissions :opt
+-- param: id i64
+SELECT i.permissions FROM fake_installations i WHERE i.id = :id;
+
+-- name: set_installation_permissions :exec
+-- param: id i64
+-- param: permissions &str
+UPDATE fake_installations SET permissions = :permissions WHERE id = :id;
+
+-- Every installation, as `GET /app/installations` lists them.
+-- name: installations :many
+SELECT i.id, i.account_id, i.account_login, i.account_type, i.created_at, i.suspended_at
+FROM fake_installations i ORDER BY i.id;
 
 -- The installation behind a live installation token. A suspended installation's tokens are dead
 -- (a 401 "Bad credentials"). Unverified: GitHub's docs don't say what an existing token gets

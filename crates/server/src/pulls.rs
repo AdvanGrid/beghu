@@ -59,7 +59,7 @@ pub(crate) const QUERY: &str = concat!(
     "query PullReadBack($id: ID!, $after: String) {
   node(id: $id) {
     ... on PullRequest {
-      id databaseId isDraft mergedAt headRefName headRefOid baseRefName reviewDecision
+      id databaseId isDraft mergedAt headRefName headRefOid baseRefName baseRefOid reviewDecision
       changedFiles additions deletions commits { totalCount }
       closingIssuesReferences(first: 50, after: $after) {
         pageInfo { hasNextPage endCursor }
@@ -86,6 +86,7 @@ struct Node {
     head_ref_name: Option<String>,
     head_ref_oid: Option<String>,
     base_ref_name: Option<String>,
+    base_ref_oid: Option<String>,
     review_decision: Option<String>,
     changed_files: Option<i64>,
     additions: Option<i64>,
@@ -99,6 +100,7 @@ impl Node {
         Some(Facts {
             head_sha: self.head_ref_oid.clone()?,
             base_ref: self.base_ref_name.clone()?,
+            base_sha: self.base_ref_oid.clone(),
             files: self.changed_files?,
             additions: self.additions?,
             deletions: self.deletions?,

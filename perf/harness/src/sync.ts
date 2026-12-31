@@ -1,8 +1,9 @@
 // What keeping PRs' code ready costs (#245, "What background work may cost"): one signed-in user,
 // and pushes made on Fake GitHub to two of its state PRs, a typical one (7 files) and beghu's PR
 // 191 at its real commits (332 files). Counted at Fake GitHub: the requests a push or a selection
-// makes. Measured at beghu: how long after a push's webhook the PR's new facts are ready, the
-// memory it takes above idle, the disk each PR takes, and what 20 other users wait meanwhile.
+// makes, git's apart, which cost no quota. Measured at beghu: how long after a push's webhook the
+// PR's new facts are ready, and its new first screen, the memory it takes above idle, the disk each
+// PR takes, and what 20 other users wait meanwhile.
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +14,9 @@ import { sleep } from "./stats.ts";
 import type { Probe, Sample } from "./suite.ts";
 
 const { repo: REPO, large: LARGE, typical: TYPICAL } = STATE_PRS;
+
+/** What each of Fake GitHub's git requests takes while a push's first screen is timed: GitHub's time (#245). */
+const GIT_MS = 200;
 
 /**
  * What isn't made for a PR: polls, the free quota question, new tokens, and the sweeps' own reads
@@ -26,20 +30,32 @@ const NOT_FOR_A_PR = [
   /\{repo\}\/issues$/,
   /\{repo\}\/issues\/comments$/,
   /^graphql (Sweep|ImportPullDetails$)/,
+  // The App's own reads of what it's granted.
+  /^GET \/app(\/|$)/,
 ];
+
+/** Git's own: they cost no quota, so they aren't among GitHub's requests. */
+const GIT = /^GIT /;
 
 type Calls = Record<string, Record<string, number>>;
 
-/** The requests Fake GitHub got so far, by token kind and endpoint, GraphQL's by operation. */
+/** The requests to GitHub's API Fake GitHub got so far, by token kind and endpoint, GraphQL's by operation. */
 async function calls(stack: Stack): Promise<Map<string, number>> {
   const { calls, graphql } = (await control(stack, "GET", "/state")) as { calls: Calls; graphql: { operations: Record<string, number> } };
   const out = new Map<string, number>();
   const count = (kind: string, end: string, n: number) => {
-    if (!NOT_FOR_A_PR.some((r) => r.test(end))) out.set(`${kind} ${end}`, n);
+    if (!GIT.test(end) && !NOT_FOR_A_PR.some((r) => r.test(end))) out.set(`${kind} ${end}`, n);
   };
   for (const [kind, ends] of Object.entries(calls)) for (const [end, n] of Object.entries(ends)) if (end !== "POST /graphql") count(kind, end, n);
   for (const [op, n] of Object.entries(graphql.operations)) count("POST", `graphql ${op}`, n);
   return out;
+}
+
+/** The git requests Fake GitHub got so far, without the ones that keep the connection warm. */
+async function gitCalls(stack: Stack): Promise<number> {
+  const { calls } = (await control(stack, "GET", "/state")) as { calls: Calls };
+  const ends = Object.values(calls).flatMap((ends) => Object.entries(ends));
+  return ends.reduce((n, [end, k]) => (GIT.test(end) && end !== "GIT info/refs" ? n + k : n), 0);
 }
 
 /** What was asked since `before`, once a second goes by with nothing more. */
@@ -56,6 +72,21 @@ async function askedSince(stack: Stack, before: Map<string, number>): Promise<{ 
   return { n: total(each), each: each.map(([k, n]) => `${n} × ${k}`) };
 }
 
+/**
+ * Waits until a second goes by with no request to the API or git, 30 s at most: a push's sample ends
+ * at the part it waited for, and what's still read after that isn't the next sample's.
+ */
+async function quiet(stack: Stack): Promise<void> {
+  const now = async () => [...(await calls(stack)).values()].reduce((a, n) => a + n, 0) + (await gitCalls(stack));
+  let asked = await now();
+  for (const until = Date.now() + 30_000; Date.now() < until; ) {
+    await sleep(1000);
+    const then = asked;
+    asked = await now();
+    if (asked === then) return;
+  }
+}
+
 /** beghu's memory in MB: now, or the most it was since `forgetPeak`. */
 function resident(stack: Stack, field: "VmRSS" | "VmHWM"): number {
   const kb = new RegExp(`^${field}:\\s+(\\d+) kB`, "m").exec(readFileSync(`/proc/${stack.serverPid}/status`, "utf8"))?.[1];
@@ -66,19 +97,21 @@ function resident(stack: Stack, field: "VmRSS" | "VmHWM"): number {
 /** The most memory beghu has had is counted from now (proc_pid_clear_refs(5)). */
 const forgetPeak = (stack: Stack) => writeFileSync(`/proc/${stack.serverPid}/clear_refs`, "5");
 
-/** What PR `number` takes in its repo's store, in KB. */
+/** What PR `number` takes in its repo's store, in KB. It has to be kept whole. */
 function disk(stack: Stack, number: number): number {
   // The store of the one repo that has the PR: the others hold none by that number.
   const dir = join(stack.data, "repos");
   const scratch = join(stack.data, "pull-disk.db");
-  let bytes = 0;
+  let [bytes, whole] = [0, false];
   for (const f of readdirSync(dir).filter((f) => f.endsWith(".db"))) {
     const r = spawnSync(join(stack.build.bin, "fake-github"), ["pull-disk", "--db", join(dir, f), "--dir", scratch, "--number", String(number)], { encoding: "utf8" });
     if (r.status !== 0) throw new Error(`measuring PR ${number} in ${f}: ${r.stderr}`);
-    bytes = Math.max(bytes, Number(r.stdout));
+    const [n, kept] = r.stdout.trim().split(" ");
+    if (Number(n) > bytes) [bytes, whole] = [Number(n), kept === "whole"];
   }
   rmSync(scratch, { force: true });
   if (bytes === 0) throw new Error(`no repo store holds PR ${number}`);
+  if (!whole) throw new Error(`PR ${number} isn't kept whole yet`);
   return bytes / 1024;
 }
 
@@ -101,29 +134,39 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
   const idle = resident(stack, "VmRSS");
   forgetPeak(stack);
   const abort = new AbortController();
-  const ready: { number: number; at: number }[] = [];
+  type Part = "head" | "code";
+  const ready: { number: number; parts: string[]; at: number }[] = [];
   await s.stream(abort.signal, (event, data, at) => {
-    if (event === "pull") ready.push({ number: (JSON.parse(data) as { number: number }).number, at });
+    if (event === "pull") ready.push({ ...(JSON.parse(data) as { number: number; parts: string[] }), at });
   });
 
-  /** A push to PR `number`, until its new facts are ready: ms from its webhook's arrival. */
-  const push = async (number: number): Promise<number> => {
+  /**
+   * A push to PR `number`, until its new facts are ready (`head`: its totals and files), or its new
+   * first screen's code: ms from its webhook's arrival.
+   */
+  const push = async (number: number, part: Part = "head"): Promise<number> => {
     const [heard, told] = [stack.deliveries.length, ready.length];
     await control(stack, "POST", "/push", { repo: REPO, number });
     for (const until = Date.now() + 60_000; Date.now() < until; await sleep(5)) {
-      const done = ready.slice(told).find((r) => r.number === number);
+      const done = ready.slice(told).find((r) => r.number === number && r.parts.includes(part));
       if (!done) continue;
       const came = stack.deliveries.slice(heard).find((d) => d.event === "pull_request" && (JSON.parse(d.body) as { number?: number }).number === number);
       if (!came) throw new Error(`PR ${number} was read with no webhook of its push`);
       return done.at - came.at;
     }
-    throw new Error(`PR ${number} wasn't read within 60 s of its push`);
+    throw new Error(`PR ${number}'s ${part} wasn't read within 60 s of its push`);
+  };
+
+  const select = async (number: number): Promise<void> => {
+    const a = await s.post(`/api/${REPO}/pulls/${number}/select`, {});
+    if (a.status !== 204) throw new Error(`selecting: ${a.status} ${a.body.toString().slice(0, 200)}`);
   };
 
   const pushed = (name: string, number: number, timed: boolean): Probe => ({
     name,
     gates: [`${name}.requests`, ...(timed ? [`${name}.ready.ms`] : [])],
     async sample(): Promise<Sample> {
+      await quiet(stack);
       const before = await calls(stack);
       const ms = await push(number);
       const { n, each } = await askedSince(stack, before);
@@ -135,20 +178,40 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
     pushed("sync.push", TYPICAL, true),
     pushed("sync.push-large", LARGE, false),
     {
+      name: "sync.push-code",
+      gates: ["sync.push-code.ms", "sync.push-code.git"],
+      async sample(): Promise<Sample> {
+        await quiet(stack);
+        await control(stack, "POST", "/faults/latency", { endpoint: "/*/*/git-upload-pack", ms: GIT_MS });
+        try {
+          const before = await gitCalls(stack);
+          const ms = await push(TYPICAL, "code");
+          const git = (await gitCalls(stack)) - before;
+          return { values: { "sync.push-code.ms": ms - git * GIT_MS, "sync.push-code.git": git } };
+        } finally {
+          await control(stack, "DELETE", "/faults");
+        }
+      },
+    },
+    {
       name: "sync.select",
       gates: ["sync.select.requests"],
       async sample(): Promise<Sample> {
+        await quiet(stack);
         const before = await calls(stack);
-        const a = await s.post(`/api/${REPO}/pulls/${TYPICAL}/select`, {});
-        if (a.status !== 204) throw new Error(`selecting: ${a.status} ${a.body.toString().slice(0, 200)}`);
+        await select(TYPICAL);
         const { n, each } = await askedSince(stack, before);
         return { values: { "sync.select.requests": n }, evidence: { "sync.select.requests": each } };
       },
     },
-    inFirstRound("sync.disk", ["sync.disk.kb", "sync.disk-large.kb"], async () => ({
-      "sync.disk.kb": disk(stack, TYPICAL),
-      "sync.disk-large.kb": disk(stack, LARGE),
-    })),
+    inFirstRound("sync.disk", ["sync.disk.kb", "sync.disk-large.kb"], async () => {
+      // Selecting a PR has all of its files kept, not its first screen's alone.
+      for (const number of [TYPICAL, LARGE]) {
+        await select(number);
+        await quiet(stack);
+      }
+      return { "sync.disk.kb": disk(stack, TYPICAL), "sync.disk-large.kb": disk(stack, LARGE) };
+    }),
     inFirstRound("sync.memory", ["sync.memory.mb"], async () => {
       await push(LARGE);
       return { "sync.memory.mb": resident(stack, "VmHWM") - idle };

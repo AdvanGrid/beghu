@@ -1,10 +1,10 @@
 //! Pinning: the first fetch of any of a run's files fixes what the run is about, as `pr.json`.
 //! From GitHub, with the account's own token: the head SHA, the base branch and its tip, the
 //! title, the description, the author, the size and the changed files (`GET /pulls/{n}` and
-//! `/pulls/{n}/files`). beghu reads no code: it stays off `contents: read`. From the account's
-//! mirror: the issues the PR links to, with their comments: its closing references, and the
-//! issues its description names (`#N`, `owner/repo#N`, a link to an issue), one hop, only in repos
-//! the account syncs. Every other reference is listed in `unreached`, with why.
+//! `/pulls/{n}/files`). The code itself is the agent's to check out. From the account's mirror: the
+//! issues the PR links to, with their comments: its closing references, and the issues its
+//! description names (`#N`, `owner/repo#N`, a link to an issue), one hop, only in repos the account
+//! syncs. Every other reference is listed in `unreached`, with why.
 //!
 //! A push during the run changes nothing: the run keeps its pin, and an analysis of a newer head
 //! needs a new run.

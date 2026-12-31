@@ -1029,7 +1029,7 @@ test("NoAnalysis: the empty state starts a run, shows it in the button's place, 
   await page.goto(`/acme/web/pull/${number}/view`);
   const empty = page.locator('[data-perf="no-analysis"]');
   await expect(empty.locator("h2")).toHaveText("No analysis of this PR yet");
-  await expect(empty).toContainText("beghu never reads your code");
+  await expect(empty).toContainText("Your own agent makes it: it checks out the PR");
   await expect(empty).toContainText("Only you can see it.");
   await expect(empty).toContainText(`beghu analyse acme/web#${number}`);
   // No analysis: the top bar has no Analyse again.

@@ -35,6 +35,8 @@ pub enum Scope {
     /// The import and the sweeps: issues, and PRs with their details. Metadata (the repo
     /// itself) GitHub grants every token; it's named so the token says what they read.
     Import,
+    /// A repo's code: git, and what GraphQL says of its commits and blobs.
+    Code,
 }
 
 impl Scope {
@@ -47,6 +49,7 @@ impl Scope {
                 "metadata": "read",
                 "pull_requests": "read",
             }),
+            Scope::Code => serde_json::json!({ "contents": "read", "metadata": "read" }),
         }
     }
 }
@@ -254,6 +257,12 @@ impl Installations {
         {
             held.remove(&(installation, scope));
         }
+    }
+
+    /// What `installation` grants changed: tokens minted before hold what it granted then.
+    pub fn drop_tokens(&self, installation: i64) {
+        let mut held = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
+        held.retain(|(i, _), _| *i != installation);
     }
 
     /// Where installing the App starts: as GitHub says (`GET /app`), or, when GitHub can't be

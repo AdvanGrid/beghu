@@ -14,6 +14,7 @@ members = [
   "crates/analysis-wasm",
   "crates/analysis-db",
   "crates/repo-db",
+  "crates/git-fetch",
   "crates/analysis-fixtures",
   "crates/cli",
   "perf/fixture",
@@ -43,6 +44,7 @@ control-db = { path = "crates/control-db" }
 fake-db = { path = "crates/fake-db" }
 analysis-db = { path = "crates/analysis-db" }
 repo-db = { path = "crates/repo-db" }
+git-fetch = { path = "crates/git-fetch" }
 fixture = { path = "perf/fixture" }
 
 # SQLite's C at -O0 makes debug tests and fixture generation several times slower.

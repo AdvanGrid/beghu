@@ -12,4 +12,4 @@ title: string, author: PullCommitAuthor,
 /**
  * When it was authored (Unix seconds).
  */
-at: number, };
+at: number, additions?: number, deletions?: number, };

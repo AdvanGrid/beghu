@@ -1,5 +1,5 @@
-//! `fake-github serve --fixture <mirror.db> --db <truth.db> [--port 3100] [--control-port 3101]
-//!   [--client-id ID] [--client-secret SECRET] [--access-ttl 8h] [--refresh-ttl 184d]
+//! `fake-github serve --fixture <mirror.db> --db <truth.db> [--port 3100] [--git-port 3103]
+//!   [--control-port 3101] [--client-id ID] [--client-secret SECRET] [--access-ttl 8h] [--refresh-ttl 184d]
 //!   [--webhook-url URL] [--webhook-secret SECRET] [--setup-url URL]`
 //!
 //! The App's JWTs must be signed with the committed dev App key (`DEV_APP_KEY`); `--setup-url`
@@ -14,7 +14,7 @@
 //! `<cache>` has them, and prints the directory they're in (`pristine.rs`).
 //!
 //! `fake-github pull-disk --db <repo store> --number <n> --dir <scratch file>` prints how many
-//! bytes PR `n` takes in that store, for the perf gates.
+//! bytes PR `n` takes in that store, and `whole` after it if the PR is kept whole, for the perf gates.
 //!
 //! Lifetimes take a number of seconds or a suffix: `30s`, `5m`, `8h`, `184d`.
 
@@ -23,8 +23,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const USAGE: &str = "usage:
-  fake-github serve --fixture FILE --db FILE [--port 3100] [--control-port 3101]
-                    [--client-id ID] [--client-secret SECRET] [--access-ttl 8h] [--refresh-ttl 184d]
+  fake-github serve --fixture FILE --db FILE [--port 3100] [--git-port 3103]
+                    [--control-port 3101] [--client-id ID] [--client-secret SECRET] [--access-ttl 8h] [--refresh-ttl 184d]
                     [--webhook-url URL] [--webhook-secret SECRET] [--setup-url URL]
   fake-github pristine-mirrors --fixture FILE --db FILE --dir DIR
   fake-github pristine-repos --fixture FILE --server FILE --dir DIR
@@ -66,6 +66,7 @@ async fn main() {
     let mut server = None;
     let mut number = None;
     let mut port: u16 = 3100;
+    let mut git_port: u16 = 3103;
     let mut control_port: u16 = 3101;
     let mut client_id = "Iv1.fakegithub".to_owned();
     let mut client_secret = "fake-github-secret".to_owned();
@@ -89,6 +90,7 @@ async fn main() {
             "--server" => server = Some(PathBuf::from(value)),
             "--number" => number = value.parse().ok(),
             "--port" => port = port_of(&value),
+            "--git-port" => git_port = port_of(&value),
             "--control-port" => control_port = port_of(&value),
             "--client-id" => client_id = value,
             "--client-secret" => client_secret = value,
@@ -105,7 +107,7 @@ async fn main() {
             fail("pull-disk needs --db, --number and --dir")
         };
         match repo_db::pull_disk(db, number, scratch) {
-            Ok(bytes) => println!("{bytes}"),
+            Ok((bytes, whole)) => println!("{bytes}{}", if whole { " whole" } else { "" }),
             Err(e) => {
                 eprintln!("can't measure {}: {e}", db.display());
                 std::process::exit(1)
@@ -155,12 +157,13 @@ async fn main() {
                         std::process::exit(1)
                     })
             };
-            let (api, ctl) = (bind(port).await, bind(control_port).await);
+            let (api, git) = (bind(port).await, bind(git_port).await);
+            let ctl = bind(control_port).await;
             eprintln!(
-                "fake-github listening on http://127.0.0.1:{port} (control http://127.0.0.1:{control_port})"
+                "fake-github listening on http://127.0.0.1:{port} (git http://127.0.0.1:{git_port}, control http://127.0.0.1:{control_port})"
             );
             tokio::select! {
-                r = fake.serve(api, ctl) => if let Err(e) = r {
+                r = fake.serve(api, git, ctl) => if let Err(e) = r {
                     eprintln!("fake-github failed: {e}");
                     std::process::exit(1);
                 },

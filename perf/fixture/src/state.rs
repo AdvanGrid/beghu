@@ -12,6 +12,8 @@ pub struct StatePr {
     pub body: &'static str,
     pub base_ref: &'static str,
     pub head_ref: &'static str,
+    /// Whose fork its branch is in; `None` for the repo's own.
+    pub fork: Option<&'static str>,
     pub code: Code,
 }
 
@@ -22,6 +24,8 @@ pub enum Code {
     Pr191,
     /// One of beghu's merged PRs (`code.rs`'s list), as `commits` commits.
     Merged { pr: u32, commits: usize },
+    /// The same, from before `main` moved on.
+    Old { pr: u32, commits: usize },
     /// This many small generated files, in one commit.
     Files(usize),
 }
@@ -33,14 +37,19 @@ pub const TYPICAL: i64 = 9_102;
 pub const ONE_COMMIT: i64 = 9_103;
 /// Past the 3,000 files GitHub lists.
 pub const TOO_MANY_FILES: i64 = 9_104;
+/// `main` has moved on since it branched.
+pub const BEHIND: i64 = 9_105;
+/// Its branch is in someone's fork, so only `refs/pull/<n>/head` has it.
+pub const FORK: i64 = 9_106;
 
-pub const STATE_PRS: [StatePr; 4] = [
+pub const STATE_PRS: [StatePr; 6] = [
     StatePr {
         number: LARGE,
         title: "Large: 332 files in 289 commits, beghu's PR 191 as it merged",
         body: "The PR view, at its real commits. GitHub lists the newest 250 of them.",
         base_ref: "main",
         head_ref: "state/large",
+        fork: None,
         code: Code::Pr191,
     },
     StatePr {
@@ -49,6 +58,7 @@ pub const STATE_PRS: [StatePr; 4] = [
         body: "A PR of the size most are.",
         base_ref: "open",
         head_ref: "state/typical",
+        fork: None,
         code: Code::Merged {
             pr: 218,
             commits: 2,
@@ -60,6 +70,7 @@ pub const STATE_PRS: [StatePr; 4] = [
         body: "Every change in a single commit.",
         base_ref: "open",
         head_ref: "state/one-commit",
+        fork: None,
         code: Code::Merged {
             pr: 222,
             commits: 1,
@@ -71,6 +82,31 @@ pub const STATE_PRS: [StatePr; 4] = [
         body: "GitHub's file list stops at 3,000. The totals count them all.",
         base_ref: "open",
         head_ref: "state/too-many-files",
+        fork: None,
         code: Code::Files(3_120),
+    },
+    StatePr {
+        number: BEHIND,
+        title: "Behind: main is 16 commits ahead of where it branched",
+        body: "Nothing of main's came in since.",
+        base_ref: "main",
+        head_ref: "state/behind",
+        fork: None,
+        code: Code::Old {
+            pr: 212,
+            commits: 3,
+        },
+    },
+    StatePr {
+        number: FORK,
+        title: "From a fork: its branch isn't in this repo",
+        body: "Its commits are read through this repo all the same.",
+        base_ref: "open",
+        head_ref: "patch-1",
+        fork: Some("mira"),
+        code: Code::Merged {
+            pr: 218,
+            commits: 2,
+        },
     },
 ];

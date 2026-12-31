@@ -393,3 +393,69 @@ pub(crate) async fn previous(app: &App, pr: &PrKey) -> Result<Option<Analysis>, 
     migrate_if_behind(app, pr).await?;
     Ok(whole(app, pr).await?.map(|(_, a)| a))
 }
+
+/// The changed files of PR `number` of `repo` in the order each account's analysis of it goes
+/// through them: a purpose at a time, each file at the first purpose a part of it serves. One
+/// analysis an order; none that can't be read.
+pub(crate) async fn by_purpose(app: &App, repo: i64, number: i64) -> Vec<Vec<String>> {
+    #[derive(serde::Deserialize)]
+    struct Graph {
+        analysis: Parts,
+    }
+    #[derive(serde::Deserialize)]
+    struct Parts {
+        nodes: Vec<Node>,
+        purposes: Vec<Purpose>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Node {
+        id: String,
+        #[serde(default)]
+        files: Vec<File>,
+    }
+    #[derive(serde::Deserialize)]
+    struct File {
+        path: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Purpose {
+        serves: Vec<Serves>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Serves {
+        node: String,
+    }
+    let who = app
+        .control()
+        .read(move |c| control_db::q::fan_out_targets(c, repo))
+        .await;
+    let mut orders = Vec::new();
+    for account in who.unwrap_or_default() {
+        let graph =
+            app.analyses().dbs.read(account, move |c| {
+                match analysis_db::q::analysis_meta(c, repo, number)? {
+                    Some(a) => analysis_db::q::graph_gz(c, &a.id),
+                    None => Ok(None),
+                }
+            });
+        let Ok(Some(graph)) = graph.await else {
+            continue;
+        };
+        let order = tokio::task::spawn_blocking(move || {
+            let graph: Graph = serde_json::from_slice(&gunzip(&graph).ok()?).ok()?;
+            let nodes: std::collections::HashMap<_, _> = graph
+                .analysis
+                .nodes
+                .into_iter()
+                .map(|n| (n.id, n.files))
+                .collect();
+            let mut seen = std::collections::HashSet::new();
+            let served = graph.analysis.purposes.iter().flat_map(|p| &p.serves);
+            let files = served.filter_map(|s| nodes.get(&s.node)).flatten();
+            let order = files.map(|f| &f.path).filter(|p| seen.insert(*p));
+            Some(order.cloned().collect::<Vec<_>>())
+        });
+        orders.extend(order.await.ok().flatten());
+    }
+    orders
+}

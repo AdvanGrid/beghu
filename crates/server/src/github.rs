@@ -13,6 +13,7 @@
 
 use crate::config::GitHubConfig;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -354,6 +355,54 @@ struct Repo {
     permissions: Option<Permissions>,
 }
 
+/// An installation as the App sees it: what it grants, and to whose repos.
+#[derive(Debug, Clone)]
+pub struct Granted {
+    pub id: i64,
+    /// The account it's on, and whether that's a person.
+    pub owner: String,
+    pub personal: bool,
+    pub permissions: BTreeMap<String, String>,
+    pub events: Vec<String>,
+    /// Suspended by its owner: whatever it grants, nothing can be read with it.
+    pub suspended: bool,
+}
+
+/// The `installation` object of GitHub's REST answers and webhooks.
+#[derive(Deserialize)]
+pub struct InstallationObject {
+    id: i64,
+    account: Option<InstalledOn>,
+    #[serde(default)]
+    permissions: BTreeMap<String, String>,
+    #[serde(default)]
+    events: Vec<String>,
+    #[serde(default)]
+    suspended_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct InstalledOn {
+    #[serde(default)]
+    login: String,
+    #[serde(default, rename = "type")]
+    kind: String,
+}
+
+impl From<InstallationObject> for Granted {
+    fn from(i: InstallationObject) -> Granted {
+        let on = i.account;
+        Granted {
+            id: i.id,
+            personal: on.as_ref().is_some_and(|a| a.kind == "User"),
+            owner: on.map(|a| a.login).unwrap_or_default(),
+            permissions: i.permissions,
+            events: i.events,
+            suspended: i.suspended_at.is_some(),
+        }
+    }
+}
+
 /// A repo as `GET /repos/{owner}/{repo}` names it: enough to hold a stub of one of its issues.
 #[derive(Debug, Clone)]
 pub struct RepoInfo {
@@ -521,6 +570,8 @@ impl GitHub {
         let http = reqwest::Client::builder()
             .user_agent("beghu")
             .connect_timeout(Duration::from_secs(5))
+            // HTTP/2 is git's alone (`git-fetch`); the API's calls are as they were measured.
+            .http1_only()
             .timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -1326,6 +1377,48 @@ impl GitHub {
             return Err(refusal(res).await);
         }
         Ok(res.json::<AppInfo>().await?.html_url)
+    }
+
+    /// The permissions and events the App asks for (`GET /app` with its JWT).
+    pub async fn app_grants(
+        &self,
+        jwt: &str,
+    ) -> Result<(BTreeMap<String, String>, Vec<String>), Error> {
+        #[derive(Deserialize)]
+        struct AppInfo {
+            #[serde(default)]
+            permissions: BTreeMap<String, String>,
+            #[serde(default)]
+            events: Vec<String>,
+        }
+        let info: AppInfo = self.get(jwt, "/app").await?;
+        Ok((info.permissions, info.events))
+    }
+
+    /// Every installation of the App, with what it grants.
+    pub async fn app_installations(&self, jwt: &str) -> Result<Vec<Granted>, Error> {
+        const PAGE: usize = 100;
+        let mut all = Vec::new();
+        for page in 1.. {
+            let path = format!("/app/installations?per_page={PAGE}&page={page}");
+            let got: Vec<InstallationObject> = self.get(jwt, &path).await?;
+            let last = got.len() < PAGE;
+            all.extend(got.into_iter().map(Granted::from));
+            if last {
+                break;
+            }
+        }
+        Ok(all)
+    }
+
+    /// One installation; `None` if it's gone.
+    pub async fn app_installation(&self, jwt: &str, id: i64) -> Result<Option<Granted>, Error> {
+        let path = format!("/app/installations/{id}");
+        match self.get::<InstallationObject>(jwt, &path).await {
+            Ok(i) => Ok(Some(i.into())),
+            Err(Error::Status(404)) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// The import's GraphQL query: its `data`. Errors beside data (a node the token can't see)

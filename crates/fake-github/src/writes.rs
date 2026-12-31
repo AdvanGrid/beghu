@@ -65,14 +65,21 @@ pub(crate) fn router() -> Router<Fake> {
 /// GitHub's 403 for a write the user's role doesn't allow: the same body and header as an
 /// App-side denial.
 pub(crate) fn not_accessible() -> Response {
+    lacking(&["issues", "pull_requests"], "write")
+}
+
+/// GitHub's 403 for a call whose token has none of the permissions `any`, at `least`: the header
+/// names them.
+pub(crate) fn lacking(any: &[&str], least: &str) -> Response {
     let mut res = error(
         StatusCode::FORBIDDEN,
         "Resource not accessible by integration",
     );
-    res.headers_mut().insert(
-        "x-accepted-github-permissions",
-        HeaderValue::from_static("issues=write; pull_requests=write"),
-    );
+    let accepted: Vec<String> = any.iter().map(|p| format!("{p}={least}")).collect();
+    if let Ok(accepted) = HeaderValue::from_str(&accepted.join("; ")) {
+        res.headers_mut()
+            .insert("x-accepted-github-permissions", accepted);
+    }
     res
 }
 

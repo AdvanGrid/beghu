@@ -76,15 +76,24 @@ pub(crate) fn pr_json(c: &Connection, id: i64) -> rusqlite::Result<Value> {
     let r = q::repo(c, i.repo_id)?;
     let full = format!("{}/{}", r.owner, r.name);
     let (head, totals) = code(c, id)?;
-    let branch = |name: Option<&str>, sha: String| {
+    let branch = |owner: &str, name: Option<&str>, sha: String| {
         let name = name.unwrap_or("main");
+        let mut repo = crate::webhooks::repo_json(&r);
+        if owner != r.owner {
+            // GitHub's own id for the fork; the fixture has no such repo.
+            repo["id"] = json!(FORKS + i.repo_id);
+            repo["full_name"] = json!(format!("{owner}/{}", r.name));
+            repo["owner"]["login"] = json!(owner);
+            repo["fork"] = json!(true);
+        }
         json!({
-            "label": format!("{}:{name}", r.owner),
+            "label": format!("{owner}:{name}"),
             "ref": name,
             "sha": sha,
-            "repo": crate::webhooks::repo_json(&r),
+            "repo": repo,
         })
     };
+    let from = fork(&r, i.number).unwrap_or(&r.owner);
     Ok(json!({
         "url": format!("https://api.github.com/repos/{full}/pulls/{}", i.number),
         "id": p.pr_id,
@@ -111,8 +120,9 @@ pub(crate) fn pr_json(c: &Connection, id: i64) -> rusqlite::Result<Value> {
         "labels": issue["labels"],
         "milestone": issue["milestone"],
         "draft": p.draft.unwrap_or(false),
-        "head": branch(p.head_ref.as_deref(), head.sha.clone()),
+        "head": branch(from, p.head_ref.as_deref(), head.sha.clone()),
         "base": branch(
+            &r.owner,
             p.base_ref.as_deref(),
             head.base_sha.clone(),
         ),
@@ -131,6 +141,16 @@ pub(crate) fn pr_json(c: &Connection, id: i64) -> rusqlite::Result<Value> {
     }))
 }
 
+const FORKS: i64 = 900_000_000;
+
+/// Whose fork PR `number` of `r` comes from, if it does: a state PR's.
+fn fork(r: &q::RepoRow, number: i64) -> Option<&'static str> {
+    let is_it = format!("{}/{}", r.owner, r.name) == fixture::recorded::REPO;
+    let state = fixture::state::STATE_PRS.iter();
+    let state = state.filter(|_| is_it).find(|p| p.number == number);
+    state.and_then(|p| p.fork)
+}
+
 /// 40 hex digits derived from `what`: a commit or blob SHA the fixture doesn't hold.
 fn derived_sha(what: &str) -> String {
     let digest = sha2::Sha256::digest(what.as_bytes());
@@ -143,7 +163,7 @@ pub(crate) struct Head {
     pub sha: String,
     pub commits: i64,
     /// Its base branch's tip as GitHub reports it: where it was when the PR last changed.
-    base_sha: String,
+    pub base_sha: String,
     /// The commit its own commits start from, which its files are compared with.
     merge_base: String,
     diff_id: i64,
@@ -578,13 +598,14 @@ struct Pusher {
 /// `updated_at` moves to `at` (never back). GitHub sends `pull_request` `synchronize`, with the
 /// head before and after (`/webhooks/webhook-events-and-payloads#pull_request`), from the pusher:
 /// `login`, else the PR's author, else the fixture's first account.
-/// Answers the PR's new head and counts, and the delivery.
+/// Before that comes the `push` of the branch, and of its base's when that moved for this; none of
+/// a branch in someone's fork. Answers the PR's new head and counts, and the deliveries.
 pub(crate) fn push(
     tx: &rusqlite::Transaction,
     code: &Code,
     p: &Push,
     at: i64,
-) -> Result<(Value, Delivery), Refused> {
+) -> Result<(Value, Vec<Delivery>), Refused> {
     let repo = crate::edits::find_repo(tx, &p.repo)??;
     let id = match q::any_item_id(tx, repo, p.number)? {
         Some(id) if q::issue(tx, id)?.kind == "pr" => id,
@@ -615,11 +636,15 @@ pub(crate) fn push(
         Some(sha) => !git.has_commit(sha)?,
         None => before.named,
     };
+    let sender =
+        crate::webhooks::user_json(by.user.id, &by.user.login, by.user.avatar_url.as_deref());
+    let mut sent = Vec::new();
     if named {
         push_named(tx, p, id, &before, &by)?;
     } else {
         let base_ref = q::pr_details(tx, id)?.base_ref;
         let base_ref = format!("refs/heads/{}", base_ref.as_deref().unwrap_or("main"));
+        let tip = git.resolve(&base_ref)?;
         let (sha, base) = match &p.sha {
             Some(sha) => (sha.clone(), None),
             None => commit(tx, &git, p, &before, &base_ref, &by)?,
@@ -630,18 +655,39 @@ pub(crate) fn push(
             .or(base)
             .unwrap_or(before.base_sha.clone());
         settle(tx, &git, id, i.number, &before, &sha, &base, &by)?;
+        if let (Some(was), Some(now)) = (tip, git.resolve(&base_ref)?)
+            && was != now
+        {
+            let moved = Moved {
+                name: &base_ref,
+                before: &was,
+                after: &now,
+                forced: false,
+            };
+            sent.push(moved.delivery(&r, &sender, &git)?);
+        }
     }
     q::touch_pull(tx, id, at)?;
     let after = head(tx, id)?;
     let totals = q::diff_totals(tx, after.diff_id)?;
-    let sender =
-        crate::webhooks::user_json(by.user.id, &by.user.login, by.user.avatar_url.as_deref());
+    if let Some(head_ref) = q::pr_details(tx, id)?.head_ref
+        && fork(&r, i.number).is_none()
+    {
+        let moved = Moved {
+            name: &format!("refs/heads/{head_ref}"),
+            before: &before.sha,
+            after: &after.sha,
+            forced: p.force,
+        };
+        sent.push(moved.delivery(&r, &sender, &git)?);
+    }
     let mut d = envelope(&r, &sender);
     d["action"] = json!("synchronize");
     d["number"] = json!(i.number);
     d["before"] = json!(before.sha);
     d["after"] = json!(after.sha);
     d["pull_request"] = pr_json(tx, id)?;
+    sent.push(Delivery::new("pull_request", d));
     Ok((
         json!({
             "head": after.sha,
@@ -650,8 +696,153 @@ pub(crate) fn push(
             "additions": totals.additions,
             "deletions": totals.deletions,
         }),
-        Delivery::new("pull_request", d),
+        sent,
     ))
+}
+
+/// `POST /push {repo, branch, …}` on the control port: a push to a branch PRs go to. GitHub says so
+/// with a `push` alone: nothing of the PRs changes until they do.
+#[derive(Deserialize)]
+pub(crate) struct BranchPush {
+    repo: String,
+    branch: String,
+    /// What it does to files it names; without them, a line more in a file no PR here touches.
+    changes: Option<Vec<NamedChange>>,
+    /// How many commits it brings: one by default.
+    commits: Option<usize>,
+    /// The push replaces the branch's last commit.
+    #[serde(default)]
+    force: bool,
+    login: Option<String>,
+    pub(crate) at: Option<i64>,
+}
+
+/// Pushes to a branch. Answers its new tip, and the delivery.
+pub(crate) fn push_branch(
+    tx: &rusqlite::Transaction,
+    code: &Code,
+    p: &BranchPush,
+    at: i64,
+) -> Result<(Value, Vec<Delivery>), Refused> {
+    let r = q::repo(tx, crate::edits::find_repo(tx, &p.repo)??)?;
+    let user = pusher(tx, p.login.as_deref(), None)?;
+    let git = code.repo(&r.owner, &r.name)?;
+    let name = format!("refs/heads/{}", p.branch);
+    let tip = git
+        .resolve(&name)?
+        .ok_or_else(|| format!("{} has no branch {}", p.repo, p.branch))?;
+    let onto = match p.force {
+        true => git
+            .resolve(&format!("{tip}^"))?
+            .ok_or("the branch has one commit")?,
+        false => tip.clone(),
+    };
+    let edits = match &p.changes {
+        Some(named) => name_edits(&git, named, &onto)?,
+        None => {
+            let path = "src/pushed/base.rs".to_owned();
+            let held = git.read(&onto, &path)?.unwrap_or_default();
+            vec![a_line_more(path, held)]
+        }
+    };
+    let n = p.commits.unwrap_or(1).max(1);
+    let made = git.commit_all(
+        &(0..n)
+            .map(|k| NewCommit {
+                author: user.login.clone(),
+                at,
+                message: format!("Change {}", p.branch),
+                parents: vec![match k {
+                    0 => Parent::Sha(onto.clone()),
+                    k => Parent::Made(k - 1),
+                }],
+                edits: if k == n - 1 {
+                    edits.clone()
+                } else {
+                    Vec::new()
+                },
+            })
+            .collect::<Vec<_>>(),
+    )?;
+    let now = made.last().ok_or("git made no commit")?;
+    git.set_ref(&name, now)?;
+    let sender = crate::webhooks::user_json(user.id, &user.login, user.avatar_url.as_deref());
+    let moved = Moved {
+        name: &name,
+        before: &tip,
+        after: now,
+        forced: p.force,
+    };
+    let sent = vec![moved.delivery(&r, &sender, &git)?];
+    Ok((json!({ "head": now }), sent))
+}
+
+/// A branch that moved.
+struct Moved<'a> {
+    name: &'a str,
+    before: &'a str,
+    after: &'a str,
+    forced: bool,
+}
+
+impl Moved<'_> {
+    /// GitHub's `push` (`/webhooks/webhook-events-and-payloads#push`), with the newest 20 of its
+    /// commits, oldest first.
+    fn delivery(
+        &self,
+        r: &q::RepoRow,
+        sender: &Value,
+        git: &git::Repo,
+    ) -> Result<Delivery, Refused> {
+        let full = format!("{}/{}", r.owner, r.name);
+        // A commit no clone here holds says nothing.
+        let log = match git.has_commit(self.before)? && git.has_commit(self.after)? {
+            true => git.log(self.before, self.after)?,
+            false => Vec::new(),
+        };
+        let newest = log.len().saturating_sub(20);
+        let commits: Vec<Value> = log[newest..]
+            .iter()
+            .map(|(sha, at, message)| {
+                let person = json!({
+                    "name": sender["login"],
+                    "email": format!("{}@users.noreply.github.com", sender["login"].as_str().unwrap_or("ghost")),
+                    "username": sender["login"],
+                    "date": rfc3339(*at),
+                });
+                json!({
+                    "id": sha,
+                    "tree_id": derived_sha(&format!("tree {sha}")),
+                    "distinct": true,
+                    "message": message,
+                    "timestamp": rfc3339(*at),
+                    "url": format!("https://github.com/{full}/commit/{sha}"),
+                    "author": person,
+                    "committer": person,
+                    "added": [],
+                    "removed": [],
+                    "modified": [],
+                })
+            })
+            .collect();
+        let mut d = envelope(r, sender);
+        d["ref"] = json!(self.name);
+        d["before"] = json!(self.before);
+        d["after"] = json!(self.after);
+        d["base_ref"] = Value::Null;
+        d["created"] = json!(false);
+        d["deleted"] = json!(false);
+        d["forced"] = json!(self.forced);
+        d["compare"] = json!(format!(
+            "https://github.com/{full}/compare/{}...{}",
+            &self.before[..12],
+            &self.after[..12]
+        ));
+        d["head_commit"] = commits.last().cloned().unwrap_or(Value::Null);
+        d["commits"] = json!(commits);
+        d["pusher"] = json!({ "name": sender["login"], "email": null });
+        Ok(Delivery::new("push", d))
+    }
 }
 
 /// GitHub always names who pushed.

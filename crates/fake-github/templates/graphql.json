@@ -1,4 +1,17 @@
 {
+  "graphql.BlobSizes": {
+    "request": "POST /graphql BlobSizes",
+    "shape": {
+      "data": {
+        "repository": {
+          "o0": {
+            "byteSize": "number"
+          }
+        }
+      }
+    },
+    "status": 200
+  },
   "graphql.BodyHistory": {
     "request": "POST /graphql BodyHistory",
     "shape": {
@@ -32,6 +45,28 @@
               ],
               "hasNextPage": "boolean"
             }
+          }
+        }
+      }
+    },
+    "status": 200
+  },
+  "graphql.CommitLines": {
+    "request": "POST /graphql CommitLines",
+    "shape": {
+      "data": {
+        "repository": {
+          "o0": {
+            "additions": "number",
+            "author": {
+              "user": [
+                {
+                  "login": "string"
+                },
+                "null"
+              ]
+            },
+            "deletions": "number"
           }
         }
       }
@@ -499,6 +534,7 @@
         "node": {
           "additions": "number",
           "baseRefName": "string",
+          "baseRefOid": "string",
           "changedFiles": "number",
           "closingIssuesReferences": {
             "nodes": {

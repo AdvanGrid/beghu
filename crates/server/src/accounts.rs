@@ -529,6 +529,9 @@ async fn lose_access(app: &App, account: i64, disconnected: Option<i64>) {
     // After the delete, so a tab that signs in again from here finds the mirror gone.
     app.hub()
         .publish(account, Push::switched(Some(account), true));
+    drop(turn);
+    // The stores of the repos only it synced.
+    crate::repo_store::delete_unused(app).await;
 }
 
 /// A Disconnect's mark (`disconnected_at`): when it disconnected, in Unix milliseconds, and
@@ -616,7 +619,8 @@ pub async fn follow_lost(app: App, mut rx: tokio::sync::mpsc::UnboundedReceiver<
 /// The accounts' daily check, from startup on: accounts whose refresh token has lapsed lose
 /// access (their tokens wiped; they keep their analyses), dead tokens and sessions past their
 /// expiry are pruned, so are analysis runs ended 30 days ago and their tokens, a lost Read whose
-/// analyses' delete failed is tried again, and accounts unused for `dormant_after` go dormant.
+/// analyses' delete failed is tried again, accounts unused for `dormant_after` go dormant, and
+/// what each installation grants is read again (the start reads it on its own).
 pub async fn daily(app: App) {
     loop {
         check(&app).await;
@@ -626,6 +630,7 @@ pub async fn daily(app: App) {
         dormancy(&app).await;
         crate::repo_store::delete_unused(&app).await;
         tokio::time::sleep(app.cfg().accounts_check_every).await;
+        crate::permissions::read(&app).await;
     }
 }
 
@@ -742,8 +747,10 @@ async fn go_dormant(app: &App, account: i64, seen: i64) {
             if status_of(app, account).await != Some(AccountStatus::Dormant) {
                 return;
             }
-            // Its repos leave the sweeps, unless an active account syncs them too.
+            // Its repos leave the sweeps, unless an active account syncs them too, and their stores
+            // go.
             app.reconcile().repos_changed();
+            crate::repo_store::delete_unused(app).await;
         }
         Ok(Decision::Kept) => {
             eprintln!("account {account}: used as it was going dormant; it stays active")

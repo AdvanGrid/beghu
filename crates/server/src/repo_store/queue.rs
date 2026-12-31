@@ -43,7 +43,7 @@ struct Waiting {
 
 /// What the driver does next.
 enum Next {
-    Read(Target, Want),
+    Read(Target, Box<Want>),
     /// A PR waits to be read ahead; whether the quota lets it is to be seen.
     Ahead,
     Wait,
@@ -79,7 +79,7 @@ impl Line {
         match self.waiting.remove(&key) {
             Some(w) => {
                 self.running.insert(key, selected);
-                Next::Read(w.target, w.want)
+                Next::Read(w.target, Box::new(w.want))
             }
             None => Next::Wait,
         }
@@ -95,7 +95,20 @@ impl Queue {
     pub fn ahead(&self, app: &App, t: Target, updated_at: i64, facts: Option<Facts>) {
         let want = Want {
             facts,
-            selected: false,
+            updated_at,
+            code: true,
+            ..Want::default()
+        };
+        self.add(app, t, updated_at, want);
+    }
+
+    /// Reads PR `t`'s commits from GitHub's API: git doesn't bring them.
+    pub fn commits(&self, app: &App, t: Target, updated_at: i64, selected: bool) {
+        let want = Want {
+            updated_at,
+            selected,
+            commits: true,
+            ..Want::default()
         };
         self.add(app, t, updated_at, want);
     }
@@ -103,8 +116,9 @@ impl Queue {
     /// Reads PR `t` before every other.
     pub fn selected(&self, app: &App, t: Target) {
         let want = Want {
-            facts: None,
             selected: true,
+            code: true,
+            ..Want::default()
         };
         self.add(app, t, 0, want);
     }
@@ -123,6 +137,9 @@ impl Queue {
                     // that read asks again.
                     w.want.facts = want.facts.or(w.want.facts.take()).filter(|_| !selected);
                     w.want.selected |= selected;
+                    w.want.commits |= want.commits;
+                    w.want.code |= want.code;
+                    w.want.updated_at = w.updated_at;
                     w.target = t;
                     w.updated_at
                 }
@@ -181,7 +198,7 @@ async fn drive_line(app: App, installation: i64) {
                         installation,
                         key,
                     };
-                    read::run(&app, &target, want).await;
+                    read::run(&app, &target, *want).await;
                 });
             }
             Next::Ahead => {

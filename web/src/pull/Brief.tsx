@@ -7,7 +7,7 @@ import type { Unit } from "../HeldDetail";
 import { ago, fullDate } from "../time";
 import { pages } from "../pages";
 import { colors, media } from "../tokens.stylex";
-import { Cap, FolderParts, folderName, many, onGitHub, row, type Pull } from "./parts";
+import { Cap, CommitLines, FolderParts, folderName, many, onGitHub, row, type Pull } from "./parts";
 
 /** How many lines of the description show at first, beside the list and on a page; one more isn't worth a cut. */
 const LINES = 15;
@@ -65,6 +65,7 @@ export function Brief(props: {
                     <span {...stylex.attrs(s.title)} title={c().title}>
                       {c().title}
                     </span>
+                    <CommitLines of={c()} />
                     <time {...stylex.attrs(s.when)} datetime={new Date(c().at * 1000).toISOString()} title={fullDate(c().at)}>
                       {ago(c().at)}
                     </time>

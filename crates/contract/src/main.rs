@@ -11,8 +11,8 @@ const HELP: &str = "contract - diff GitHub's answers with Fake GitHub's recorded
 Usage: contract read|write [options]
        contract record read|write [options]
 
-  read          The read run: the App's calls, REST and GraphQL reads on --repos with a read-only
-                installation token, the App's webhook deliveries of the last 3 days, and the
+  read          The read run: the App's calls, REST, GraphQL and git reads on --repos with
+                read-only installation tokens, the App's webhook deliveries of the last 3 days, and the
                 user-token half. Coverage gaps: webhook events unseen for 14 days.
   write         The write run: each of beghu's writes on --sandbox, each undone in the same run;
                 fails if the sandbox isn't left as it was found.
@@ -24,11 +24,12 @@ Exit status: 0 no drift, 1 drift (or the sandbox left changed), 2 the run couldn
 Options (each also read from its environment variable):
   --api URL            GitHub's API (CONTRACT_API_URL; https://api.github.com)
   --web URL            GitHub's web origin, for OAuth (CONTRACT_WEB_URL; https://github.com)
+  --git URL            Where repos' git is (CONTRACT_GIT_URL; --web's)
   --app-id ID          The App's id (CONTRACT_APP_ID)
   --app-key-file PATH  The App's private key, PEM (CONTRACT_APP_KEY_FILE, or the key itself in
                        CONTRACT_APP_KEY)
-  --repos A/B,C/D      Repos the read run reads, busy ones first (CONTRACT_REPOS); the
-                       write run needs none
+  --repos A/B,C/D      Repos the read run reads, the first of them the most
+                       (CONTRACT_REPOS); the write run needs none
   --sandbox OWNER/NAME The only repo written to; the drift issue lives there
                        (CONTRACT_SANDBOX; AdvanGrid/beghu-sandbox)
   --client-id ID       The App's OAuth client, for the token endpoint's error shapes
@@ -40,10 +41,12 @@ Options (each also read from its environment variable):
   --templates DIR      The templates (crates/fake-github/templates)
   --report             Post the report to the \"Contract drift\" issue on the sandbox
   --deliveries-hours H How far back the read run reads deliveries (72, GitHub's 3 days)
-  --fake URL           Against a Fake GitHub at URL instead (API and web): its dev App, the
+  --fake URL           Against a Fake GitHub at URL instead (API and web; its git at
+                       --fake-git, http://127.0.0.1:3103): its dev App, the
                        fixture's acme/web and acme/api, acme/web as the sandbox, and writes as a
                        fixture user (--fake-login, tomsj), signed in through the fake's OAuth
                        with --client-id/--client-secret (Iv1.fakegithub / fake-github-secret).
+  --fake-git URL
   --fake-login USER
 
 A summary goes to $GITHUB_STEP_SUMMARY when it's set.";
@@ -78,6 +81,7 @@ async fn main() {
     };
     let mut api = env("CONTRACT_API_URL").unwrap_or_else(|| "https://api.github.com".into());
     let mut web = env("CONTRACT_WEB_URL").unwrap_or_else(|| "https://github.com".into());
+    let mut git = env("CONTRACT_GIT_URL");
     let mut app_id = env("CONTRACT_APP_ID");
     let mut key_file = env("CONTRACT_APP_KEY_FILE").map(PathBuf::from);
     let mut repos = env("CONTRACT_REPOS");
@@ -88,6 +92,7 @@ async fn main() {
     let mut report = false;
     let mut hours: i64 = 72;
     let mut fake: Option<String> = None;
+    let mut fake_git = "http://127.0.0.1:3103".to_owned();
     let mut fake_login = "tomsj".to_owned();
     while let Some(flag) = args.next() {
         if flag == "--report" {
@@ -100,6 +105,7 @@ async fn main() {
         match flag.as_str() {
             "--api" => api = value,
             "--web" => web = value,
+            "--git" => git = Some(value),
             "--app-id" => app_id = Some(value),
             "--app-key-file" => key_file = Some(PathBuf::from(value)),
             "--repos" => repos = Some(value),
@@ -113,6 +119,7 @@ async fn main() {
                     .unwrap_or_else(|_| fail("--deliveries-hours takes hours"))
             }
             "--fake" => fake = Some(value),
+            "--fake-git" => fake_git = value,
             "--fake-login" => fake_login = value,
             _ => fail(&format!("unknown option {flag}")),
         }
@@ -122,7 +129,7 @@ async fn main() {
         Some(url) => {
             let id = client_id.unwrap_or_else(|| "Iv1.fakegithub".into());
             let secret = client_secret.unwrap_or_else(|| "fake-github-secret".into());
-            let mut setup = Setup::against_fake(&url, &fake_login, (&id, &secret))
+            let mut setup = Setup::against_fake(&url, &fake_git, &fake_login, (&id, &secret))
                 .await
                 .unwrap_or_else(|e| fail(&e));
             if let Some(r) = repos {
@@ -144,6 +151,7 @@ async fn main() {
             Setup {
                 mode: Mode::GitHub,
                 api,
+                git: git.unwrap_or_else(|| web.clone()),
                 web,
                 app_id: app_id.unwrap_or_else(|| fail("--app-id (CONTRACT_APP_ID) is required")),
                 app_key,

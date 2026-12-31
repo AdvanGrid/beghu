@@ -47,13 +47,18 @@ export function fixtureFor(build: Build, scale: string, dir = FIXTURES): string 
   return path;
 }
 
+/** What this build's Fake GitHub can do, by its own usage: a main from before a feature lacks it. */
+function usage(build: Build): string {
+  return spawnSync(join(build.bin, "fake-github"), [], { encoding: "utf8" }).stderr;
+}
+
 /**
  * The fixture's pristine repo stores, synced once by this build and then kept beside the fixture
  * (crates/fake-github/src/pristine.rs); `undefined` for a main from before the repo stores.
  */
 function reposFor(build: Build, fixture: string): string | undefined {
   const fake = join(build.bin, "fake-github");
-  if (!spawnSync(fake, [], { encoding: "utf8" }).stderr.includes("pristine-repos")) return undefined;
+  if (!usage(build).includes("pristine-repos")) return undefined;
   const r = spawnSync(fake, ["pristine-repos", "--fixture", fixture, "--server", join(build.bin, "beghu-server"), "--dir", dirname(fixture)], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
@@ -124,7 +129,7 @@ export interface Stack {
 
 /** Starts Fake GitHub and beghu on `data` (seeded) and waits until beghu is ready. */
 export async function start(label: string, build: Build, fixture: string, data: string, logFile: string): Promise<Stack> {
-  const [server, fake, control, relay] = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
+  const [server, fake, control, git, relay] = await Promise.all([freePort(), freePort(), freePort(), freePort(), freePort()]);
   const url = `http://localhost:${server}`;
   const out = createWriteStream(logFile, { flags: "w" });
   const log: string[] = [];
@@ -164,6 +169,7 @@ export async function start(label: string, build: Build, fixture: string, data: 
     "--db", join(data, "fake", "truth.db"),
     "--port", String(fake),
     "--control-port", String(control),
+    ...(usage(build).includes("--git-port") ? ["--git-port", String(git)] : []),
     "--client-id", DEV.clientId,
     "--client-secret", DEV.clientSecret,
     "--webhook-url", `http://127.0.0.1:${relay}/webhook`,
@@ -180,6 +186,7 @@ export async function start(label: string, build: Build, fixture: string, data: 
     BEGHU_SCAN_STEPS: "1",
     GITHUB_API_URL: `http://127.0.0.1:${fake}`,
     GITHUB_WEB_URL: `http://127.0.0.1:${fake}`,
+    GITHUB_GIT_URL: `http://127.0.0.1:${git}`,
     GITHUB_CLIENT_ID: DEV.clientId,
     GITHUB_CLIENT_SECRET: DEV.clientSecret,
     GITHUB_WEBHOOK_SECRET: DEV.webhookSecret,

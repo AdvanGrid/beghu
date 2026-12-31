@@ -31,6 +31,14 @@ impl Code {
         code::pulls(&self.fixture)
     }
 
+    /// The repo as it is now, to read: `None` where the fixture has no code.
+    pub fn current(&self, owner: &str, name: &str) -> Option<Repo> {
+        let own = self.own.join(owner).join(format!("{name}.git"));
+        let held = [own, code::repo(&self.fixture, owner, name).dir().to_owned()];
+        let held = held.iter().find(|dir| dir.join("packed-refs").exists());
+        held.map(|dir| Repo::at(dir))
+    }
+
     /// The repo to push to, made on its first push.
     pub fn repo(&self, owner: &str, name: &str) -> Result<Repo> {
         let from = code::repo(&self.fixture, owner, name);

@@ -473,13 +473,13 @@ test("a push that takes the row with the focus leaves it on the one in its place
 });
 
 test("a commit with the focus keeps it however far the panel scrolls", async ({ page }) => {
-  await open(page, LARGE);
+  const { pull } = await open(page, LARGE);
   await page.keyboard.press("4");
   const first = by(page, "commit").first();
   await first.focus();
   const href = (await first.getAttribute("href"))!;
   await by(page, "detail").evaluate((el) => (el.scrollTop = el.scrollHeight));
-  await expect(page.locator('[data-perf="commit-list"] [aria-posinset="250"]')).toBeInViewport();
+  await expect(page.locator(`[data-perf="commit-list"] [aria-posinset="${pull.commits}"]`)).toBeInViewport();
   await expect(page.locator('[data-perf="commit-list"] [aria-posinset="100"]')).toHaveCount(0);
   await expect(page.locator(`[data-perf="commit"][href="${href}"]`)).toBeFocused();
 });
@@ -670,7 +670,7 @@ test("an issue's panel has no tabs, none of their keys, and loads none of their 
   expect(code).toEqual([]);
 });
 
-test("past what GitHub lists, Files and Commits say so and link there", async ({ page }) => {
+test("past what GitHub lists, Files says so and links there", async ({ page }) => {
   test.slow();
   const d = await open(page, TOO_MANY);
   await page.keyboard.press("2");
@@ -689,11 +689,6 @@ test("past what GitHub lists, Files and Commits say so and link there", async ({
   await expect(file(page, folders.at(-1)!.files.at(-1)!.path)).toBeFocused();
   await page.keyboard.press("Shift+J");
   await expect(note).toBeInViewport();
-
-  const large = await open(page, LARGE);
-  await page.keyboard.press("4");
-  await expect(by(page, "commit-list")).toHaveAttribute("data-rows", "250");
-  await expect(note).toHaveText(`GitHub lists only the newest 250 of the ${large.pull.commits} commits · See them on GitHub ↗`);
 });
 
 test("a keyboard neighbour loads its detail alone; the PR opened loads its files, and its commits once asked for", async ({ page }) => {

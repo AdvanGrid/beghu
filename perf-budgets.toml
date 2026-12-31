@@ -391,10 +391,10 @@ reason = "Recalibrated +5% from 93.62 KB for the owner's feedback round on the p
 # The timings are from CI: the slowest of its runs, +15% (#245).
 
 [gates."browser.pr-panel.kb"]
-max = 14.4
-measured = 13.73
+max = 15.0
+measured = 14.28
 target = 20
-reason = "Recalibrated +5% for swiping between the tabs on a page (#261, web/src/pull/swipe.ts and what draws the tab beside), from 11.93. What a PR's panel adds to an issue's, gzip as served: src/Pull.tsx's chunk, its tabs in src/pull/ included, and later the merge controls (#245). The Analyse chunk and the key names, which the PR view loads too, are counted in browser.pr-view.kb."
+reason = "Recalibrated +5% for the lines that say what's missing of a PR's code and who can change that, and how far it's behind (#262, web/src/pull/Missing.tsx), from 13.73. What a PR's panel adds to an issue's, gzip as served: src/Pull.tsx's chunk, its tabs in src/pull/ included, and later the merge controls (#245). The Analyse chunk and the key names, which the PR view loads too, are counted in browser.pr-view.kb."
 
 [gates."browser.pr-brief.ms"]
 max = 41.1
@@ -629,7 +629,7 @@ reason = "Every block open at 3x: its area (11,033.5 x 9,545.2 px, 40 px wider s
 max = 4
 measured = 4
 target = 6
-reason = "GitHub requests for a push to a typical PR (7 files, 2 commits): its files, its commits, and the mirror's two read-backs of the PR. #245 allows 6: later slices' reads use the rest."
+reason = "GitHub requests for a push to a typical PR (7 files, 2 commits): its files, its new commits' lines, and the mirror's two read-backs of the PR. Its commits and its code come over git, which costs no quota and isn't counted here. #245 allows 6: later slices' reads use the rest."
 
 [gates."sync.push.ready.ms"]
 max = 24.2
@@ -639,9 +639,20 @@ reason = "A push to a typical PR: from its webhook's arrival to the event that i
 
 [gates."sync.push-large.requests"]
 max = 17
-measured = 17
+measured = 15
 target = 17
-reason = "GitHub requests for a push to PR 191 (332 files, GitHub's newest 250 commits): 12 pages of files, 3 of commits, and the mirror's two read-backs of the PR. #245 worked out the same 17."
+reason = "GitHub requests for a push to PR 191 (332 files, 289 commits): 12 pages of files, its new commit's lines, and the mirror's two read-backs of the PR. It was 17 while the commits took 3 pages of their own: they come over git since #262. #245 worked out 17."
+
+[gates."sync.push-code.ms"]
+max = 485.3
+measured = 422
+target = 1000
+reason = "A push to a typical PR: from its webhook's arrival to the event that its new first screen is stored, less 200 ms for each git request made for it (GitHub's time, #245). Median of 3. Measured on CI, the slower of its two runs."
+
+[gates."sync.push-code.git"]
+max = 3
+measured = 3
+reason = "The git requests chained in that push, 200 ms each at GitHub: what's new in the history, both sides' trees, and the first screen's files. One more is a round trip a reader waits for."
 
 [gates."sync.select.requests"]
 max = 1
@@ -650,22 +661,22 @@ target = 3
 reason = "GitHub requests for selecting a PR whose code is ready: the PR itself, to learn whether anything moved. #245 allows 3: later slices' reads use the rest."
 
 [gates."sync.disk.kb"]
-max = 1.2
-measured = 1.12
+max = 36.2
+measured = 34.45
 target = 150
-reason = "What a typical PR (7 files) takes in its repo's store: its files and commits. The target is for a PR kept in full (#245), its code included, which a later slice keeps."
+reason = "What a typical PR (7 files) kept whole takes in its repo's store: its files, commits and code (#245). The repo's history isn't counted. Up from 1.12 KB, before its code was kept (#262)."
 
 [gates."sync.disk-large.kb"]
-max = 216.7
-measured = 206.31
+max = 3306.4
+measured = 3148.88
 target = 5120
-reason = "What PR 191 (332 files, 250 commits) takes in its repo's store. The target is for a PR kept in full (#245), its code included, which a later slice keeps."
+reason = "What PR 191 (332 files, 289 commits) kept whole takes in its repo's store: its files, commits and code (#245). The repo's history isn't counted. Up from 206.31 KB, before its code was kept (#262)."
 
 [gates."sync.memory.mb"]
 max = 44.4
-measured = 12.38
+measured = 31.1
 target = 512
-reason = "beghu's memory at its most (Linux's VmHWM) while pushes to the typical PR and to PR 191 are read, above what it was before the first, with no other user."
+reason = "beghu's memory at its most (Linux's VmHWM) while pushes to the typical PR and to PR 191 are read, and both are selected and so kept whole, above what it was before the first, with no other user."
 
 [gates."sync.others.p95.ms"]
 max = 31.1

@@ -131,6 +131,9 @@ pub struct RepoStoreConfig {
     /// of them (`repo_store/pace.rs`): 600, two thirds of what GitHub allows it in all. `None` is
     /// as fast as they come, for tests and `BEGHU_DEV_UNPACED`.
     pub ahead_per_minute: Option<u32>,
+    /// How many requests a second beghu makes of one repo's git (`repo_store/lane.rs`): 15, as
+    /// GitHub recommends. `None` as above.
+    pub git_per_second: Option<u32>,
     /// The waits between the attempts at reading a PR (1, 2, 4 and 8 s: five attempts). GitHub's
     /// `Retry-After` may make one longer.
     pub retry_waits: Vec<Duration>,
@@ -140,6 +143,22 @@ pub struct RepoStoreConfig {
     pub tend_every: Duration,
     /// How long a closed PR's rows stay after it closed, or was last selected (a day).
     pub closed_kept_for: Duration,
+    /// How long a file stays that no PR needs any more (an hour).
+    pub unused_for: Duration,
+    /// How long a PR that was selected keeps all of its files since it last was (7 days).
+    pub whole_for: Duration,
+    /// What git's answers under way may hold in memory, all of them together (256 MB). One may have a
+    /// 32nd of it, and more once that turned out too little, up to half (`repo_store/code.rs`, `ask`).
+    pub git_memory: u64,
+    /// The most commits a repo's history may have for beghu to keep it (a million).
+    pub longest_history: usize,
+    /// `BEGHU_REPO_STORE_MAX`: what all stores together may take, in bytes (5 GB).
+    pub max_bytes: u64,
+    /// The shortest wait between two times the stores are held against that (a minute).
+    pub measure_every: Duration,
+    /// How often git is asked something small to keep its connection (25 s: GitHub closes one that
+    /// was silent for 30).
+    pub warm_every: Duration,
 }
 
 impl Default for RepoStoreConfig {
@@ -148,10 +167,18 @@ impl Default for RepoStoreConfig {
             files: RepoStoresConfig::default(),
             read_ahead: true,
             ahead_per_minute: Some(600),
+            git_per_second: Some(15),
             retry_waits: [1, 2, 4, 8].map(Duration::from_secs).to_vec(),
             quota_check_every: Duration::from_secs(60),
             tend_every: Duration::from_secs(60 * 60),
             closed_kept_for: Duration::from_secs(24 * 60 * 60),
+            unused_for: Duration::from_secs(60 * 60),
+            whole_for: Duration::from_secs(7 * 24 * 60 * 60),
+            git_memory: 256 << 20,
+            longest_history: 1_000_000,
+            max_bytes: 5_000_000_000,
+            measure_every: Duration::from_secs(60),
+            warm_every: Duration::from_secs(25),
         }
     }
 }
@@ -412,6 +439,9 @@ pub struct GitHubConfig {
     pub api_url: String,
     /// `GITHUB_WEB_URL` (default `https://github.com`): the OAuth pages.
     pub web_url: String,
+    /// `GITHUB_GIT_URL` (default `GITHUB_WEB_URL`): where a repo's git is read, over HTTP/2. Fake
+    /// GitHub has a listener of its own for it.
+    pub git_url: String,
     /// `GITHUB_CLIENT_ID`.
     pub client_id: String,
     /// `GITHUB_CLIENT_SECRET`.
@@ -447,6 +477,7 @@ impl Config {
         // A key in an env var often has its newlines escaped.
         let app_key = secret("GITHUB_APP_PRIVATE_KEY")?.replace("\\n", "\n");
         let api_url = optional("GITHUB_API_URL", "https://api.github.com");
+        let web_url = optional("GITHUB_WEB_URL", "https://github.com");
         let dev_image_hosts = dev_image_hosts(&api_url)?;
         let ahead_per_minute = ahead_per_minute(&api_url)?;
         if crate::installations::is_dev_key(&crate::installations::parse_key(&app_key)?)
@@ -463,7 +494,8 @@ impl Config {
             token_key,
             github: GitHubConfig {
                 api_url,
-                web_url: optional("GITHUB_WEB_URL", "https://github.com"),
+                git_url: optional("GITHUB_GIT_URL", &web_url),
+                web_url,
                 client_id: required("GITHUB_CLIENT_ID")?,
                 client_secret: secret("GITHUB_CLIENT_SECRET")?,
                 app_id: app_id()?,
@@ -482,6 +514,8 @@ impl Config {
             mirrors: MirrorsConfig::from_env()?,
             repo_store: RepoStoreConfig {
                 ahead_per_minute,
+                git_per_second: ahead_per_minute.and(RepoStoreConfig::default().git_per_second),
+                max_bytes: repo_store_max()?,
                 ..RepoStoreConfig::default()
             },
             analysis_tools: std::env::var("BEGHU_ANALYSIS_DIR").ok().map(PathBuf::from),
@@ -650,6 +684,25 @@ fn ahead_per_minute(api_url: &str) -> Result<Option<u32>, String> {
         )),
         false => Ok(RepoStoreConfig::default().ahead_per_minute),
     }
+}
+
+/// `BEGHU_REPO_STORE_MAX`: bytes, or a number with `MB` or `GB` after it.
+fn repo_store_max() -> Result<u64, String> {
+    let raw = optional("BEGHU_REPO_STORE_MAX", "5 GB");
+    let split = raw.find(|c: char| !c.is_ascii_digit()).unwrap_or(raw.len());
+    let (number, unit) = raw.split_at(split);
+    let unit = match unit.trim().to_ascii_uppercase().as_str() {
+        "" => Some(1),
+        "MB" => Some(1_000_000),
+        "GB" => Some(1_000_000_000),
+        _ => None,
+    };
+    let bytes = number.parse::<u64>().ok().zip(unit);
+    bytes
+        .and_then(|(n, unit)| n.checked_mul(unit))
+        .ok_or_else(|| {
+            format!("BEGHU_REPO_STORE_MAX is a size such as 5 GB or 800 MB, not {raw:?}")
+        })
 }
 
 /// `BEGHU_DEV_WRITABLE_REPOS`: `owner/name`s, kept in lower case (GitHub's names aren't case

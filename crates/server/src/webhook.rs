@@ -256,6 +256,35 @@ impl InstallChange {
     }
 }
 
+/// The repo and the branch a `push` moved; `None` for a tag, or for a branch that's gone. A merge
+/// queue makes and deletes branches of its own all the time (`gh-readonly-queue/…`): nothing goes
+/// to one.
+fn branch_pushed(payload: &[u8]) -> Option<(crate::repo_store::Target, String)> {
+    #[derive(Deserialize)]
+    struct P {
+        #[serde(rename = "ref")]
+        name: String,
+        #[serde(default)]
+        deleted: bool,
+        repository: Repository,
+        installation: Installation,
+    }
+    let p: P = serde_json::from_slice(payload).ok()?;
+    let branch = p.name.strip_prefix("refs/heads/")?;
+    if p.deleted || branch.starts_with("gh-readonly-queue/") {
+        return None;
+    }
+    let (owner, name) = p.repository.full_name.split_once('/')?;
+    let target = crate::repo_store::Target {
+        repo: p.repository.id,
+        owner: owner.to_owned(),
+        name: name.to_owned(),
+        number: 0,
+        installation: p.installation.id,
+    };
+    Some((target, branch.to_owned()))
+}
+
 /// The user who revoked the App's authorization, from a `github_app_authorization` `revoked`
 /// delivery: their tokens no longer work.
 fn revoked_by(event: &str, payload: &[u8]) -> Option<i64> {
@@ -686,6 +715,18 @@ async fn dispatch(
         }
         if let Some(change) = InstallChange::parse(&d.event, &d.payload) {
             let _ = sinks.installs.send(change);
+            if let Some(app) = &sinks.app {
+                crate::permissions::delivered(app, &d.event, &d.payload).await;
+            }
+            spawn_settle(&sinks, &in_flight, d.guid);
+            continue;
+        }
+        if d.event == "push" {
+            if let (Some(app), Some((t, branch))) = (&sinks.app, branch_pushed(&d.payload)) {
+                app.spawn(move |app| async move {
+                    crate::repo_store::pushed(&app, t, &branch).await;
+                });
+            }
             spawn_settle(&sinks, &in_flight, d.guid);
             continue;
         }

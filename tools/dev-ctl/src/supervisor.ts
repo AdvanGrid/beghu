@@ -376,6 +376,7 @@ async function busyPort(): Promise<string | null> {
   const ports: [Proc, number, string][] = [
     ["fake", PORTS.fake, "DEV_FAKE_PORT"],
     ["fake", PORTS.control, "DEV_FAKE_CONTROL_PORT"],
+    ["fake", PORTS.git, "DEV_FAKE_GIT_PORT"],
     ["server", PORTS.server, "DEV_SERVER_PORT"],
     ["vite", PORTS.app, "DEV_APP_PORT"],
   ];
@@ -455,6 +456,8 @@ function commands(fixture: () => string): Commands {
         String(PORTS.fake),
         "--control-port",
         String(PORTS.control),
+        "--git-port",
+        String(PORTS.git),
         "--client-id",
         CLIENT.id,
         "--client-secret",
@@ -484,6 +487,7 @@ function commands(fixture: () => string): Commands {
         BEGHU_TOKEN_KEY: DEV_TOKEN_KEY,
         GITHUB_API_URL: URLS.fake,
         GITHUB_WEB_URL: URLS.fake,
+        GITHUB_GIT_URL: URLS.git,
         GITHUB_CLIENT_ID: CLIENT.id,
         GITHUB_CLIENT_SECRET: CLIENT.secret,
         GITHUB_WEBHOOK_SECRET: DEV_WEBHOOK_SECRET,

@@ -1,4 +1,6 @@
-//! Reading one PR from GitHub into its repo's store.
+//! Reading one PR from GitHub's API into its repo's store: its totals and its file list. Its commits
+//! come with the repo's history (`code.rs`), or from here for an installation that doesn't grant
+//! Contents, or while git fails.
 //!
 //! The PR's own totals say how much there is, and at which head. The file list comes 30 a page and
 //! the commits 100 a page, all at once. Nothing is written unless every page is of that head: a
@@ -13,7 +15,7 @@
 //! that end so are read again in smaller ones. It lists 3,000 files at most, and the newest 250
 //! commits.
 
-use super::{Failing, folders};
+use super::{Failing, Source, code, folders};
 use crate::App;
 use crate::github::{CallError, Fetched};
 use crate::installations::Scope;
@@ -37,7 +39,7 @@ const SMALLER: [usize; 3] = [10, 5, 1];
 const MOST_FILES: usize = 3_000;
 const COMMITS_PAGE: usize = 100;
 /// The most commits GitHub lists for a PR: its newest.
-const MOST_COMMITS: usize = 250;
+pub(super) const MOST_COMMITS: usize = 250;
 /// How many pages of one PR are read at once.
 const PAGES_AT_ONCE: usize = 8;
 /// The shortest wait between two `pull` events of a PR.
@@ -58,6 +60,8 @@ pub(crate) struct Target {
 pub(crate) struct Facts {
     pub head_sha: String,
     pub base_ref: String,
+    /// Where its base branch was when it last changed.
+    pub base_sha: Option<String>,
     pub files: i64,
     pub additions: i64,
     pub deletions: i64,
@@ -71,8 +75,14 @@ pub(crate) struct Facts {
 pub(super) struct Want {
     /// What GitHub just said of the PR, when the asker knows: nothing asks it again.
     pub facts: Option<Facts>,
+    /// When it was last updated, for what comes after in its turn.
+    pub updated_at: i64,
     /// Someone selected it: a head the store didn't have is a push whose webhook never came.
     pub selected: bool,
+    /// Its commits are asked of GitHub's API too: git didn't bring them.
+    pub commits: bool,
+    /// Its code is read after that (`code.rs`).
+    pub code: bool,
 }
 
 /// A read of PR `t` under way.
@@ -82,6 +92,8 @@ struct Ask<'a> {
     t: &'a Target,
     /// Nobody selected the PR: its requests keep to the pace (`pace.rs`).
     ahead: bool,
+    /// Its commits come from here too, not from the history.
+    commits: bool,
     /// The last attempt: lists that don't agree with the PR's totals are taken as they are.
     last: bool,
 }
@@ -115,7 +127,8 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
     let waits = &app.repo_store().cfg.retry_waits;
     let of = waits.len() as u32 + 1;
     let mut facts = want.facts;
-    let pr = (t.repo, t.number);
+    let updated_at = want.updated_at;
+    let pr = (t.repo, t.number, Source::Api);
     // A read that gave up before is over: this is another.
     app.repo_store().set_failing(pr, None);
     let mut told = false;
@@ -123,7 +136,7 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
         // GitHub asked the installation to wait, maybe over another PR: a request sent before then
         // only makes it wait longer.
         while let Some(wait) = app.reconcile().budget(t.installation).paused() {
-            tell_failed(app, t, attempt, of, Some(wait));
+            tell_failed(app, t, Source::Api, attempt, of, Some(wait));
             told = true;
             tokio::time::sleep(wait).await;
         }
@@ -131,6 +144,7 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
             app,
             t,
             ahead: !want.selected,
+            commits: want.commits || !app.permissions().reads_code(t.installation),
             last: attempt == of,
         };
         let failed = match attempt_read(ask, facts.take()).await {
@@ -140,6 +154,9 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
                 if told && !wrote {
                     tell(app, t, &["head"]);
                 }
+                if want.code {
+                    code::queue(app, t, updated_at, want.selected);
+                }
                 return;
             }
             Err(f) => f,
@@ -147,12 +164,12 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
         let (why, least) = match failed {
             Failed::Db(dbrt::Error::Sealed | dbrt::Error::Deleted) => return,
             Failed::Gone => {
-                tell_failed(app, t, of, of, None);
+                tell_failed(app, t, Source::Api, of, of, None);
                 return;
             }
             Failed::Db(e) => {
                 eprintln!("repo store: {}/{}#{}: {e}", t.owner, t.name, t.number);
-                tell_failed(app, t, of, of, None);
+                tell_failed(app, t, Source::Api, of, of, None);
                 return;
             }
             Failed::Again { why, wait } => (why, wait),
@@ -164,7 +181,7 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
             "repo store: reading {}/{}#{} failed ({attempt} of {of}): {why}",
             t.owner, t.name, t.number
         );
-        tell_failed(app, t, (attempt + 1).min(of), of, wait);
+        tell_failed(app, t, Source::Api, (attempt + 1).min(of), of, wait);
         told = true;
         let Some(wait) = wait else { return };
         tokio::time::sleep(wait).await;
@@ -173,7 +190,14 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
 
 /// Tells the accounts with PR `t` selected that its read failed: attempt `attempt` of `of` comes
 /// after `wait`, or none does.
-fn tell_failed(app: &App, t: &Target, attempt: u32, of: u32, wait: Option<Duration>) {
+pub(super) fn tell_failed(
+    app: &App,
+    t: &Target,
+    from: Source,
+    attempt: u32,
+    of: u32,
+    wait: Option<Duration>,
+) {
     let told = StreamFetch {
         repo: format!("{}/{}", t.owner, t.name),
         number: t.number,
@@ -187,7 +211,7 @@ fn tell_failed(app: &App, t: &Target, attempt: u32, of: u32, wait: Option<Durati
         next: wait.map(|w| Instant::now() + w),
     };
     app.repo_store()
-        .set_failing((t.repo, t.number), Some(failing));
+        .set_failing((t.repo, t.number, from), Some(failing));
     for account in app.repo_store().selecting(t.repo, t.number) {
         app.hub().publish(account, Push::Fetch(told.clone()));
     }
@@ -211,11 +235,14 @@ async fn attempt_read(ask: Ask<'_>, facts: Option<Facts>) -> Result<bool, Failed
         && (&h.head_sha, &h.base_ref) == (&facts.head_sha, &facts.base_ref)
         && (h.file_count, h.additions, h.deletions, h.commit_count)
             == (facts.files, facts.additions, facts.deletions, facts.commits)
+        && (!ask.commits || h.commits_head.as_ref() == Some(&facts.head_sha))
     {
         if h.closed_at != facts.closed_at {
-            let at = facts.closed_at;
+            let (at, base) = (facts.closed_at, facts.base_sha);
             s.stores
-                .write(repo, Caller::Sweep, move |tx| q::set_closed(tx, number, at))
+                .write(repo, Caller::Sweep, move |tx| {
+                    q::set_closed(tx, number, at, base.as_deref())
+                })
                 .await?;
         }
         return Ok(false);
@@ -223,9 +250,18 @@ async fn attempt_read(ask: Ask<'_>, facts: Option<Facts>) -> Result<bool, Failed
     if !ask.ahead && !known {
         missed(app, t, &facts).await;
     }
-    let (files, commits) = tokio::try_join!(files(ask, &facts), commits(ask, &facts))?;
-    if let Some(why) = files.odd.or(commits.odd) {
-        if pull(ask).await? != facts {
+    let commits = async {
+        match ask.commits {
+            true => commits(ask, &facts).await.map(Some),
+            false => Ok(None),
+        }
+    };
+    let (files, commits) = tokio::try_join!(files(ask, &facts), commits)?;
+    if let Some(why) = files.odd.or(commits.as_ref().and_then(|c| c.odd)) {
+        let now = pull(ask).await?;
+        // Where its base branch was says nothing of its own lists.
+        let base_sha = facts.base_sha.clone();
+        if (Facts { base_sha, ..now }) != facts {
             return Err(again(why));
         }
         eprintln!(
@@ -233,8 +269,12 @@ async fn attempt_read(ask: Ask<'_>, facts: Option<Facts>) -> Result<bool, Failed
             t.owner, t.name, t.number
         );
     }
-    let (files, commits) = (files.items, commits.items);
-    let (files_digest, commits_digest) = (files_digest(&files), commits_digest(&commits));
+    let (files, commits) = (files.items, commits.map(|c| c.items));
+    let files_digest = files_digest(&files);
+    let parts: &[&str] = match commits {
+        Some(_) => &["head", "commits"],
+        None => &["head"],
+    };
     let busiest = folders::kept(files.iter().map(Listed::row).collect());
     let write = {
         let facts = facts.clone();
@@ -244,12 +284,12 @@ async fn attempt_read(ask: Ask<'_>, facts: Option<Facts>) -> Result<bool, Failed
                 number,
                 &facts.head_sha,
                 &facts.base_ref,
+                facts.base_sha.as_deref(),
                 facts.files,
                 facts.additions,
                 facts.deletions,
                 facts.commits,
                 &files_digest,
-                &commits_digest,
                 busiest.as_deref(),
                 facts.closed_at,
                 crate::now(),
@@ -268,25 +308,43 @@ async fn attempt_read(ask: Ask<'_>, facts: Option<Facts>) -> Result<bool, Failed
                     &f.sha,
                 )?;
             }
-            q::clear_commits(tx, number)?;
-            for (k, c) in commits.iter().enumerate() {
-                q::add_commit(
-                    tx,
-                    number,
-                    k as i64,
-                    &c.sha,
-                    &c.message,
-                    &c.author_name,
-                    c.author_login.as_deref(),
-                    c.at,
-                )?;
+            match &commits {
+                Some(commits) => put_commits(tx, number, &facts.head_sha, commits, None),
+                None => Ok(()),
             }
-            Ok(())
         }
     };
     s.stores.write(repo, Caller::Sweep, write).await?;
-    tell(app, t, &["head", "commits"]);
+    tell(app, t, parts);
     Ok(true)
+}
+
+/// Puts PR `number`'s commits, listed at `head`, in the place of the ones it had. `from_history`
+/// is how many it has all told, when they're the history's.
+pub(super) fn put_commits(
+    tx: &repo_db::Transaction,
+    number: i64,
+    head: &str,
+    commits: &[q::CommitsRow],
+    from_history: Option<i64>,
+) -> repo_db::QueryResult<()> {
+    q::clear_commits(tx, number)?;
+    for (k, c) in commits.iter().enumerate() {
+        q::add_commit(
+            tx,
+            number,
+            k as i64,
+            &c.sha,
+            &c.message,
+            &c.author_name,
+            c.author_login.as_deref(),
+            c.authored_at,
+            c.additions,
+            c.deletions,
+        )?;
+    }
+    q::set_commits_list(tx, number, head, &commits_digest(commits), from_history)?;
+    Ok(())
 }
 
 /// Names a list by what's in it: the same rows, the same name.
@@ -309,11 +367,17 @@ fn files_digest(files: &[Listed]) -> String {
     }))
 }
 
-fn commits_digest(commits: &[ListedCommit]) -> String {
+pub(super) fn commits_digest(commits: &[q::CommitsRow]) -> String {
     digest(commits.iter().map(|c| {
         format!(
-            "{}\0{}\0{}\0{:?}\0{}",
-            c.sha, c.at, c.author_name, c.author_login, c.message
+            "{}\0{}\0{}\0{:?}\0{:?}\0{:?}\0{}",
+            c.sha,
+            c.authored_at,
+            c.author_name,
+            c.author_login,
+            c.additions,
+            c.deletions,
+            c.message
         )
     }))
 }
@@ -429,6 +493,7 @@ async fn pull(ask: Ask<'_>) -> Result<Facts, Failed> {
     Ok(Facts {
         head_sha: p.head.sha,
         base_ref: p.base.name,
+        base_sha: Some(p.base.sha),
         files: p.changed_files,
         additions: p.additions,
         deletions: p.deletions,
@@ -623,16 +688,7 @@ struct Login {
     login: String,
 }
 
-/// A commit as the store keeps it.
-struct ListedCommit {
-    sha: String,
-    message: String,
-    author_name: String,
-    author_login: Option<String>,
-    at: i64,
-}
-
-async fn commits(ask: Ask<'_>, facts: &Facts) -> Result<List<ListedCommit>, Failed> {
+async fn commits(ask: Ask<'_>, facts: &Facts) -> Result<List<q::CommitsRow>, Failed> {
     let t = ask.t;
     let n = usize::try_from(facts.commits)
         .unwrap_or(0)
@@ -648,17 +704,19 @@ async fn commits(ask: Ask<'_>, facts: &Facts) -> Result<List<ListedCommit>, Fail
         .buffered(PAGES_AT_ONCE)
         .try_collect()
         .await?;
-    let all: Vec<ListedCommit> = pages
+    let all: Vec<q::CommitsRow> = pages
         .into_iter()
         .flatten()
         .map(|c| {
             let who = c.commit.who();
-            ListedCommit {
-                at: who.and_then(|a| parse_time(&a.date)).unwrap_or(0),
+            q::CommitsRow {
+                authored_at: who.and_then(|a| parse_time(&a.date)).unwrap_or(0),
                 author_name: who.map(|a| a.name.clone()).unwrap_or_default(),
                 sha: c.sha,
                 message: c.commit.message,
                 author_login: c.author.map(|a| a.login),
+                additions: None,
+                deletions: None,
             }
         })
         .collect();

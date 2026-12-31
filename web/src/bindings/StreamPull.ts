@@ -9,6 +9,7 @@ export type StreamPull = {
  */
 repo: string, number: number, 
 /**
- * What changed: `head` (the totals and the file list), `commits`.
+ * What changed: `head` (the totals and the file list), `commits`, `code` (its first
+ * screen is stored, or how far behind its base branch it is changed).
  */
 parts: Array<string>, };

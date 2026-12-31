@@ -20,6 +20,7 @@ control-db = { workspace = true }
 dbrt = { workspace = true }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false }
+git-fetch = { workspace = true }
 # The rendered-Markdown cache's LRU order: already in the build through rusqlite.
 hashlink = "0.12"
 hkdf = "0.12"
@@ -51,6 +52,10 @@ url = "2"
 # `statfs` on the data directory, to refuse a network filesystem (`volume.rs`).
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
+
+# How many heaps glibc makes (`main.rs`): already in the build through tokio.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 # What `./dev-ctl analysis record` reads back of an accepted upload (`tests/recorded.rs`).

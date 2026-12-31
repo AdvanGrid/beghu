@@ -86,6 +86,11 @@ CI runs all of these; run them before you commit:
   crate's `queries/` (or a migration to its `migrations/`) and call the function the build
   generates for it. Clippy fails on rusqlite `prepare`/`execute`/`query_*`/`pragma*` anywhere
   else.
+- **`crates/git-fetch` is beghu's git client** (protocol v2 over HTTP/2, no SQL, no files). It reads
+  bytes a server sends, so every size, count, depth and wait in it is bounded and a pack's own
+  numbers are never trusted: keep it so, and give a new limit a hostile test. What it brings goes
+  out only through `RepoStore::read` (`crates/server/src/repo_store/`), which checks that the
+  account syncs the repo, may read it, and that the installation grants Contents now.
 - **Colours come only from the token modules** (`web/src/tokens.stylex.ts`, and
   `web/src/md/tokens.stylex.ts` for posts' Markdown and code highlighting, kept apart so its JS
   stays out of first-load JS; its CSS still goes in the app's one stylesheet, so nothing splits
@@ -138,8 +143,12 @@ CI runs all of these; run them before you commit:
   `target/`'s.
 - **The allowed exceptions**, each saying why in its file: md-ast's GFM spec conformance run
   (`crates/md-ast/src/gfm_spec.rs`, 670 examples scored on comrak's HTML), md-ast's work counts
-  (`crates/md-ast/src/scaling.rs`), the server's render cache tests (the `tests`
-  module of `crates/server/src/markdown.rs`), which count renders no HTTP answer shows, the
+  (`crates/md-ast/src/scaling.rs`), the server's render cache tests (the `tests` module of
+  `crates/server/src/markdown.rs`), which count renders no HTTP answer shows, the code tests
+  (`crates/server/tests/code.rs`), which read the repo store on the disk beside the server (which
+  files it keeps, for how long, and what a crash leaves; they never write to a database), the git
+  client's own tests (`crates/git-fetch/tests/`), which feed it the packs no honest server sends
+  (wrong sizes, a delta to a missing base, a bad checksum) and compare it with git, the
   web's highlight.js output reader under hostile input (`web/src/md/hljs.test.ts`), which only
   ever sees highlight.js's own escaped output through the app, and its `splitLines`, which cuts
   that output into a snippet's numbered lines (a multi-line string, comment or template literal

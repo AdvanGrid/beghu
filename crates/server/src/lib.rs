@@ -27,6 +27,7 @@ mod live;
 mod markdown;
 mod media;
 mod ops;
+mod permissions;
 mod pickers;
 mod prefs;
 mod pulls;
@@ -58,7 +59,7 @@ pub use installations::app_jwt;
 /// The GraphQL documents beghu sends GitHub, by operation name. The contract check
 /// (`crates/contract`) sends each to GitHub and to Fake GitHub and diffs the answers' shapes with
 /// Fake GitHub's recorded templates, so a query changed here is checked as it now is.
-pub const GRAPHQL_DOCUMENTS: [(&str, &str); 17] = [
+pub const GRAPHQL_DOCUMENTS: [(&str, &str); 19] = [
     ("ImportIssues", import::shapes::IMPORT_ISSUES),
     ("ImportRelationships", import::shapes::IMPORT_RELATIONSHIPS),
     ("ImportRelatesTo", import::shapes::IMPORT_RELATES_TO),
@@ -76,6 +77,8 @@ pub const GRAPHQL_DOCUMENTS: [(&str, &str); 17] = [
     ("SweepPullIds", reconcile::GRAPHQL[3].1),
     ("MintAttachments", media::MINT_ATTACHMENTS),
     ("BodyHistory", history::QUERY),
+    ("CommitLines", repo_store::LINES_QUERY),
+    ("BlobSizes", repo_store::SIZES_QUERY),
 ];
 
 use axum::Router;
@@ -125,6 +128,8 @@ struct Inner {
     webhooks: webhook::Queue,
     /// The App's JWT and installation tokens, shared by the import and the read-backs.
     installations: Arc<installations::Installations>,
+    /// What each installation grants.
+    permissions: permissions::Permissions,
     /// Each account's import.
     imports: import::Imports,
     /// Writes in flight and lately done.
@@ -240,7 +245,9 @@ impl App {
         };
         let cli_version = cli.as_ref().map_or_else(cli::source_version, |b| b.version);
         let mirrors = Mirrors::new(cfg.mirrors_dir(), cfg.mirrors.clone());
-        let repo_store = repo_store::RepoStore::new(&cfg.repos_dir(), cfg.repo_store.clone());
+        let repo_store = repo_store::RepoStore::new(&cfg)?;
+        let permissions =
+            permissions::Permissions::open(control.clone(), &cfg.github.web_url).await?;
         let analyses = analyses::Store::new(
             &cfg.analyses_dir(),
             cfg.analysis_tools.as_deref(),
@@ -296,6 +303,7 @@ impl App {
             control,
             mirrors,
             repo_store,
+            permissions,
             github,
             keys,
             tokens,
@@ -406,6 +414,10 @@ impl App {
 
     fn installations(&self) -> &installations::Installations {
         &self.0.installations
+    }
+
+    fn permissions(&self) -> &permissions::Permissions {
+        &self.0.permissions
     }
 
     fn imports(&self) -> &import::Imports {
@@ -543,6 +555,7 @@ async fn follow_installations(
                 accounts.insert(sender);
             }
         }
+        crate::repo_store::taken(&app, change.removed.clone());
         for repo in change.removed {
             match app
                 .control()

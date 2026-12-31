@@ -1,6 +1,6 @@
 //! The two runs. The read run sends the read side of Fake GitHub's request set (the App's own
-//! calls, REST and GraphQL reads with a read-only installation token, the App's webhook
-//! deliveries, and the user-token half) to busy repos. The write run makes each of beghu's writes
+//! calls, REST, GraphQL and git reads with read-only installation tokens, the App's webhook
+//! deliveries, and the user-token half) to the sandboxes. The write run makes each of beghu's writes
 //! on the sandbox and undoes it in the same run, then checks the sandbox is as it found it.
 
 use crate::check::{Checker, Mode};
@@ -18,11 +18,13 @@ pub struct Setup {
     pub api: String,
     /// GitHub's web origin, for the OAuth error shapes.
     pub web: String,
+    /// Where repos' git is: GitHub's web origin, or a Fake GitHub's own listener.
+    pub git: String,
     /// The App's id and private key (PEM): `beghu-ci` in CI, the dev App by hand, Fake
     /// GitHub's dev App against the fake.
     pub app_id: String,
     pub app_key: String,
-    /// `owner/name`s the read run reads: busy repos with real traffic. The first gets every read.
+    /// `owner/name`s the read run reads. The first gets every read.
     pub repos: Vec<String>,
     /// `owner/name` of the sandbox: the only repo written to, where the drift issue lives.
     pub sandbox: String,
@@ -38,12 +40,13 @@ pub struct Setup {
 }
 
 impl Setup {
-    /// Against the Fake GitHub at `url` (API and web): its dev App, whose key is public; the
+    /// Against the Fake GitHub at `url` (API and web) and `git`: its dev App, whose key is public; the
     /// fixture's `acme/web` and `acme/api` read, `acme/web` the sandbox; and `login` (a fixture
     /// account) signed in through the fake's OAuth with `client`, for the user-token half and
     /// the writes (the fake doesn't model an App writing as itself).
     pub async fn against_fake(
         url: &str,
+        git: &str,
         login: &str,
         client: (&str, &str),
     ) -> Result<Setup, String> {
@@ -56,6 +59,7 @@ impl Setup {
             mode: Mode::Fake,
             api: url.clone(),
             web: url,
+            git: git.trim_end_matches('/').to_owned(),
             app_id: "1000001".into(),
             app_key: include_str!("../../fake-github/src/dev-app-key.pem").into(),
             repos: vec!["acme/web".into(), "acme/api".into()],
@@ -110,7 +114,7 @@ pub fn rfc3339(secs: i64) -> String {
 }
 
 /// How a report names a repo: the sandbox by its name, a repo read by its place in the list.
-/// The busy repos may be private, and the report and the log are public.
+/// The repos may be private, and the report and the log are public.
 pub fn shown(setup: &Setup, full: &str) -> String {
     match setup.repos.iter().position(|r| r == full) {
         _ if full == setup.sandbox => full.to_owned(),
@@ -216,6 +220,18 @@ pub async fn read(setup: &Setup, c: &mut Checker) -> Result<(), String> {
     // The App itself, and whether it has every event the manifest asks for.
     let a = http.get("/app", &app.jwt()?).await?;
     c.answer("app.get", "GET /app", &a);
+    // What each installation grants, as beghu reads it at startup and after a refusal.
+    let all = http
+        .get("/app/installations?per_page=100", &app.jwt()?)
+        .await?;
+    c.answer("app.installations", "GET /app/installations", &all);
+    if let Some(id) = all.body[0]["id"].as_i64() {
+        let one = http
+            .get(&format!("/app/installations/{id}"), &app.jwt()?)
+            .await?;
+        let request = "GET /app/installations/{installation_id}";
+        c.answer("app.installation", request, &one);
+    }
     let has: Vec<&str> = a.body["events"]
         .as_array()
         .into_iter()
@@ -304,6 +320,7 @@ pub async fn read(setup: &Setup, c: &mut Checker) -> Result<(), String> {
     let mut picked = picked;
     picked.repo_node = user_half(&http, c, setup).await?;
     graphql_reads(&http, c, &first, &token, &picked).await?;
+    git_reads(&app, c, &first).await?;
     deliveries(&http, &app, c, setup.deliveries_for).await?;
     Ok(())
 }
@@ -560,6 +577,8 @@ async fn graphql_reads(
                 Some(x) => json!({ "id": x, "after": null }),
                 None => continue,
             },
+            // With git's reads, whose token may read code.
+            "CommitLines" | "BlobSizes" => continue,
             // After ImportComments, from the page it handed back.
             "ImportMoreComments" => continue,
             other => {
@@ -594,6 +613,127 @@ async fn graphql_reads(
             c.graphql("ImportMoreComments", &a);
         }
         None => c.note("no comment page to read on from with ImportMoreComments"),
+    }
+    Ok(())
+}
+
+/// What beghu asks of git (`crates/git-fetch`), of the repo `full`: `info/refs`, its history with no
+/// trees, one commit's trees, and a file by its SHA. Its answers have no shape to compare: each
+/// holds what was asked for, or that's drift. Beside them, what GraphQL says of that commit and file.
+async fn git_reads(app: &App<'_>, c: &mut Checker, full: &str) -> Result<(), String> {
+    use git_fetch::{Fetch, Git, Kind, Limits, Oid, Token, Trees, parse_commit};
+    let installation = app.installation(c, full).await?;
+    // Apart from the other reads: an App without Contents fails this alone.
+    let name = [split(full)?.1];
+    let minted = app.token(c, installation, &name, json!({ "contents": "read" }));
+    let token = match minted.await {
+        Ok(t) => t,
+        Err(e) => {
+            c.failed("git", "a token with contents: read", &e);
+            return Ok(());
+        }
+    };
+    let graphql = async |c: &mut Checker, op: &str, id: Oid| -> Result<(), String> {
+        let docs: BTreeMap<&str, &str> = beghu_server::GRAPHQL_DOCUMENTS.into_iter().collect();
+        let (owner, name) = split(full)?;
+        let vars = json!({ "owner": owner, "name": name, "o0": id.to_string() });
+        let a = app.http.graphql(&token, docs[op], vars).await?;
+        c.graphql(op, &a);
+        Ok(())
+    };
+    let git = Git::new(&app.setup.git, Limits::default()).map_err(|e| e.to_string())?;
+    let auth = Token::installation(&token);
+
+    let warm = git.warm(full, &auth).await;
+    c.git(
+        "git.info_refs",
+        "GET info/refs",
+        warm.map_err(|e| e.to_string()),
+    );
+    let refs = git.refs(full, &auth, &["HEAD".into()]).await;
+    let head = refs.map_err(|e| e.to_string()).and_then(|refs| {
+        let head = refs.iter().find(|r| r.name == "HEAD");
+        head.map(|r| r.id).ok_or_else(|| "no HEAD".to_owned())
+    });
+    let tip = head.as_ref().ok().copied();
+    c.git(
+        "git.ls_refs",
+        "POST git-upload-pack ls-refs",
+        head.map(drop),
+    );
+    let Some(tip) = tip else { return Ok(()) };
+    graphql(c, "CommitLines", tip).await?;
+
+    let get = async |fetch: Fetch| {
+        let mut came = Vec::new();
+        let done = git.fetch(full, &auth, &fetch, |o| came.push(o)).await;
+        done.map(|()| came).map_err(|e| e.to_string())
+    };
+    let history = get(Fetch::history(vec![tip], Vec::new())).await;
+    let history = history.and_then(|came| {
+        let mut commits = BTreeMap::new();
+        for o in &came {
+            if o.kind != Kind::Commit {
+                return Err(format!(
+                    "a {:?}, though only commits were asked for",
+                    o.kind
+                ));
+            }
+            let commit = parse_commit(&o.data).map_err(|e| e.to_string())?;
+            commits.insert(o.id.0, commit.parents);
+        }
+        if !commits.contains_key(&tip.0) {
+            return Err("not the commit asked for".into());
+        }
+        let missing = |p: &Oid| !commits.contains_key(&p.0);
+        match commits.values().flatten().any(missing) {
+            true => Err("a commit's parent is missing".into()),
+            false => Ok(()),
+        }
+    });
+    c.git("git.history", "POST git-upload-pack fetch, tree:0", history);
+
+    let trees = get(Fetch::trees(vec![tip])).await.and_then(|came| {
+        let (mut trees, mut root, mut names) = (Trees::default(), None, Vec::new());
+        for o in came {
+            match o.kind {
+                Kind::Commit if o.id == tip => {
+                    root = Some(parse_commit(&o.data).map_err(|e| e.to_string())?.tree);
+                }
+                Kind::Tree => {
+                    names.push(o.id);
+                    trees.insert(o.id, o.data);
+                }
+                kind => return Err(format!("a {kind:?}, though only trees were asked for")),
+            }
+        }
+        let root = root.ok_or("not the commit asked for")?;
+        if !names.contains(&root) {
+            return Err("the commit's own tree is missing".into());
+        }
+        trees.entries(root).map_err(|e| e.to_string())
+    });
+    let file = trees.as_ref().ok().and_then(|all| {
+        let file = all.iter().find(|e| !e.is_tree() && !e.is_submodule());
+        file.map(|e| e.id)
+    });
+    let request = "POST git-upload-pack fetch, a commit's trees, blob:none";
+    c.git("git.trees", request, trees.map(drop));
+    match file {
+        Some(id) => {
+            let by_sha = get(Fetch::blobs(vec![id])).await;
+            let by_sha = by_sha.and_then(|came| match came.iter().any(|o| o.id == id) {
+                true => Ok(()),
+                false => Err("not the file asked for".into()),
+            });
+            c.git(
+                "git.by_sha",
+                "POST git-upload-pack fetch, a file by its SHA",
+                by_sha,
+            );
+            graphql(c, "BlobSizes", id).await?;
+        }
+        None => c.note("no file at the top of the repo to fetch by its SHA"),
     }
     Ok(())
 }

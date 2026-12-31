@@ -19,8 +19,25 @@ fn fail(msg: &str, code: i32) -> ! {
     std::process::exit(code)
 }
 
+fn main() {
+    share_memory();
+    run();
+}
+
+/// glibc gives nearly every thread a heap of its own, and each keeps what was once freed in it. What
+/// git brings passes through many threads, so a PR's files took several times their size
+/// (`sync.memory.mb`). Four heaps are enough: small pieces come from each thread's own cache, with no
+/// heap's lock.
+fn share_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: it's called before any other thread is there, and only sets a number.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 4);
+    }
+}
+
 #[tokio::main]
-async fn main() {
+async fn run() {
     let port = match std::env::var("PORT") {
         Err(_) => 3000,
         Ok(v) => v

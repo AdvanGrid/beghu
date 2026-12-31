@@ -114,6 +114,14 @@ impl Checker {
         self.answer(&name, &format!("POST /graphql {op}"), a);
     }
 
+    /// What git answered `request` with: as asked, or why not.
+    pub fn git(&mut self, name: &str, request: &str, answered: Result<(), String>) {
+        self.found.checked.insert(name.to_owned());
+        if let Err(why) = answered {
+            self.failed(name, request, &why);
+        }
+    }
+
     /// A call that got no answer at all, or none the run could go on with.
     pub fn failed(&mut self, name: &str, request: &str, why: &str) {
         self.found.drift.push(Drift {

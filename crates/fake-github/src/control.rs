@@ -61,6 +61,14 @@
 //! - `PUT /permissions {login, repo, role}`: an admin gives the account `role` on the repo
 //!   (`read` … `admin`), or with `role: null` removes its access, as removing a collaborator or
 //!   a team does. The repo then drops out of what the account's token sees.
+//! - `PUT /grants {login?, withhold?, pending?, grant?}`: lists of permissions the App's
+//!   installation on `login` loses with no word from GitHub (`withhold`), hasn't approved yet
+//!   (`pending`: the App asks for them), or approves (`grant`: GitHub sends `installation`
+//!   `new_permissions_accepted`). With no `login`, what the App itself asks for: what it drops is
+//!   gone from every installation at once, what it adds is pending on each (`grants.rs`).
+//! - `PUT /git {refuse?, goaway?}`: git refuses the next `refuse` streams (`REFUSED_STREAM`), or
+//!   ends every open connection (`GOAWAY`). Its delays and failures are the fault rules', under
+//!   `/*/*/git-upload-pack` (`git.rs`).
 //! - `PUT /setup-url {url}`: the App's setup URL, where the install page sends the browser
 //!   (`null`: nowhere).
 //! - `POST /uninstall {login}`: the user uninstalls the App from their own account, as in their
@@ -82,6 +90,9 @@
 //!
 //!   With `force`, one new history replaces the PR's (from `base_sha`, given one it holds).
 //!   GitHub sends `pull_request` `synchronize`, with the pusher as its `sender` (`pulls.rs`).
+//!   The branch's own `push` comes before it.
+//! - `POST /push {repo, branch, changes?, commits?, force?, login?, at?}`: a push to a branch PRs go
+//!   to, which GitHub tells with a `push` alone. With `force` it replaces the branch's last commit.
 //! - `GET /prs`: the state PRs: `[{repo, number, title, base}]`.
 //! - `at` on `/edit` and `/push` (Unix seconds) is when the outside change happened, for a
 //!   fixture that dates its changes (the recorded PR's moves between versions, dated as the
@@ -126,6 +137,8 @@ pub(crate) fn router() -> Router<Fake> {
         .route("/quota", put(quota))
         .route("/revoke", post(revoke))
         .route("/permissions", put(permissions))
+        .route("/grants", put(grants))
+        .route("/git", put(git))
         .route("/setup-url", put(setup_url))
         .route("/uninstall", post(uninstall))
         .route("/suspend", post(suspend))
@@ -161,21 +174,36 @@ pub(crate) fn bad_request(msg: impl Into<String>) -> Response {
         .into_response()
 }
 
+/// To a branch PRs go to, or to a PR's own.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Pushed {
+    Branch(crate::pulls::BranchPush),
+    Pull(Box<crate::pulls::Push>),
+}
+
 /// `POST /push`.
-async fn push(State(fake): State<Fake>, axum::Json(p): axum::Json<crate::pulls::Push>) -> Response {
-    let at = p.at.unwrap_or_else(|| fake.now());
+async fn push(State(fake): State<Fake>, axum::Json(p): axum::Json<Pushed>) -> Response {
+    let at = match &p {
+        Pushed::Branch(p) => p.at,
+        Pushed::Pull(p) => p.at,
+    };
+    let at = at.unwrap_or_else(|| fake.now());
     let code = fake.state().code.clone();
-    let pushed = fake
-        .state()
-        .truth
-        .write(move |tx| match crate::pulls::push(tx, &code, &p, at) {
+    let pushed = fake.state().truth.write(move |tx| {
+        let done = match &p {
+            Pushed::Branch(p) => crate::pulls::push_branch(tx, &code, p, at),
+            Pushed::Pull(p) => crate::pulls::push(tx, &code, p, at),
+        };
+        match done {
             Err(Refused::Sql(e)) => Err(e),
             Err(Refused::Because(why)) => Ok(Err(why)),
             Ok(done) => Ok(Ok(done)),
-        });
+        }
+    });
     match pushed.await {
-        Ok(Ok((answer, delivery))) => {
-            fake.state().webhooks.send(vec![delivery]);
+        Ok(Ok((answer, deliveries))) => {
+            fake.state().webhooks.send(deliveries);
             axum::Json(answer).into_response()
         }
         Ok(Err(why)) => bad_request(why),
@@ -225,6 +253,7 @@ async fn state(State(fake): State<Fake>) -> Response {
         "installation_tokens": fake.state().app_tokens.minted(),
         "clock": { "offset": fake.clock_offset() },
         "quota": fake.state().quotas.snapshot(),
+        "git": { "refusing": fake.state().git.refusing() },
         "calls": fake.state().calls.snapshot(),
         "not_modified": fake.state().not_modified.load(std::sync::atomic::Ordering::Relaxed),
         "feeds": fake.state().feeds.snapshot(),
@@ -374,6 +403,7 @@ async fn clear(State(fake): State<Fake>, body: axum::body::Bytes) -> Response {
         None => {
             fake.state().faults.clear();
             fake.state().webhooks.clear();
+            fake.state().git.clear();
         }
     }
     ok()
@@ -405,6 +435,22 @@ async fn webhook_target(
         return bad_request("url must be an http(s) URL");
     }
     fake.state().webhooks.set_target(r.url);
+    ok()
+}
+
+async fn grants(
+    State(fake): State<Fake>,
+    axum::Json(r): axum::Json<crate::grants::Change>,
+) -> Response {
+    match crate::app::grant(&fake, r).await {
+        Ok(Ok(())) => ok(),
+        Ok(Err(why)) => bad_request(why),
+        Err(e) => api::internal(e),
+    }
+}
+
+async fn git(State(fake): State<Fake>, axum::Json(r): axum::Json<crate::git::Change>) -> Response {
+    crate::git::change(&fake, &r);
     ok()
 }
 
@@ -579,6 +625,7 @@ async fn reset(State(fake): State<Fake>) -> Response {
         Ok(Ok(())) => {
             fake.state().faults.clear();
             fake.state().webhooks.clear();
+            fake.state().git.clear();
             fake.state().webhooks.clear_log();
             fake.state().refreshes.clear();
             fake.state().graphql.clear();
