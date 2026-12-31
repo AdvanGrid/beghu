@@ -14,7 +14,7 @@
 //! `<cache>` has them, and prints the directory they're in (`pristine.rs`).
 //!
 //! `fake-github pull-disk --db <repo store> --number <n> --dir <scratch file>` prints how many
-//! bytes PR `n` takes in that store, for the perf gates.
+//! bytes PR `n` takes in that store, and `whole` after it if the PR is kept whole, for the perf gates.
 //!
 //! Lifetimes take a number of seconds or a suffix: `30s`, `5m`, `8h`, `184d`.
 
@@ -107,7 +107,7 @@ async fn main() {
             fail("pull-disk needs --db, --number and --dir")
         };
         match repo_db::pull_disk(db, number, scratch) {
-            Ok(bytes) => println!("{bytes}"),
+            Ok((bytes, whole)) => println!("{bytes}{}", if whole { " whole" } else { "" }),
             Err(e) => {
                 eprintln!("can't measure {}: {e}", db.display());
                 std::process::exit(1)

@@ -157,8 +157,9 @@ fn vacuum(conn: &Connection) -> rusqlite::Result<()> {
 
 /// How many bytes PR `number` takes in the store at `path`: what's used less of a copy's pages
 /// without it and what of its code no other PR needs, with the files beside it (the perf gates on
-/// disk per PR). The repo's history isn't the PR's. `scratch` is where the copy goes, which is removed.
-pub fn pull_disk(path: &Path, number: i64, scratch: &Path) -> rusqlite::Result<u64> {
+/// disk per PR), and whether the PR is kept whole. The repo's history isn't the PR's. `scratch` is
+/// where the copy goes, which is removed.
+pub fn pull_disk(path: &Path, number: i64, scratch: &Path) -> rusqlite::Result<(u64, bool)> {
     let used = |c: &Connection| -> rusqlite::Result<i64> {
         c.query_row("SELECT sum(pgsize - unused) FROM dbstat", [], |r| r.get(0))
     };
@@ -168,6 +169,7 @@ pub fn pull_disk(path: &Path, number: i64, scratch: &Path) -> rusqlite::Result<u
         let c = Connection::open(scratch)?;
         c.pragma_update(None, "foreign_keys", true)?;
         let with = used(&c)?;
+        let whole = q::pull_code(&c, number)?.is_some_and(|p| p.level == 2);
         code::drop_pull(&c, number, 0)?;
         let mut outside = 0;
         for b in q::blobs_unused(&c, 0)? {
@@ -175,7 +177,7 @@ pub fn pull_disk(path: &Path, number: i64, scratch: &Path) -> rusqlite::Result<u
             q::drop_blob(&c, &b.sha)?;
         }
         c.execute_batch("VACUUM")?;
-        Ok((with - used(&c)?).max(0) as u64 + outside as u64)
+        Ok(((with - used(&c)?).max(0) as u64 + outside as u64, whole))
     })();
     let _ = std::fs::remove_file(scratch);
     measured
