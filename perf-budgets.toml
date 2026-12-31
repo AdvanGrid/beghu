@@ -392,9 +392,9 @@ reason = "Recalibrated +5% from 93.62 KB for the owner's feedback round on the p
 
 [gates."browser.pr-panel.kb"]
 max = 14.4
-measured = 13.68
+measured = 13.73
 target = 20
-reason = "Recalibrated +5% for swiping between the tabs on a page (#261, web/src/pull/swipe.ts and what draws the tab beside), from 11.93. TO CALIBRATE FROM CI. What a PR's panel adds to an issue's, gzip as served: src/Pull.tsx's chunk, its tabs in src/pull/ included, and later the merge controls (#245). The Analyse chunk and the key names, which the PR view loads too, are counted in browser.pr-view.kb."
+reason = "Recalibrated +5% for swiping between the tabs on a page (#261, web/src/pull/swipe.ts and what draws the tab beside), from 11.93. What a PR's panel adds to an issue's, gzip as served: src/Pull.tsx's chunk, its tabs in src/pull/ included, and later the merge controls (#245). The Analyse chunk and the key names, which the PR view loads too, are counted in browser.pr-view.kb."
 
 [gates."browser.pr-brief.ms"]
 max = 41.1
@@ -424,21 +424,20 @@ reason = "Reads of the PR sent for that: its commits, exact."
 max = 18.9
 measured = 16.4
 target = 50
-reason = "A key to a PR's tab whose data is in the page, to the frame that shows it: the slowest of five switches between Files (332 files' folders), Brief and Commits, on PR 191."
+reason = "A key to a PR's tab whose data is in the page, to the frame that shows it: the slowest of five switches between Files (332 files' folders), Brief and Commits, on PR 191. Set from the slowest of #260's CI runs (16.4 ms), after a first 18.1 from two of them."
 
 # Pages (#261), at a phone's size (perf/harness/src/browser.ts, `pageProbe` and `swipeProbe`).
-# TO CALIBRATE FROM CI: measured on the dev host at a load of 45 to 60, where the gates CI has set
-# measure 3 to 5 times their limits. Until then each limit is its target.
+# From CI: the slower of two runs, +15% (#245); the long tasks are exact.
 
 [gates."browser.page-open.ms"]
-max = 100
-measured = 197.7
+max = 52.3
+measured = 45.5
 target = 100
 reason = "A click on an issue's row in a 390 px window to the frame with its page: its detail and first comments, nothing of it preloaded, a warm app."
 
 [gates."browser.pr-swipe.long-tasks"]
 max = 0
-measured = 1
+measured = 0
 target = 0
 reason = "Long tasks (over 50 ms) while a finger moves across PR 191's tabs, from its Brief to each after it, each drawn for the first time as it comes in; none counted once the finger lifts."
 
