@@ -98,7 +98,7 @@ export async function contract(args: string[]): Promise<void> {
   if (fake) {
     const r = running();
     if (!r || r.state?.mode !== "fixture") fail("--fake checks against the running stack's Fake GitHub: ./dev-ctl start first");
-    pass.push("--fake", urls().fake);
+    pass.push("--fake", urls().fake, "--fake-git", urls().git);
   } else {
     const app = readDevApp();
     if (!app) fail("no dev App set up yet: run ./dev-ctl github setup, or pass --fake");

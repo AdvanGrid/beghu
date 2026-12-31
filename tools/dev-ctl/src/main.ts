@@ -136,9 +136,16 @@ Commands:
                               can be in, each titled with its state.
   fake push REPO#N [--files K] [--force] [--as USER]
                               Someone pushes a commit to the PR that changes K of its files
-                              (default 1), made with git on the fixture's real code:
-                              pull_request synchronize follows. --force replaces the PR's
+                              (default 1), made with git on the fixture's real code: push and
+                              pull_request synchronize follow. --force replaces the PR's
                               commits with one new history.
+  fake push REPO --branch B [--commits N] [--force] [--as USER]
+                              Someone pushes N commits (default 1) to branch B, which PRs may
+                              go to: push follows. --force replaces its last commit.
+  fake git latency MS | fake git fail N | fake git refuse N
+                              GitHub's git: every read of code MS slower (0 for none), the
+                              next N failing (502), or the next N requests refused before
+                              they're looked at (HTTP/2's REFUSED_STREAM).
   fake upload image|video [--width W] [--height H] [--as USER]
                               Upload an attachment as GitHub's editor would (an image is a
                               PNG of that size, 640 × 360 by default; a video a short WebM)
@@ -164,6 +171,14 @@ Commands:
                               access). GitHub sends beghu no webhook: beghu learns it at its
                               next re-read (every 15 min while USER has a tab open, or at
                               once when GitHub refuses one of USER's writes).
+  fake permission OWNER withhold|grant|pending PERMISSION…
+                              What OWNER's installation grants the App, by GitHub's names
+                              (contents, checks, merge_queues). withhold takes each away, and
+                              GitHub sends no webhook: beghu notices when it's next refused,
+                              within half a minute for contents. grant is the owner's
+                              approval (installation new_permissions_accepted follows).
+                              pending: the App asks for it and the owner hasn't approved.
+                              With OWNER "app", withhold is the App itself not asking.
   fake archive REPO | fake unarchive REPO
                               An admin archives REPO, or unarchives it (repository
                               archived/unarchived).
@@ -257,8 +272,8 @@ two repos), newcomer (no installation: signing in leads to installing the App on
 newcomer/notes, then picking repos). Pristine mirrors exist for tomsj and ilze-k; octo-ext
 picks its repos and imports them on its first sign-in.
 
-URLs: app ${URLS.app}, server ${URLS.server}, fake ${URLS.fake} (control ${URLS.control}).
-Ports: DEV_APP_PORT, DEV_SERVER_PORT, DEV_FAKE_PORT, DEV_FAKE_CONTROL_PORT.
+URLs: app ${URLS.app}, server ${URLS.server}, fake ${URLS.fake} (git ${URLS.git}, control ${URLS.control}).
+Ports: DEV_APP_PORT, DEV_SERVER_PORT, DEV_FAKE_PORT, DEV_FAKE_GIT_PORT, DEV_FAKE_CONTROL_PORT.
 
 Files: ${rel(LOG)} (the log, reset on each start), ${rel(DATA)} (control DB, mirrors, repo
 stores, the fake's truth).
@@ -404,14 +419,15 @@ async function stop(): Promise<boolean> {
 // ---------------------------------------------------------------------------------------------
 // status
 
-function describeFaults(f: FakeState["faults"], w?: FakeState["webhooks"]["faults"], q?: FakeState["quota"]): string[] {
+function describeFaults({ faults: f, webhooks: { faults: w }, quota: q, git }: FakeState): string[] {
   const lines: string[] = [];
   if (f.down) lines.push("down: GitHub unreachable");
-  if (q && q.cap !== null) lines.push(`quota: at most ${q.cap} calls left`);
-  if (w?.drop) lines.push(`webhooks: drop the next ${w.drop}${w.drop_only ? ` ${w.drop_only}` : ""}`);
-  if (w?.duplicate) lines.push(`webhooks: send the next ${w.duplicate} twice`);
-  if (w?.reorder) lines.push(`webhooks: reorder the next ${w.reorder}`);
-  if (w?.delay_ms) lines.push(`webhooks: +${w.delay_ms} ms`);
+  if (git.refusing) lines.push(`git: refuse the next ${git.refusing}`);
+  if (q.cap !== null) lines.push(`quota: at most ${q.cap} calls left`);
+  if (w.drop) lines.push(`webhooks: drop the next ${w.drop}${w.drop_only ? ` ${w.drop_only}` : ""}`);
+  if (w.duplicate) lines.push(`webhooks: send the next ${w.duplicate} twice`);
+  if (w.reorder) lines.push(`webhooks: reorder the next ${w.reorder}`);
+  if (w.delay_ms) lines.push(`webhooks: +${w.delay_ms} ms`);
   for (const l of f.latency) lines.push(`latency ${l.endpoint}: ${l.ms} ms${l.remaining === undefined ? "" : `, next ${l.remaining}`}`);
   for (const r of f.fail) {
     const ra = r.retry_after === null ? "" : `, retry-after ${r.retry_after}s`;
@@ -459,7 +475,7 @@ async function status(args: string[], extra: Record<string, unknown> = {}): Prom
     webhooks: fake?.webhooks ?? null,
   };
   const word = (b: boolean) => (b ? "up" : "DOWN");
-  const faults = fake ? describeFaults(fake.faults, fake.webhooks.faults, fake.quota) : [];
+  const faults = fake ? describeFaults(fake) : [];
   if (s?.mode === "github") {
     const dev = readDevApp();
     const text = [
@@ -477,7 +493,7 @@ async function status(args: string[], extra: Record<string, unknown> = {}): Prom
     ...(s?.error ? [`  ${s.error}`] : []),
     `  app     ${urls().app}  ${word(app)}`,
     `  server  ${urls().server}  ${word(server)}  (build ${data.build}${data.build === "dev" ? "" : ", serving the app"})`,
-    `  fake    ${urls().fake}  ${word(fakeUp)}  (control ${urls().control})`,
+    `  fake    ${urls().fake}  ${word(fakeUp)}  (git ${urls().git}, control ${urls().control})`,
     `signed in to the fake: ${fake ? fake.signed_in.join(", ") || "nobody" : "unknown (fake down)"}`,
     `fault rules:${fake ? (faults.length ? "" : " none") : " unknown (fake down)"}`,
     ...faults.map((l) => `  ${l}`),
@@ -769,6 +785,8 @@ async function fake(args: string[]): Promise<void> {
       "--only",
       "--base",
       "--files",
+      "--branch",
+      "--commits",
     ],
     ["--close", "--reopen", "--delete", "--lock", "--unlock", "--force"],
   );
@@ -776,7 +794,7 @@ async function fake(args: string[]): Promise<void> {
   switch (sub) {
     case "state": {
       const s = await needFake();
-      const faults = describeFaults(s.faults, s.webhooks.faults, s.quota);
+      const faults = describeFaults(s);
       print(
         json,
         s,
@@ -847,6 +865,16 @@ async function fake(args: string[]): Promise<void> {
       return print(json, prs, prs.map((p) => `${p.repo}#${p.number}  ${p.title}`).join("\n"));
     }
     case "push": {
+      const branch = opts["--branch"];
+      if (branch !== undefined) {
+        const [repo] = pos;
+        const commits = opts["--commits"] === undefined ? undefined : Number(opts["--commits"]);
+        if (!repo || pos.length !== 1 || repo.includes("#") || (commits !== undefined && !(Number.isInteger(commits) && commits >= 1))) {
+          throw new Usage("usage: ./dev-ctl fake push REPO --branch B [--commits N] [--force] [--as USER]");
+        }
+        const out = (await control("POST", "/push", { repo, branch, commits, force: set.has("--force"), login: opts["--as"] })) as { head: string };
+        return print(json, out, `${repo}'s ${branch} is at ${out.head.slice(0, 7)}: its webhook is on the way`);
+      }
       const m = pos.length === 1 ? /^([\w.\/-]+)#(\d+)$/.exec(pos[0]!) : null;
       if (!m) throw new Usage("usage: ./dev-ctl fake push REPO#N [--files K] [--force] [--as USER]");
       const touch = opts["--files"] === undefined ? undefined : Number(opts["--files"]);
@@ -909,6 +937,37 @@ async function fake(args: string[]): Promise<void> {
       }
       await control("PUT", "/permissions", { login: user, repo, role: role === "none" ? null : role });
       return done(role === "none" ? `${user} has no access to ${repo}` : `${user} has ${role} on ${repo}`);
+    }
+    case "permission": {
+      const [owner, what, ...permissions] = pos;
+      const known = ["withhold", "grant", "pending"];
+      const app = owner === "app";
+      if (!owner || !what || !known.includes(what) || !permissions.length || (app && what !== "withhold")) {
+        throw new Usage("usage: ./dev-ctl fake permission OWNER withhold|grant|pending PERMISSION…, or fake permission app withhold PERMISSION…");
+      }
+      await control("PUT", "/grants", { login: app ? undefined : owner, [what]: permissions });
+      const names = permissions.join(", ");
+      return done(
+        {
+          withhold: app ? `the App doesn't ask for ${names} any more` : `${owner} doesn't grant ${names} any more (no webhook)`,
+          grant: `${owner} approved ${names}: its webhook is on the way`,
+          pending: `the App asks for ${names}, and ${owner} hasn't approved`,
+        }[what]!,
+      );
+    }
+    case "git": {
+      const [what, n] = pos;
+      const num = Number(n);
+      if (!what || !["latency", "fail", "refuse"].includes(what) || n === undefined || !Number.isInteger(num) || num < (what === "latency" ? 0 : 1)) {
+        throw new Usage("usage: ./dev-ctl fake git latency MS, fake git fail N, or fake git refuse N");
+      }
+      const endpoint = "/*/*/git-upload-pack";
+      if (what === "refuse") await control("PUT", "/git", { refuse: num });
+      else if (what === "fail") await control("POST", "/faults/fail", { endpoint, status: 502, count: num });
+      else await control("POST", "/faults/latency", { endpoint, ms: num });
+      return done(
+        what === "latency" ? (num ? `git: +${num} ms` : "git: no extra delay") : `git: the next ${num} ${what === "fail" ? "fail with 502" : "refused"}`,
+      );
     }
     case "archive":
     case "unarchive": {
@@ -1125,6 +1184,7 @@ async function reset(args: string[]): Promise<void> {
         DEV_SERVER_PORT: port(was.server),
         DEV_FAKE_PORT: port(was.fake),
         DEV_FAKE_CONTROL_PORT: port(was.control),
+        DEV_FAKE_GIT_PORT: port(was.git),
       }
     : {};
   if (r) await startStack(scale, json, env, { done });

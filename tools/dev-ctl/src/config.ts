@@ -57,6 +57,7 @@ export const PORTS = {
   server: port("DEV_SERVER_PORT", 3000),
   fake: port("DEV_FAKE_PORT", 3100),
   control: port("DEV_FAKE_CONTROL_PORT", 3101),
+  git: port("DEV_FAKE_GIT_PORT", 3103),
 };
 
 export const URLS = {
@@ -64,6 +65,8 @@ export const URLS = {
   server: `http://localhost:${PORTS.server}`,
   fake: `http://127.0.0.1:${PORTS.fake}`,
   control: `http://127.0.0.1:${PORTS.control}`,
+  /** Fake GitHub's git: HTTP/2 only, so it has a port of its own. */
+  git: `http://127.0.0.1:${PORTS.git}`,
 };
 
 /** The OAuth client the dev server uses with the fake. */
@@ -215,6 +218,8 @@ export interface FakeState {
   clock: { offset: number };
   /** The rate-limit fault: every token reads as at most `cap` calls left (`null`: none). */
   quota: { cap: number | null };
+  /** The next git requests refused before they're looked at (`REFUSED_STREAM`). */
+  git: { refusing: number };
   /** Where the install page sends the browser afterwards. */
   setup_url: string | null;
 }
