@@ -11,6 +11,9 @@
 // opened for the first time, each with the requests it waited for, and a switch between tabs it
 // has loaded.
 //
+// Pages (#261), at a phone's size: a click on an issue's row to its page, and a finger across each
+// of a PR's tabs, with the long tasks while it moves.
+//
 // The PR view's canvas (#182), on the tiled analyses (#2627's shape at 1×, and 3×; uploaded on
 // the first sample that needs them, unless the stack has them): a cold navigation to the frame
 // with the top-level drawing, and the round trips chained before it; from the PR panel's link in
@@ -27,6 +30,8 @@ import type { Probe, Sample } from "./suite.ts";
 import { sleep } from "./stats.ts";
 
 const VIEWPORT = { width: 1280, height: 800 };
+/** Where an issue and a PR are pages (web/src/tokens.stylex.ts, `media.pages`). */
+const PHONE = { width: 390, height: 844 };
 /** How long a page goes without an API request before its load or action counts as done. */
 const QUIET_MS = 1000;
 
@@ -607,7 +612,7 @@ export async function browserProbes(c: BrowserCtx): Promise<Probe[]> {
     },
   });
 
-  probes.push(prPanelProbe(c), ...prViewProbes(c));
+  probes.push(prPanelProbe(c), pageProbe(c), swipeProbe(c), ...prViewProbes(c));
   return probes;
 }
 
@@ -670,6 +675,84 @@ function prPanelProbe(c: BrowserCtx): Probe {
         };
       } finally {
         await page.close();
+      }
+    },
+  };
+}
+
+/** A page (#261) opening over the list: a click on an issue's row to the frame with its page. */
+function pageProbe(c: BrowserCtx): Probe {
+  let n = 0;
+  return {
+    name: "browser.page-open",
+    gates: ["browser.page-open.ms"],
+    async sample(): Promise<Sample> {
+      const top = await expected(c.session);
+      const page = await c.warm.newPage();
+      try {
+        await page.setViewportSize(PHONE);
+        await page.goto(c.list);
+        await page.evaluate((k) => window.__perf.arm(k), { kind: "rows", ids: top.ids.slice(0, 10) } as Check);
+        await outcome(page);
+        const row = top.rows.slice(0, 10).filter((r) => r.kind === "issue")[n++ % 3]!;
+        const box = (await page.locator(`[data-perf="row"][data-id="${row.id}"]`).boundingBox())!;
+        // On the row's title: its number copies itself.
+        const r = await act(page, { kind: "detail", id: row.id, comments: Math.min(row.comments, 30) }, async () => {
+          await page.mouse.move(box.x + 80, box.y + 12, { steps: 1 });
+          await page.mouse.down();
+          await page.mouse.up();
+        });
+        return { values: { "browser.page-open.ms": r.ms } };
+      } finally {
+        await page.close();
+      }
+    },
+  };
+}
+
+/**
+ * A finger across a PR's tabs (#261), on PR 191's real commits: from its Brief to each tab after
+ * it, each drawn for the first time as the finger brings it in. The long tasks (over 50 ms) are
+ * those from the finger's first move until it has rested, before it lifts. A build without pages
+ * (main, when this tree is compared with it) goes unmeasured.
+ */
+function swipeProbe(c: BrowserCtx): Probe {
+  const { repo, large } = STATE_PRS;
+  return {
+    name: "browser.pr-swipe",
+    gates: ["browser.pr-swipe.long-tasks"],
+    async sample(): Promise<Sample> {
+      const ctx = await c.browser.newContext({ viewport: PHONE, isMobile: true, hasTouch: true, baseURL: c.stack.url, storageState: c.state });
+      try {
+        await ctx.addInitScript(probe, null);
+        const page = await ctx.newPage();
+        const api = watchApi(page);
+        await page.goto(`/${repo}/pull/${large}`);
+        await page.locator('[data-perf="pull-tab"][data-tab="brief"]').waitFor({ timeout: 60_000 });
+        if ((await page.locator('[data-perf="page"]').count()) === 0) return { values: {} };
+        await quiet(api);
+        const cdp = await ctx.newCDPSession(page);
+        const touch = (type: "touchStart" | "touchMove" | "touchEnd", x?: number) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: 600 }] });
+        const long: string[] = [];
+        for (const tab of ["files", "checks", "commits", "discussion"]) {
+          await touch("touchStart", 350);
+          await page.evaluate(() => window.__perf.startFrames());
+          for (let x = 340; x >= 100; x -= 10) {
+            await touch("touchMove", x);
+            await sleep(16);
+          }
+          await page.locator(`[data-perf="pull-beside"][data-tab="${tab}"]`).waitFor();
+          await sleep(200);
+          const f = await page.evaluate(() => window.__perf.stopFrames());
+          long.push(...f.longTasks.map((d) => `to ${tab}: ${Math.round(d)} ms`));
+          await touch("touchEnd");
+          await page.locator(`[data-perf="pull-tab"][data-tab="${tab}"][aria-selected="true"]`).waitFor();
+          await page.locator('[data-perf="pull-beside"]').waitFor({ state: "detached" });
+          await quiet(api, 500);
+        }
+        return { values: { "browser.pr-swipe.long-tasks": long.length }, evidence: { "browser.pr-swipe.long-tasks": long } };
+      } finally {
+        await ctx.close();
       }
     },
   };
