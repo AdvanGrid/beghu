@@ -20,6 +20,7 @@ control-db = { workspace = true }
 dbrt = { workspace = true }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false }
+git-fetch = { workspace = true }
 # The rendered-Markdown cache's LRU order: already in the build through rusqlite.
 hashlink = "0.12"
 hkdf = "0.12"

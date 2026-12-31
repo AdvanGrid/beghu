@@ -3,9 +3,14 @@
   "public": false,
   "request_oauth_on_install": false,
   "default_permissions": {
+    "actions": "write",
+    "checks": "read",
+    "contents": "write",
     "issues": "write",
-    "pull_requests": "read",
-    "metadata": "read"
+    "merge_queues": "read",
+    "metadata": "read",
+    "pull_requests": "write",
+    "statuses": "read"
   },
   "default_events": [
     "issues",
@@ -17,6 +22,12 @@
     "sub_issues",
     "issue_dependencies",
     "issue_relates_to",
-    "repository"
+    "repository",
+    "check_run",
+    "check_suite",
+    "status",
+    "workflow_job",
+    "merge_group",
+    "push"
   ]
 }

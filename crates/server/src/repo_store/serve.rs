@@ -11,6 +11,10 @@
 //! sent in. A new list has a new address, and an old one is a `404`, which tells the tab to read the
 //! detail again.
 //!
+//! What came with Contents goes out only while the installation grants it: commits listed from the
+//! history and how far behind its base branch a PR is. The section says what's missing, and that the
+//! PR's code is being read for the first time.
+//!
 //! - `POST /api/{owner}/{repo}/pulls/{n}/select`: someone looks at the PR now. Its reads go first,
 //!   and GitHub's head is compared with the one read. Nothing on screen waits for it: `204` before
 //!   GitHub is asked anything. It takes the same access as reading the store does.
@@ -23,6 +27,7 @@ use crate::analyses::runs::pr_number;
 use crate::auth::Session;
 use crate::error::ApiError;
 use crate::live::Push;
+use crate::permissions::MissingPermission;
 use axum::Json;
 use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -35,7 +40,7 @@ use ts_rs::TS;
 const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 /// The version of [`PullCommits`]'s form: part of the list's address, so one in an older form is
 /// never served from a cache. (A file list's is [`RULES`].)
-const COMMITS_FORM: u32 = 1;
+const COMMITS_FORM: u32 = 2;
 /// How many commits the Brief shows, and how much of each one's title.
 const LAST_COMMITS: i64 = 3;
 const TITLE_MAX: usize = 200;
@@ -52,8 +57,22 @@ pub struct PullSection {
     pub commits: i64,
     /// Names the file list.
     pub digest: String,
-    /// Names the commits' list.
-    pub commits_digest: String,
+    /// Names the commits' list; left out until there's one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub commits_digest: Option<String>,
+    /// How many commits its base branch has that it doesn't, for an open PR whose code is read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub behind: Option<i64>,
+    /// `true` while its code is read for the first time.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub reading: bool,
+    /// Why beghu can't read its code, if it can't.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing: Option<MissingPermission>,
     /// The five folders with the most changed lines, most first: ranked as the file list is.
     pub busiest: Vec<PullBusyFolder>,
     /// The last three commits, newest first.
@@ -74,6 +93,19 @@ pub struct PullLastCommit {
     pub author: PullCommitAuthor,
     /// When it was authored (Unix seconds).
     pub at: i64,
+    #[serde(flatten)]
+    pub lines: CommitLines,
+}
+
+/// How many lines a commit changes, once beghu knows (GitHub says so only with Contents).
+#[derive(Serialize, TS)]
+pub struct CommitLines {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub additions: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub deletions: Option<i64>,
 }
 
 impl PullLastCommit {
@@ -87,6 +119,10 @@ impl PullLastCommit {
                 login: c.author_login,
             },
             at: c.authored_at,
+            lines: CommitLines {
+                additions: c.additions,
+                deletions: c.deletions,
+            },
         }
     }
 }
@@ -103,37 +139,74 @@ pub async fn section(
 ) -> Option<PullSection> {
     let held = app
         .repo_store()
-        .read(app, account, repo, move |c| {
-            let Some(p) = q::pull(c, number)? else {
+        .read(app, account, repo, move |c, code| {
+            let Some(mut p) = q::pull(c, number)? else {
                 return Ok(None);
             };
-            let commits = q::last_commits(c, number, LAST_COMMITS)?;
+            let mut commits = q::last_commits(c, number, LAST_COMMITS)?;
+            if p.from_history.is_some() && !code {
+                // On its way out of the store.
+                (p.commits_head, p.from_history) = (None, None);
+                commits.clear();
+            }
+            let read = match code {
+                true => q::pull_code(c, number)?,
+                false => None,
+            };
             let busiest = match p.busiest.as_deref().and_then(folders::from_kept) {
                 Some(kept) => kept,
                 None => folders::busiest(q::files(c, number)?),
             };
-            Ok(Some((p, busiest, commits)))
+            Ok(Some((p, busiest, commits, read, code)))
         })
         .await;
-    let (p, busiest, commits) = match held {
+    let (p, busiest, commits, read, code) = match held {
         Ok(p) => p.flatten()?,
         Err(e) => {
             eprintln!("repo store: reading PR {number} of repo {repo}: {e}");
             return None;
         }
     };
+    let behind_a_push = head.is_some_and(|h| h != p.head_sha)
+        || base.is_some_and(|b| b != p.base_ref)
+        || p.commits_head.as_ref().is_some_and(|h| *h != p.head_sha);
+    let failed = || {
+        let f = app.repo_store().failing(repo, number);
+        f.is_some_and(|f| f.wait.is_none())
+    };
     Some(PullSection {
-        updating: head.is_some_and(|h| h != p.head_sha) || base.is_some_and(|b| b != p.base_ref),
+        updating: behind_a_push && !(p.commits_head.is_some() && failed()),
+        behind: read
+            .as_ref()
+            .filter(|_| p.closed_at.is_none())
+            .map(|r| r.behind),
+        reading: code && read.is_none() && !failed(),
+        missing: match code {
+            true => None,
+            false => missing(app, account, repo).await,
+        },
+
         head: p.head_sha,
         files: p.file_count,
         additions: p.additions,
         deletions: p.deletions,
-        commits: p.commit_count,
+        commits: p.from_history.unwrap_or(p.commit_count),
         digest: address(&p.files_digest, RULES),
-        commits_digest: address(&p.commits_digest, COMMITS_FORM),
+        commits_digest: p
+            .commits_head
+            .map(|_| address(&p.commits_digest, COMMITS_FORM)),
         busiest,
         last_commits: commits.into_iter().map(PullLastCommit::of).collect(),
     })
+}
+
+/// Why the repo's installation doesn't let beghu read its code, as far as beghu knows.
+async fn missing(app: &App, account: i64, repo: i64) -> Option<MissingPermission> {
+    let row = app.mirrors().read(account, Caller::Request, move |c| {
+        mirror_db::q::repo_installation(c, repo)
+    });
+    let installation = row.await.ok()??.installation_id?;
+    app.permissions().missing(installation, "contents", "read")
 }
 
 /// A list's address: what it holds, and the version of the form it's sent in.
@@ -156,7 +229,8 @@ pub struct PullFiles {
     pub folders: Vec<PullFolder>,
 }
 
-/// The commits of a PR: the newest 250; the detail has the true total.
+/// The commits of a PR: all of them by the repo's history (10,000 at most), or GitHub's own newest
+/// 250; the detail has the true total.
 #[derive(Serialize, TS)]
 #[ts(export)]
 pub struct PullCommits {
@@ -173,6 +247,8 @@ pub struct PullCommit {
     pub author: PullCommitAuthor,
     /// When it was authored (Unix seconds).
     pub at: i64,
+    #[serde(flatten)]
+    pub lines: CommitLines,
 }
 
 #[derive(Serialize, TS)]
@@ -201,7 +277,7 @@ pub async fn files(
     let repo = readable(&app, &s, &owner, &name).await?;
     let files = app
         .repo_store()
-        .read(&app, s.account, repo.id, move |c| {
+        .read(&app, s.account, repo.id, move |c, _| {
             // The list first: if a push is stored between the two, the address is the old list's no
             // more, and nothing wrong is kept for good.
             let files = q::files(c, number)?;
@@ -226,11 +302,13 @@ pub async fn commits(
     let repo = readable(&app, &s, &owner, &name).await?;
     let commits = app
         .repo_store()
-        .read(&app, s.account, repo.id, move |c| {
+        .read(&app, s.account, repo.id, move |c, code| {
             // The list first: if a push is stored between the two, the address is the old list's no
             // more, and nothing wrong is kept for good.
             let commits = q::commits(c, number)?;
-            let at = q::pull(c, number)?.map(|p| address(&p.commits_digest, COMMITS_FORM));
+            let at = q::pull(c, number)?
+                .filter(|p| code || p.from_history.is_none())
+                .map(|p| address(&p.commits_digest, COMMITS_FORM));
             Ok((at.as_deref() == Some(&*digest)).then_some(commits))
         })
         .await?
@@ -247,6 +325,10 @@ pub async fn commits(
                     login: c.author_login,
                 },
                 at: c.authored_at,
+                lines: CommitLines {
+                    additions: c.additions,
+                    deletions: c.deletions,
+                },
             })
             .collect(),
     }))
@@ -299,6 +381,8 @@ pub async fn select(
             eprintln!("repo store: marking PR {number} of repo {id} selected: {e}");
         }
     });
+    // What git brings needn't wait for what the API says, unless there's a push nobody told of.
+    super::code::queue(&app, &target, 0, true);
     store.queue.selected(&app, target);
     Ok(StatusCode::NO_CONTENT)
 }

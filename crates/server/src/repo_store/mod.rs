@@ -2,9 +2,13 @@
 //! with the installation's token, in `repos/<repo id>.db` (`crates/repo-db`), shared by every
 //! account that syncs the repo.
 //!
-//! - **What's in it** (`read.rs`): every open PR's file list, its commits, GitHub's own totals and
-//!   the head they were read at, read when a PR opens, when its head or base branch moves, when
-//!   it closes, and when someone selects it and GitHub's head isn't the one read.
+//! - **What's in it** (`read.rs`): every open PR's file list, GitHub's own totals and the head they
+//!   were read at, read when a PR opens, when its head or base branch moves, when it closes, and
+//!   when someone selects it and GitHub's head isn't the one read.
+//! - **And its code** (`code.rs`, `history.rs`, `lane.rs`), over git, where the installation grants
+//!   Contents (`permissions.rs`): the repo's history, and so each PR's commits; both sides' blobs
+//!   of every file it changes; the files of its first screen, or all of them once it's selected.
+//!   When Contents is withdrawn, all of that goes ([`contents_changed`]).
 //! - **How it's read** (`queue.rs`): a line per installation, a selected PR's reads first; the
 //!   rest, newest-updated PR first, only while more than a fifth of the installation's hour is
 //!   left, and no faster than GitHub's own limits allow (`pace.rs`). Each PR gets five attempts,
@@ -18,26 +22,34 @@
 //!   ([`section`]); the file list and the commits have addresses of their own (`serve.rs`).
 //! - **How long it lives**: a store goes once no active account syncs its repo ([`delete_unused`],
 //!   at startup and daily). A closed PR goes a day after it closed, or after it was last selected
-//!   ([`tend`], hourly and after a close).
+//!   ([`tend`], hourly and after a close). A file no PR here needs any more goes after an hour, a
+//!   PR nobody selected for a week goes back to its first screen, and all stores together stay
+//!   under a ceiling ([`keep_under`]).
 
+mod code;
 mod folders;
 mod generated;
+mod graph;
+mod history;
+mod keep;
+mod lane;
 mod pace;
 mod queue;
 mod read;
 mod serve;
 
+pub(crate) use code::{LINES_QUERY, SIZES_QUERY};
 pub use serve::{PullSection, commits, files, section, select};
 
 use crate::App;
-use crate::config::RepoStoreConfig;
+use crate::config::{Config, RepoStoreConfig};
 use crate::github::Role;
 use crate::live::StreamFetch;
+use keep::{keep_under, prune, tidy_later};
 use mirror_db::Caller;
 pub(crate) use read::{Facts, Target};
 use repo_db::{Connection, QueryResult, RepoStores};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -50,13 +62,37 @@ pub struct RepoStore {
     cfg: RepoStoreConfig,
     queue: queue::Queue,
     pace: pace::Pace,
+    code: code::Code,
     /// The PRs each account last selected, newest last: who hears of a PR's `fetch`.
-    selected: Mutex<HashMap<i64, VecDeque<(i64, i64)>>>,
+    selected: Mutex<Selected>,
     /// The reads GitHub is failing, by PR, as `fetch` last told of them: for a tab that opens, or
     /// selects the PR, after that.
-    failing: Mutex<HashMap<(i64, i64), Failing>>,
+    failing: Mutex<HashMap<(i64, i64, Source), Failing>>,
     /// The `pull` events held back so a PR has at most one a second (`read.rs`).
     told: read::Told,
+    /// The repos with files that go once their hour is over ([`tidy_later`]).
+    tidying: Mutex<HashSet<i64>>,
+    /// When the stores were last held against their ceiling; held while they are.
+    measured: tokio::sync::Mutex<Option<Instant>>,
+}
+
+#[derive(Default)]
+struct Selected {
+    by_account: HashMap<i64, VecDeque<Selection>>,
+    /// Counts every selection.
+    count: u64,
+}
+
+struct Selection {
+    pr: (i64, i64),
+    at: u64,
+}
+
+/// Which of a PR's reads: from GitHub's API, or over git.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Source {
+    Api,
+    Git,
 }
 
 /// A read GitHub is failing: what `fetch` said, and when the next attempt comes.
@@ -91,16 +127,20 @@ fn may_read(synced: bool, role: Option<&str>) -> bool {
 }
 
 impl RepoStore {
-    pub fn new(dir: &Path, cfg: RepoStoreConfig) -> RepoStore {
-        RepoStore {
-            stores: RepoStores::new(dir, cfg.files.clone()),
+    pub fn new(config: &Config) -> Result<RepoStore, String> {
+        let cfg = config.repo_store.clone();
+        Ok(RepoStore {
+            stores: RepoStores::new(config.repos_dir(), cfg.files.clone()),
+            code: code::Code::new(config)?,
             pace: pace::Pace::new(cfg.ahead_per_minute),
             cfg,
             queue: queue::Queue::default(),
             selected: Mutex::default(),
             failing: Mutex::default(),
             told: read::Told::default(),
-        }
+            tidying: Mutex::default(),
+            measured: tokio::sync::Mutex::default(),
+        })
     }
 
     /// `owner/name`, if `account` may read its store ([`may_read`]): what a request that names a
@@ -128,7 +168,8 @@ impl RepoStore {
     }
 
     /// The one way anything read for an account comes out of a store: `f` runs only if it may
-    /// read it ([`may_read`]). `None` otherwise.
+    /// read it ([`may_read`]). `None` otherwise. `f` hears whether the installation grants
+    /// Contents now: if not, nothing that came with it may go out.
     pub async fn read<T, F>(
         &self,
         app: &App,
@@ -138,7 +179,7 @@ impl RepoStore {
     ) -> Result<Option<T>, dbrt::Error>
     where
         T: Send + 'static,
-        F: FnOnce(&Connection) -> QueryResult<T> + Send + 'static,
+        F: FnOnce(&Connection, bool) -> QueryResult<T> + Send + 'static,
     {
         let access = app
             .mirrors()
@@ -146,10 +187,17 @@ impl RepoStore {
                 mirror_db::q::repo_access(c, repo)
             })
             .await?;
-        if !access.is_some_and(|r| may_read(r.synced, r.role.as_deref())) {
+        let Some(r) = access.filter(|r| may_read(r.synced, r.role.as_deref())) else {
             return Ok(None);
-        }
-        self.stores.read(repo, Caller::Request, f).await.map(Some)
+        };
+        let app = app.clone();
+        let read = self.stores.read(repo, Caller::Request, move |c| {
+            let code = r
+                .installation_id
+                .is_some_and(|i| app.permissions().reads_code(i));
+            f(c, code)
+        });
+        read.await.map(Some)
     }
 
     /// The accounts with PR `number` of `repo` selected.
@@ -157,17 +205,28 @@ impl RepoStore {
         self.selected
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .by_account
             .iter()
-            .filter(|(_, prs)| prs.contains(&(repo, number)))
+            .filter(|(_, prs)| prs.iter().any(|s| s.pr == (repo, number)))
             .map(|(account, _)| *account)
             .collect()
     }
 
+    /// Whether PR `number` of `repo` is the one an account selected last: a number that's greater
+    /// the later it did.
+    fn looked_at(&self, repo: i64, number: i64) -> Option<u64> {
+        let selected = self.selected.lock().unwrap_or_else(|e| e.into_inner());
+        let last = selected.by_account.values().filter_map(|prs| prs.back());
+        last.filter(|s| s.pr == (repo, number)).map(|s| s.at).max()
+    }
+
     fn note_selected(&self, account: i64, pr: (i64, i64)) {
         let mut all = self.selected.lock().unwrap_or_else(|e| e.into_inner());
-        let prs = all.entry(account).or_default();
-        prs.retain(|p| *p != pr);
-        prs.push_back(pr);
+        all.count += 1;
+        let at = all.count;
+        let prs = all.by_account.entry(account).or_default();
+        prs.retain(|s| s.pr != pr);
+        prs.push_back(Selection { pr, at });
         if prs.len() > SELECTED {
             prs.pop_front();
         }
@@ -177,19 +236,17 @@ impl RepoStore {
     pub fn failing_for(&self, account: i64) -> Vec<StreamFetch> {
         let selected = self.selected.lock().unwrap_or_else(|e| e.into_inner());
         let failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
-        let prs = selected.get(&account).into_iter().flatten();
-        prs.filter_map(|pr| failing.get(pr))
-            .map(Failing::event)
-            .collect()
+        let prs = selected.by_account.get(&account).into_iter().flatten();
+        prs.filter_map(|s| failing_of(&failing, s.pr)).collect()
     }
 
     /// The PR's failing read, if GitHub is failing one.
     fn failing(&self, repo: i64, number: i64) -> Option<StreamFetch> {
         let failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
-        failing.get(&(repo, number)).map(Failing::event)
+        failing_of(&failing, (repo, number))
     }
 
-    fn set_failing(&self, pr: (i64, i64), now: Option<Failing>) {
+    fn set_failing(&self, pr: (i64, i64, Source), now: Option<Failing>) {
         let mut failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
         match now {
             Some(f) => failing.insert(pr, f),
@@ -215,6 +272,15 @@ impl RepoStore {
     }
 }
 
+/// What GitHub is failing of `pr`: its own read first, which its code waits for.
+fn failing_of(
+    failing: &HashMap<(i64, i64, Source), Failing>,
+    (repo, number): (i64, i64),
+) -> Option<StreamFetch> {
+    let of = |from| failing.get(&(repo, number, from));
+    of(Source::Api).or(of(Source::Git)).map(Failing::event)
+}
+
 /// The jobs: what a repo's store is missing is found at startup, for a store made empty, and
 /// hourly, with the prune.
 pub fn start(app: &App) {
@@ -232,14 +298,19 @@ pub fn start(app: &App) {
         }
     });
     app.spawn(|app| async move {
+        // What may be read of a repo is known first.
+        crate::permissions::start(&app).await;
         loop {
+            app.repo_store().code.histories.rest();
             for repo in synced(&app).await {
                 prune(&app, repo).await;
                 catch_up(&app, repo).await;
             }
+            keep_under(&app).await;
             tokio::time::sleep(app.repo_store().cfg.tend_every).await;
         }
     });
+    app.spawn(keep_warm);
 }
 
 /// The repos an active account syncs.
@@ -295,24 +366,13 @@ pub async fn delete_unused(app: &App) {
     }
 }
 
-/// Deletes the repo's PRs that closed, and were last selected, longer ago than they're kept.
-async fn prune(app: &App, repo: i64) {
-    let s = app.repo_store();
-    let before = crate::now() - s.cfg.closed_kept_for.as_secs() as i64;
-    match s.stores.prune(repo, before).await {
-        Ok(gone) if gone.is_empty() => {}
-        Ok(gone) => eprintln!("repo store: repo {repo}: pruned {} closed PRs", gone.len()),
-        Err(dbrt::Error::Sealed | dbrt::Error::Deleted) => {}
-        Err(e) => eprintln!("repo store: pruning repo {repo}: {e}"),
-    }
-}
-
 /// Queues the reads repo `repo`'s store is missing: every open PR whose head or base branch isn't
 /// the one the store was read at, newest-updated first. A PR that closed meanwhile is marked so.
 /// It goes by the first active mirror that has the whole repo: one still importing it has only
 /// some of its PRs, and says nothing of the rest.
 pub async fn catch_up(app: &App, repo: i64) {
     let s = app.repo_store();
+    follow_contents(app, repo).await;
     if !s.cfg.read_ahead {
         return;
     }
@@ -344,6 +404,8 @@ pub async fn catch_up(app: &App, repo: i64) {
             };
             let open = q::open_pulls(c, repo)?;
             let numbers: HashSet<i64> = open.iter().map(|p| p.number).collect();
+            let updated: HashMap<i64, i64> =
+                open.iter().map(|p| (p.number, p.updated_at)).collect();
             // Newest-updated first, as the query orders them.
             let missing: Vec<(i64, i64)> = open
                 .into_iter()
@@ -366,7 +428,14 @@ pub async fn catch_up(app: &App, repo: i64) {
                     closed.push((h.number, p.closed_at));
                 }
             }
-            Ok(Some((r.owner, r.name, installation, missing, closed)))
+            Ok(Some((
+                r.owner,
+                r.name,
+                installation,
+                missing,
+                closed,
+                updated,
+            )))
         };
         for account in who {
             let held = held.clone();
@@ -380,7 +449,7 @@ pub async fn catch_up(app: &App, repo: i64) {
         }
         Ok(None)
     };
-    let (owner, name, installation, missing, closed) = match gaps.await {
+    let (owner, name, installation, missing, closed, updated) = match gaps.await {
         Ok(Some(found)) => found,
         Ok(None) | Err(dbrt::Error::Sealed | dbrt::Error::Deleted) => return,
         Err(e) => {
@@ -392,7 +461,7 @@ pub async fn catch_up(app: &App, repo: i64) {
         let now = crate::now();
         let marked = s.stores.write(repo, Caller::Sweep, move |tx| {
             for (number, at) in closed {
-                repo_db::q::set_closed(tx, number, Some(at.unwrap_or(now)))?;
+                repo_db::q::set_closed(tx, number, Some(at.unwrap_or(now)), None)?;
             }
             Ok(())
         });
@@ -410,6 +479,158 @@ pub async fn catch_up(app: &App, repo: i64) {
         };
         s.queue.ahead(app, target, updated_at, None);
     }
+    let repo_itself = Target {
+        repo,
+        owner,
+        name,
+        number: 0,
+        installation,
+    };
+    if !app.permissions().reads_code(installation) {
+        return;
+    }
+    let read = s
+        .stores
+        .read(repo, Caller::Sweep, |c| {
+            repo_db::q::open_code(c, code::LINES_OF as i64)
+        })
+        .await;
+    for p in read.unwrap_or_default().into_iter().filter(|p| p.missing) {
+        let target = Target {
+            number: p.number,
+            ..repo_itself.clone()
+        };
+        code::queue(
+            app,
+            &target,
+            updated.get(&p.number).copied().unwrap_or(0),
+            false,
+        );
+    }
+    code::queue_bases(app, &repo_itself);
+}
+
+/// The repo's `owner/name` and installation, as the first active account that syncs it has it.
+async fn repo_target(app: &App, repo: i64) -> Option<Target> {
+    let who = app
+        .control()
+        .read(move |c| control_db::q::fan_out_targets(c, repo))
+        .await;
+    for account in who.ok()? {
+        let found = app
+            .mirrors()
+            .read(account, Caller::Sweep, move |c| {
+                mirror_db::q::repo_installation(c, repo)
+            })
+            .await;
+        if let Ok(Some(r)) = found
+            && let Some(installation) = r.installation_id
+        {
+            return Some(Target {
+                repo,
+                owner: r.owner,
+                name: r.name,
+                number: 0,
+                installation,
+            });
+        }
+    }
+    None
+}
+
+/// Deletes what was read with Contents, if the repo's installation doesn't grant it any more.
+async fn follow_contents(app: &App, repo: i64) {
+    let Some(t) = repo_target(app, repo).await else {
+        return;
+    };
+    let withheld = |app: &App| {
+        app.permissions()
+            .missing(t.installation, "contents", "read")
+            .is_some()
+    };
+    if !withheld(app) {
+        return;
+    }
+    let s = app.repo_store();
+    s.code.histories.forget(repo).await;
+    let most = read::MOST_COMMITS;
+    match s.stores.forget_code(repo, most, read::commits_digest).await {
+        Ok(true) => {
+            eprintln!(
+                "repo store: {}/{}: Contents was withdrawn; its code is deleted",
+                t.owner, t.name
+            );
+        }
+        Ok(false) | Err(dbrt::Error::Sealed | dbrt::Error::Deleted) => {}
+        Err(e) => eprintln!("repo store: deleting repo {repo}'s code: {e}"),
+    }
+}
+
+/// What `installation` grants of Contents changed: its repos' code is read, or deleted.
+pub(crate) fn contents_changed(app: &App, installation: i64) {
+    app.spawn(move |app| async move {
+        for repo in synced(&app).await {
+            let t = repo_target(&app, repo).await;
+            if t.is_some_and(|t| t.installation == installation) {
+                catch_up(&app, repo).await;
+            }
+        }
+    });
+}
+
+/// A push to a branch of `t`'s repo: if a PR goes to it, how far behind it is may have changed.
+pub(crate) async fn pushed(app: &App, t: Target, branch: &str) {
+    let s = app.repo_store();
+    if !s.cfg.read_ahead {
+        return;
+    }
+    let read = s
+        .stores
+        .read(t.repo, Caller::Webhook, |c| repo_db::q::open_code(c, 0))
+        .await;
+    if read.is_ok_and(|open| open.iter().any(|p| p.base_ref == branch)) {
+        code::queue_bases(app, &t);
+    }
+}
+
+/// An account has a new analysis of the PR: its first screen by purpose is read ahead too.
+pub(crate) async fn analysed(app: &App, repo: i64, number: i64) {
+    if let Some(t) = repo_target(app, repo).await {
+        code::queue(app, &Target { number, ..t }, 0, false);
+    }
+}
+
+/// While anyone who syncs a repo of an installation has beghu open, its git answers at once: one
+/// small question every [`RepoStoreConfig::warm_every`] keeps the connection GitHub would close
+/// after 30 seconds.
+async fn keep_warm(app: App) {
+    let s = app.repo_store();
+    loop {
+        tokio::time::sleep(s.cfg.warm_every).await;
+        if let Some(t) = watched(&app).await
+            && let Err(e) = code::warm(&app, &t).await
+        {
+            eprintln!("repo store: keeping git's connection: {e}");
+        }
+    }
+}
+
+/// A repo with Contents that someone with beghu open syncs.
+async fn watched(app: &App) -> Option<Target> {
+    for account in app.hub().live_accounts() {
+        let repos = app
+            .mirrors()
+            .read(account, Caller::Sweep, |c| mirror_db::q::synced_repos(c))
+            .await;
+        for repo in repos.unwrap_or_default() {
+            if let Some(t) = repo_target(app, repo.id).await
+                && app.permissions().reads_code(t.installation)
+            {
+                return Some(t);
+            }
+        }
+    }
+    None
 }
 
 /// A PR read back from GitHub (`pulls.rs`), as every webhook about it has it: its store follows. One that closed gets a last read; a closed one the store

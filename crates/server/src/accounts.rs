@@ -616,7 +616,8 @@ pub async fn follow_lost(app: App, mut rx: tokio::sync::mpsc::UnboundedReceiver<
 /// The accounts' daily check, from startup on: accounts whose refresh token has lapsed lose
 /// access (their tokens wiped; they keep their analyses), dead tokens and sessions past their
 /// expiry are pruned, so are analysis runs ended 30 days ago and their tokens, a lost Read whose
-/// analyses' delete failed is tried again, and accounts unused for `dormant_after` go dormant.
+/// analyses' delete failed is tried again, accounts unused for `dormant_after` go dormant, and
+/// what each installation grants is read again (the start reads it on its own).
 pub async fn daily(app: App) {
     loop {
         check(&app).await;
@@ -626,6 +627,7 @@ pub async fn daily(app: App) {
         dormancy(&app).await;
         crate::repo_store::delete_unused(&app).await;
         tokio::time::sleep(app.cfg().accounts_check_every).await;
+        crate::permissions::read(&app).await;
     }
 }
 

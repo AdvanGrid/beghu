@@ -13,6 +13,9 @@
 
 include!(concat!(env!("OUT_DIR"), "/db.rs"));
 
+mod code;
+
+pub use code::{Packed, Sha, Side, keep_less, pack, put_sides};
 pub use dbrt::mirrors::{CatchUp, Config, Decision, Notice};
 pub use dbrt::{Caller, Error};
 /// The connection and result types `q`'s functions take and return.
@@ -73,7 +76,16 @@ impl RepoStores {
         repo: RepoId,
         check: impl Future<Output = bool> + Send + 'static,
     ) -> impl Future<Output = Result<Decision, Error>> + Send + 'static {
-        self.files.delete_if(repo, check)
+        let beside = self.dir.join(repo.to_string());
+        self.files.delete_if(repo, async move {
+            let gone = check.await;
+            if gone {
+                // Its large files go first, while nothing uses the store. If that's as far as it
+                // gets, the rows that name them are deleted at the next try.
+                let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(beside)).await;
+            }
+            gone
+        })
     }
 
     /// The repo may have a store again: someone syncs it.
@@ -113,22 +125,20 @@ impl RepoStores {
     }
 
     /// Deletes the PRs that closed before `before` and that nobody has selected since, and gives
-    /// their pages back to the disk. The PRs it deleted.
-    pub async fn prune(&self, repo: RepoId, before: i64) -> Result<Vec<i64>, Error> {
+    /// their pages back to the disk. What of their code nothing else needs is unused from `now`.
+    /// The PRs it deleted.
+    pub async fn prune(&self, repo: RepoId, before: i64, now: i64) -> Result<Vec<i64>, Error> {
         self.files
             .write(repo, Caller::Sweep, move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let gone = q::prunable(&tx, before)?;
                 for number in &gone {
-                    q::drop_pull(&tx, *number)?;
+                    code::drop_pull(&tx, *number, now)?;
                 }
                 q::drop_stale_selections(&tx, before)?;
                 tx.commit()?;
                 if !gone.is_empty() {
-                    // It answers a row per page freed.
-                    let mut freed = conn.prepare("PRAGMA incremental_vacuum")?;
-                    let mut rows = freed.query([])?;
-                    while rows.next()?.is_some() {}
+                    vacuum(conn)?;
                 }
                 Ok(gone)
             })
@@ -136,8 +146,18 @@ impl RepoStores {
     }
 }
 
+/// Gives the free pages back to the disk.
+fn vacuum(conn: &Connection) -> rusqlite::Result<()> {
+    // It answers a row per page freed.
+    let mut freed = conn.prepare("PRAGMA incremental_vacuum")?;
+    let mut rows = freed.query([])?;
+    while rows.next()?.is_some() {}
+    Ok(())
+}
+
 /// How many bytes PR `number` takes in the store at `path`: what's used less of a copy's pages
-/// without it (the perf gates on disk per PR). `scratch` is where the copy goes, which is removed.
+/// without it and what of its code no other PR needs, with the files beside it (the perf gates on
+/// disk per PR). The repo's history isn't the PR's. `scratch` is where the copy goes, which is removed.
 pub fn pull_disk(path: &Path, number: i64, scratch: &Path) -> rusqlite::Result<u64> {
     let used = |c: &Connection| -> rusqlite::Result<i64> {
         c.query_row("SELECT sum(pgsize - unused) FROM dbstat", [], |r| r.get(0))
@@ -148,9 +168,14 @@ pub fn pull_disk(path: &Path, number: i64, scratch: &Path) -> rusqlite::Result<u
         let c = Connection::open(scratch)?;
         c.pragma_update(None, "foreign_keys", true)?;
         let with = used(&c)?;
-        q::drop_pull(&c, number)?;
+        code::drop_pull(&c, number, 0)?;
+        let mut outside = 0;
+        for b in q::blobs_unused(&c, 0)? {
+            outside += if b.outside { b.packed } else { 0 };
+            q::drop_blob(&c, &b.sha)?;
+        }
         c.execute_batch("VACUUM")?;
-        Ok((with - used(&c)?).max(0) as u64)
+        Ok((with - used(&c)?).max(0) as u64 + outside as u64)
     })();
     let _ = std::fs::remove_file(scratch);
     measured

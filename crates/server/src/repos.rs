@@ -37,7 +37,7 @@ use axum::Json;
 use axum::extract::{Extension, State};
 use mirror_db::{Caller, q};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -523,11 +523,21 @@ async fn refresh_roles_wanting(app: &App, account: i64, want: Want) -> Result<()
 #[ts(export)]
 pub struct RepoPicker {
     pub repos: Vec<PickableRepo>,
+    /// Owners whose installation hasn't approved everything the App asks for.
+    pub waiting: Vec<WaitingOwner>,
     /// Where installing the App on another account starts; `null` when GitHub didn't say and no
     /// slug is configured.
     pub install_url: Option<String>,
     /// The import running, if any.
     pub import: Option<ImportStatus>,
+}
+
+/// An owner GitHub is still asking about the App's new permissions, and the page they approve on.
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct WaitingOwner {
+    pub owner: String,
+    pub url: String,
 }
 
 #[derive(Serialize, TS)]
@@ -557,6 +567,18 @@ async fn picker(app: &App, account: i64) -> Result<RepoPicker, ApiError> {
         .mirrors()
         .read(account, Caller::Request, |c| q::visible_repos(c))
         .await?;
+    // One installation an owner.
+    let owners: BTreeMap<&str, i64> = rows
+        .iter()
+        .filter_map(|r| Some((&*r.owner, r.installation_id)))
+        .collect();
+    let waiting = owners.into_iter().filter_map(|(owner, installation)| {
+        Some(WaitingOwner {
+            owner: owner.to_owned(),
+            url: app.permissions().pending(installation)?,
+        })
+    });
+    let waiting = waiting.collect();
     let install_url = app
         .installations()
         .install_url(app.cfg().github.app_slug.as_deref())
@@ -575,6 +597,7 @@ async fn picker(app: &App, account: i64) -> Result<RepoPicker, ApiError> {
                 importing: r.synced && r.importing,
             })
             .collect(),
+        waiting,
         install_url,
         import: app.imports().status(account),
     })
