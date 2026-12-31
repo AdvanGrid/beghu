@@ -638,6 +638,18 @@ pub fn router(app: App) -> Router {
             "/{owner}/{repo}/pulls/{number}/commits/{digest}",
             get(repo_store::commits),
         )
+        .route(
+            "/{owner}/{repo}/pulls/{number}/diffs/{old}/{new}/{version}",
+            get(repo_store::diff),
+        )
+        .route(
+            "/{owner}/{repo}/pulls/{number}/blobs/{sha}/lines/{range}",
+            get(repo_store::lines),
+        )
+        .route(
+            "/{owner}/{repo}/pulls/{number}/blobs/{sha}/line/{line}/{from}",
+            get(repo_store::line),
+        )
         .route("/cli/codes/{code}", get(cli::login::by_code))
         .route("/cli/codes/{code}/approve", post(cli::login::approve))
         .route("/cli/codes/{code}/deny", post(cli::login::deny))

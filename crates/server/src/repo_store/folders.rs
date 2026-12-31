@@ -7,15 +7,17 @@
 //! are a group of their own, with an empty name. Groups come most changed lines first, generated
 //! files left out of the count (`generated.rs`), and the files inside one by path.
 
+use super::code::SUBMODULE;
 use super::generated::is_generated;
-use repo_db::q::FilesRow;
+use super::serve::hex;
+use repo_db::q::{FilesRow, SidesRow};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use ts_rs::TS;
 
 /// The version of these rules and of what's generated: part of a file list's address, so a list
 /// grouped by older rules is never served from a cache.
-pub const RULES: u32 = 1;
+pub const RULES: u32 = 2;
 
 /// A folder of a PR's changed files.
 #[derive(Serialize, TS)]
@@ -43,6 +45,15 @@ pub struct PullFile {
     pub deletions: i64,
     /// The file's blob at the head; the base's for a removed file.
     pub sha: String,
+    /// Its blob before the PR, if the PR didn't add it, once beghu has read its code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub old: Option<String>,
+    /// Its modes as git has them, before and after, where they differ or it's a submodule
+    /// (`160000`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub modes: Option<(String, String)>,
     /// `true` for a file nobody wrote by hand.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
@@ -58,8 +69,9 @@ fn folder(path: &str, depth: usize) -> &str {
     }
 }
 
-/// The files by folder, as the module says.
-pub fn group(files: Vec<FilesRow>) -> Vec<PullFolder> {
+/// The files by folder, as the module says. `sides` has the blobs of each, or is empty.
+pub fn group(files: Vec<FilesRow>, sides: &[SidesRow]) -> Vec<PullFolder> {
+    let side: HashMap<&str, &SidesRow> = files.iter().map(|f| &*f.path).zip(sides).collect();
     // Two folders deep, to begin with; each group with the depth it's split to.
     let mut groups: BTreeMap<(String, usize), Vec<&FilesRow>> = BTreeMap::new();
     for f in &files {
@@ -96,6 +108,11 @@ pub fn group(files: Vec<FilesRow>) -> Vec<PullFolder> {
                     additions: f.additions,
                     deletions: f.deletions,
                     sha: f.blob_sha.clone(),
+                    old: side
+                        .get(&*f.path)
+                        .and_then(|s| s.old_sha.as_deref())
+                        .map(hex),
+                    modes: side.get(&*f.path).and_then(|s| modes(s)),
                 })
                 .collect();
             files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -106,6 +123,13 @@ pub fn group(files: Vec<FilesRow>) -> Vec<PullFolder> {
         .collect();
     folders.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.path.cmp(&y.path)));
     folders.into_iter().map(|(_, f)| f).collect()
+}
+
+fn modes(s: &SidesRow) -> Option<(String, String)> {
+    let mode = |m: Option<i64>| m.map_or(String::new(), |m| format!("{m:06o}"));
+    let one = s.old_mode.is_none() || s.new_mode.is_none() || s.old_mode == s.new_mode;
+    let submodule = [s.old_mode, s.new_mode].contains(&Some(SUBMODULE));
+    (!one || submodule).then(|| (mode(s.old_mode), mode(s.new_mode)))
 }
 
 /// How many folders the Brief shows.
@@ -129,7 +153,7 @@ pub struct PullBusyFolder {
 
 /// The folders with the most changed lines, in the file list's order.
 pub fn busiest(files: Vec<FilesRow>) -> Vec<PullBusyFolder> {
-    let folders = group(files).into_iter().take(BUSIEST);
+    let folders = group(files, &[]).into_iter().take(BUSIEST);
     folders
         .map(|PullFolder { path, files }| {
             let written = files.iter().filter(|f| !f.generated);

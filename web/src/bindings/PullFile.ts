@@ -18,6 +18,15 @@ status: string, additions: number, deletions: number,
  */
 sha: string, 
 /**
+ * Its blob before the PR, if the PR didn't add it, once beghu has read its code.
+ */
+old?: string, 
+/**
+ * Its modes as git has them, before and after, where they differ or it's a submodule
+ * (`160000`).
+ */
+modes?: [string, string], 
+/**
  * `true` for a file nobody wrote by hand.
  */
 generated?: boolean, };

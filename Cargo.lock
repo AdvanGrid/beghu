@@ -246,6 +246,7 @@ dependencies = [
  "bytes",
  "control-db",
  "dbrt",
+ "diff",
  "fake-db",
  "fake-github",
  "fixture",

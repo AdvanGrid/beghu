@@ -5,7 +5,8 @@
 //!    merge base and how far behind it is are known;
 //! 2. the trees of its head and its merge base name both sides' blobs of every file it changes;
 //! 3. one request brings its first screen: the files whose rows fill about the first
-//!    [`FIRST_ROWS`], by folder, and by purpose for each analysis an account has of it;
+//!    [`FIRST_ROWS`], by folder, and by purpose for each analysis an account has of it. The diff of
+//!    each file is worked out as soon as it's here (`diffs.rs`);
 //! 4. what isn't on that screen follows: the rest of its files while someone has it selected, or
 //!    if it's kept whole, in batches; its commits' lines; its binaries' sizes.
 //!
@@ -16,6 +17,7 @@
 //!
 //! A repo's base branches are looked at again on a push to one, and hourly ([`BASES`]).
 
+use super::diffs::{self, Pair};
 use super::graph::Base;
 use super::history::{self, Histories};
 use super::lane::{self, Lanes, Who};
@@ -26,6 +28,7 @@ use crate::config::Config;
 use crate::github::CallError;
 use crate::installations::Scope;
 use crate::reconcile::SECONDARY_WAIT;
+use axum::body::Bytes;
 use futures_util::stream::{self, StreamExt as _, TryStreamExt as _};
 use git_fetch::{Error, Fetch, Git, Kind, Limits, Oid, Token, Trees, parse_commit};
 use mirror_db::Caller;
@@ -51,7 +54,7 @@ const FIRST_ROWS: i64 = 100;
 /// The rows a file has beside its changed lines: its name, and the lines around them.
 const ROWS_AROUND: i64 = 7;
 /// A file with more changed lines than this isn't drawn, so it isn't fetched.
-const MOST_LINES: i64 = 50_000;
+pub(super) const MOST_LINES: i64 = 50_000;
 /// How many files a batch brings after the first screen, and how many batches at once.
 const BATCH: usize = 50;
 const BATCHES_AT_ONCE: usize = 4;
@@ -163,6 +166,15 @@ pub(super) struct Job {
 }
 
 impl Job {
+    pub fn of(app: &App, target: Target, updated_at: i64, selected: bool) -> Job {
+        Job {
+            left: app.repo_store().code.left(target.repo),
+            target,
+            updated_at,
+            selected,
+        }
+    }
+
     /// Whether what the job reads may be stored: Contents is granted, and the repo hasn't left the
     /// installation since the job was queued.
     fn allowed(&self, app: &App) -> bool {
@@ -185,23 +197,19 @@ pub(super) fn queue(app: &App, t: &Target, updated_at: i64, selected: bool) {
     if !app.permissions().reads_code(t.installation) || !(selected || s.cfg.read_ahead) {
         return;
     }
-    let left = s.code.left(t.repo);
+    let asked = Job::of(app, t.clone(), updated_at, selected);
     s.code.with(|lines| {
         let job = lines
             .entry(t.repo)
             .or_default()
             .waiting
             .entry(t.number)
-            .or_insert_with(|| Job {
-                target: t.clone(),
-                updated_at,
-                selected,
-                left,
-            });
-        job.left = left;
-        job.target = t.clone();
-        job.updated_at = job.updated_at.max(updated_at);
-        job.selected |= selected;
+            .or_insert_with(|| asked.clone());
+        *job = Job {
+            updated_at: job.updated_at.max(updated_at),
+            selected: job.selected || selected,
+            ..asked
+        };
     });
     go_on(app);
 }
@@ -433,6 +441,8 @@ pub(super) enum Priority {
     Pull,
     /// Only while someone looks at the PR.
     Selection,
+    /// Someone opened the file and waits for it: before everything.
+    Reader,
 }
 
 /// Where a request goes, as whom, and within which limits.
@@ -466,7 +476,9 @@ fn kb(bytes: u64) -> u32 {
 
 /// Asks git something for `job` in its turn, with the installation's token, once there's room for
 /// what the answer may hold. That's little at first (8 MB of 256), which nearly every answer fits in;
-/// one that doesn't is asked for again with more, and more again, up to half of it all. A refused stream is sent again at once.
+/// one that doesn't is asked for again with more, and more again, up to half of it all. A file
+/// someone waits for gets 64 MB at once, since asking again takes as long again. A refused stream is
+/// sent again at once.
 pub(super) async fn ask<T, F, Fut>(
     app: &App,
     job: &Job,
@@ -488,11 +500,15 @@ where
         },
         updated_at: job.updated_at,
         for_selection: priority == Priority::Selection,
+        reader: priority == Priority::Reader,
     };
     let (mut refused, mut renewed) = (0, false);
     let code = &app.repo_store().code;
     let all = app.repo_store().cfg.git_memory;
-    let (mut most, much) = (all / 32, all / 2);
+    let (mut most, much) = match priority {
+        Priority::Reader => (all / 4, all / 2),
+        _ => (all / 32, all / 2),
+    };
     loop {
         if !job.allowed(app) {
             return Err(Failed::Withheld);
@@ -513,7 +529,7 @@ where
         return match f(asked).await {
             Ok(v) => Ok((v, room)),
             Err(Error::TooMuch(_)) if most < much => {
-                most *= 4;
+                most = much.min(4 * most);
                 continue;
             }
             Err(Error::Refused) if refused < REFUSALS => {
@@ -600,7 +616,7 @@ where
 }
 
 /// As [`write`], for files: nothing needs them until a PR's sides say so.
-async fn write_files(app: &App, job: &Job, files: Vec<Packed>) -> Result<(), Failed> {
+pub(super) async fn write_files(app: &App, job: &Job, files: Vec<Packed>) -> Result<(), Failed> {
     let (asked, of) = (app.clone(), job.clone());
     let stores = &app.repo_store().stores;
     let wrote = stores.put_files(job.target.repo, files, crate::now(), move |_| {
@@ -645,7 +661,8 @@ fn held(c: &repo_db::Connection, number: i64) -> QueryResult<Option<Held>> {
     }))
 }
 
-const SUBMODULE: i64 = 0o160_000;
+/// A side with this mode is a submodule: its name is a commit's, of another repo.
+pub(super) const SUBMODULE: i64 = 0o160_000;
 
 fn blobs(s: &Side) -> impl Iterator<Item = Sha> {
     [s.old, s.new].into_iter().flatten().map(|b| b.0)
@@ -774,6 +791,8 @@ async fn pull(app: &App, job: &Job, further: &AtomicBool) -> Result<(), Failed> 
         further.store(true, Ordering::Relaxed);
         tell(app, t, &["code"]);
     }
+    let screen = now.iter().filter(|s| s.kept > 0).map(Pair::of);
+    diffs::ahead(app, job, screen.collect()).await?;
 
     let rest = async {
         // As it is now: whoever selected it may be gone.
@@ -900,11 +919,13 @@ async fn first_screen(app: &App, repo: i64, number: i64, files: &[q::FilesRow]) 
         {
             if let Some(&k) = at.get(&*path) {
                 first.insert(k);
-                rows += files[k].additions + files[k].deletions + ROWS_AROUND;
+                let lines = files[k].additions + files[k].deletions;
+                // One that isn't drawn takes a row to say so.
+                rows += if lines > MOST_LINES { 0 } else { lines } + ROWS_AROUND;
             }
         }
     };
-    let by_folder = folders::group(files.to_vec());
+    let by_folder = folders::group(files.to_vec(), &[]);
     fill(&mut by_folder.into_iter().flat_map(|f| f.files).map(|f| f.path));
     for order in crate::analyses::stored::by_purpose(app, repo, number).await {
         fill(&mut order.into_iter());
@@ -913,7 +934,7 @@ async fn first_screen(app: &App, repo: i64, number: i64, files: &[q::FilesRow]) 
 }
 
 /// Which of `blobs` the store doesn't hold.
-async fn missing(app: &App, repo: i64, mut blobs: Vec<Sha>) -> Result<Vec<Sha>, Failed> {
+pub(super) async fn missing(app: &App, repo: i64, mut blobs: Vec<Sha>) -> Result<Vec<Sha>, Failed> {
     blobs.sort_unstable();
     blobs.dedup();
     if blobs.is_empty() {
@@ -934,9 +955,36 @@ fn give_up(too_large: &HashSet<Sha>, sides: &mut [Side]) {
     }
 }
 
+/// Asks for `wants` in one request: each file, and the room they take until they're let go of.
+pub(super) async fn files_of(
+    app: &App,
+    job: &Job,
+    wants: &[Sha],
+    priority: Priority,
+) -> Result<(Vec<(Sha, Bytes)>, Room), Failed> {
+    let fetch = &Fetch::blobs(wants.iter().map(|b| Oid(*b)).collect());
+    let (mut came, room) = ask(app, job, priority, |git| async move {
+        let mut came = Vec::new();
+        git.fetch(fetch, |o| {
+            if o.kind == Kind::Blob {
+                came.push((o.id.0, o.data));
+            }
+        })
+        .await?;
+        Ok(came)
+    })
+    .await?;
+    let mut left: HashSet<&Sha> = wants.iter().collect();
+    came.retain(|(id, _)| left.remove(id));
+    match left.is_empty() {
+        true => Ok((came, room)),
+        false => Err(Failed::again("git left out files it was asked for")),
+    }
+}
+
 /// Fetches `wants` in one request, or in halves when an answer would hold too much, and stores each
 /// answer as it comes. The ones too large to be fetched.
-async fn bring(
+pub(super) async fn bring(
     app: &App,
     job: &Job,
     wants: Vec<Sha>,
@@ -948,18 +996,7 @@ async fn bring(
         if wants.is_empty() {
             continue;
         }
-        let fetch = &Fetch::blobs(wants.iter().map(|b| Oid(*b)).collect());
-        let got = ask(app, job, priority, |git| async move {
-            let mut came = Vec::new();
-            git.fetch(fetch, |o| {
-                if o.kind == Kind::Blob {
-                    came.push((o.id.0, o.data));
-                }
-            })
-            .await?;
-            Ok(came)
-        });
-        let (came, _room) = match got.await {
+        let (came, _room) = match files_of(app, job, &wants, priority).await {
             Ok(got) => got,
             Err(Failed::Git(Error::TooMuch(_))) => {
                 match &wants[..] {
@@ -973,15 +1010,7 @@ async fn bring(
             }
             Err(e) => return Err(e),
         };
-        let mut left: HashSet<Sha> = wants.into_iter().collect();
-        let (packed, left) = blocking(move || {
-            let packed = repo_db::pack(came.into_iter().filter(|(id, _)| left.remove(id)));
-            (packed, left)
-        })
-        .await?;
-        if !left.is_empty() {
-            return Err(Failed::again("git left out files it was asked for"));
-        }
+        let packed = blocking(move || repo_db::pack(came)).await?;
         let packed = packed.map_err(|e| Failed::Db(dbrt::Error::Io(e)))?;
         write_files(app, job, packed).await?;
     }
@@ -1032,11 +1061,12 @@ async fn rest(
     further: &AtomicBool,
 ) -> Result<(), Failed> {
     let (app, job) = (p.app, p.job);
-    let mut later = Vec::new();
+    let (mut later, mut pairs) = (Vec::new(), Vec::new());
     for (f, s) in p.files.iter().zip(&mut sides) {
         if drawn(f, s) && s.kept != 1 {
             s.kept = 2;
             later.extend(blobs(s));
+            pairs.push(Pair::of(s));
         }
     }
     let missing = missing(app, job.target.repo, later).await?;
@@ -1045,15 +1075,21 @@ async fn rest(
         false => Priority::Selection,
     };
     let batches: Vec<Vec<Sha>> = missing.chunks(2 * BATCH).map(<[Sha]>::to_vec).collect();
+    // One at a time: the next finds what the last left.
+    let (pairs, turn) = (&pairs, &tokio::sync::Mutex::new(()));
     let too_large: Vec<HashSet<Sha>> = stream::iter(batches)
         .map(|wants| async move {
             let too_large = bring(app, job, wants, priority).await?;
             further.store(true, Ordering::Relaxed);
+            let _turn = turn.lock().await;
+            diffs::ahead(app, job, pairs.clone()).await?;
             Ok::<_, Failed>(too_large)
         })
         .buffer_unordered(BATCHES_AT_ONCE)
         .try_collect()
         .await?;
+    // Those whose files were all here.
+    diffs::ahead(app, job, pairs.clone()).await?;
     let mut changed = !whole;
     for too_large in too_large {
         changed |= !too_large.is_empty();

@@ -3,7 +3,8 @@
 //! - the detail's `pull` section ([`section`]): GitHub's totals, the busiest folders and the last
 //!   commits (the panel's Brief), and the names the two lists below are at;
 //! - `GET /api/{owner}/{repo}/pulls/{n}/files/{digest}`: the file list, by folder
-//!   (`folders.rs`);
+//!   (`folders.rs`), with each file's blobs once the PR's code is read, which name its diff
+//!   (`file.rs`);
 //! - `GET /api/{owner}/{repo}/pulls/{n}/commits/{digest}`: the commits.
 //!
 //! Both lists are `private, immutable`, so each is named by what's in it (the head alone doesn't
@@ -193,6 +194,7 @@ pub async fn section(
         let f = app.repo_store().failing(repo, number);
         f.is_some_and(|f| f.wait.is_none())
     };
+    let digest = files_address(&p, read.as_ref());
     Some(PullSection {
         updating: behind_a_push && !(p.commits_head.is_some() && failed()),
         behind: read
@@ -209,7 +211,7 @@ pub async fn section(
         additions: p.additions,
         deletions: p.deletions,
         commits: p.from_history.unwrap_or(p.commit_count),
-        digest: address(&p.files_digest, RULES),
+        digest,
         commits_digest: p
             .commits_head
             .map(|_| address(&p.commits_digest, COMMITS_FORM)),
@@ -227,16 +229,69 @@ async fn missing(app: &App, account: i64, repo: i64) -> Option<MissingPermission
     app.permissions().missing(installation, "contents", "read")
 }
 
+/// Whether the files' sides are those of the file list: the code of a push comes after its list.
+fn sides_known(p: &q::PullRow, read: &q::PullCodeRow) -> bool {
+    hex(&read.head) == p.head_sha
+}
+
+/// The file list's address. With the sides it's another list, which the merge base names: it's what
+/// they were before, and the list has what they are now.
+fn files_address(p: &q::PullRow, read: Option<&q::PullCodeRow>) -> String {
+    let base = read.filter(|r| sides_known(p, r));
+    let base = base.map(|r| format!("-{}", &hex(&r.merge_base)[..12]));
+    let digest = format!("{}{}", p.files_digest, base.unwrap_or_default());
+    address(&digest, format_args!("{RULES}.{}", diff::VERSION))
+}
+
+pub(super) fn hex(sha: &[u8]) -> String {
+    sha.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// A list's address: what it holds, and the version of the form it's sent in.
-fn address(digest: &str, form: u32) -> String {
+fn address(digest: &str, form: impl std::fmt::Display) -> String {
     format!("{digest}-{form}")
 }
 
 /// The repo a request names, if its account may read the store; `404` otherwise.
-async fn readable(app: &App, s: &Session, owner: &str, name: &str) -> Result<Readable, ApiError> {
+pub(super) async fn readable(
+    app: &App,
+    s: &Session,
+    owner: &str,
+    name: &str,
+) -> Result<Readable, ApiError> {
     RepoStore::readable(app, s.account, owner, name)
         .await?
         .ok_or(ApiError::Gone)
+}
+
+/// PR `number` of `repo`, with the installation that reads it; `404` if the account's mirror holds no
+/// such PR.
+pub(super) async fn target(
+    app: &App,
+    s: &Session,
+    repo: &Readable,
+    number: i64,
+) -> Result<Target, ApiError> {
+    let id = repo.id;
+    let installation = app
+        .mirrors()
+        .read(s.account, Caller::Request, move |c| {
+            use mirror_db::q;
+            Ok(match q::pull_head(c, id, number)? {
+                Some(_) => q::repo_installation(c, id)?.and_then(|r| r.installation_id),
+                None => None,
+            })
+        })
+        .await?
+        // An issue, or a PR the mirror doesn't hold.
+        .ok_or(ApiError::Gone)?;
+    Ok(Target {
+        repo: id,
+        owner: repo.owner.clone(),
+        name: repo.name.clone(),
+        number,
+        installation,
+    })
 }
 
 /// The files a PR changes. GitHub lists 3,000 at most; the detail has the true total.
@@ -245,6 +300,11 @@ async fn readable(app: &App, s: &Session, owner: &str, name: &str) -> Result<Rea
 pub struct PullFiles {
     /// Most changed lines first, generated files left out of the count.
     pub folders: Vec<PullFolder>,
+    /// The version their diffs are asked for with; left out while beghu doesn't know the files'
+    /// blobs before the PR, so there are no diffs to ask for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub diffs: Option<i64>,
 }
 
 /// The commits of a PR: all of them by the repo's history (10,000 at most), or GitHub's own newest
@@ -278,7 +338,7 @@ pub struct PullCommitAuthor {
     pub login: Option<String>,
 }
 
-fn immutable(body: impl Serialize) -> Response {
+pub(super) fn immutable(body: impl Serialize) -> Response {
     let mut res = Json(body).into_response();
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
@@ -295,18 +355,25 @@ pub async fn files(
     let repo = readable(&app, &s, &owner, &name).await?;
     let files = app
         .repo_store()
-        .read(&app, s.account, repo.id, move |c, _| {
+        .read(&app, s.account, repo.id, move |c, code| {
             // The list first: if a push is stored between the two, the address is the old list's no
             // more, and nothing wrong is kept for good.
             let files = q::files(c, number)?;
-            let at = q::pull(c, number)?.map(|p| address(&p.files_digest, RULES));
-            Ok((at.as_deref() == Some(&*digest)).then_some(files))
+            let sides = q::sides(c, number)?;
+            let Some(p) = q::pull(c, number)? else {
+                return Ok(None);
+            };
+            let read = q::pull_code(c, number)?.filter(|r| code && sides_known(&p, r));
+            let at = files_address(&p, read.as_ref());
+            Ok((at == digest).then_some((files, read.map(|_| sides))))
         })
         .await?
         .flatten()
         .ok_or(ApiError::Gone)?;
+    let (files, sides) = files;
     Ok(immutable(PullFiles {
-        folders: folders::group(files),
+        diffs: sides.is_some().then_some(diff::VERSION),
+        folders: folders::group(files, &sides.unwrap_or_default()),
     }))
 }
 
@@ -360,32 +427,14 @@ pub async fn select(
 ) -> Result<StatusCode, ApiError> {
     let number = pr_number(&number)?;
     let repo = readable(&app, &s, &owner, &name).await?;
+    let target = target(&app, &s, &repo, number).await?;
     let id = repo.id;
-    let installation = app
-        .mirrors()
-        .read(s.account, Caller::Request, move |c| {
-            use mirror_db::q;
-            Ok(match q::pull_head(c, id, number)? {
-                Some(_) => q::repo_installation(c, id)?.and_then(|r| r.installation_id),
-                None => None,
-            })
-        })
-        .await?
-        // An issue, or a PR the mirror doesn't hold.
-        .ok_or(ApiError::Gone)?;
     let store = app.repo_store();
     store.note_selected(s.account, (id, number));
     // It's being retried already: they hear of the wait it's in.
     if let Some(f) = store.failing(id, number).filter(|f| f.wait.is_some()) {
         app.hub().publish(s.account, Push::Fetch(f));
     }
-    let target = Target {
-        repo: id,
-        owner: repo.owner,
-        name: repo.name,
-        number,
-        installation,
-    };
     // Kept in the store by a job: a repo whose writer is busy holds nobody up.
     app.spawn(move |app| async move {
         let now = crate::now();

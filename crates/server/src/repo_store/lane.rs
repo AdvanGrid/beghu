@@ -1,7 +1,7 @@
 //! Whose turn it is to ask a repo's git. GitHub recommends at most 15 git reads a second of one
 //! repo (docs.github.com, "Repository limits"), and more than about four at once gain nothing
 //! (docs/research/diff-on-selection.md). Who goes next is decided when a place frees up, not when it was
-//! asked for: the PR selected last, then the others selected, then the newest-updated. What was
+//! asked for: a file someone opened, then the PR selected last, then the others selected, then the newest-updated. What was
 //! asked for a selection alone is dropped if nobody looks at that PR any more.
 
 use super::RepoStore;
@@ -13,6 +13,8 @@ use tokio::sync::oneshot;
 
 /// How many of a repo's requests are under way at once.
 const AT_ONCE: usize = 4;
+/// How many more there may be for files someone opened, who waits for them.
+const FOR_READERS: usize = 4;
 
 /// Who asks: a PR, or the repo's history, which everything waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +25,8 @@ pub(super) struct Who {
     pub updated_at: i64,
     /// Only worth asking while the PR is the one someone looks at.
     pub for_selection: bool,
+    /// Someone opened the file it's for.
+    pub reader: bool,
 }
 
 #[derive(Default)]
@@ -62,9 +66,9 @@ impl Lanes {
 }
 
 /// Which of two goes first: the greater.
-fn rank(store: &RepoStore, w: &Who) -> (bool, Option<u64>, i64) {
+fn rank(store: &RepoStore, w: &Who) -> (bool, bool, Option<u64>, i64) {
     let selected = store.looked_at(w.repo, w.number);
-    (w.number == 0, selected, w.updated_at)
+    (w.reader, w.number == 0, selected, w.updated_at)
 }
 
 /// Waits for `who`'s turn; `None` if what it was for is over.
@@ -93,7 +97,15 @@ fn go_on(app: &App, repo: i64) {
             }
         }
         l.waiting.retain(|(_, tx)| !tx.is_closed());
-        while l.running < AT_ONCE && !l.waiting.is_empty() {
+        let first = |l: &Lane| {
+            let first = (0..l.waiting.len()).max_by_key(|at| rank(store, &l.waiting[*at].0))?;
+            let places = match l.waiting[first].0.reader {
+                true => AT_ONCE + FOR_READERS,
+                false => AT_ONCE,
+            };
+            (l.running < places).then_some(first)
+        };
+        while let Some(first) = first(l) {
             let now = Instant::now();
             l.went.retain(|at| now - *at < Duration::from_secs(1));
             if let Some(most) = per_second
@@ -104,9 +116,6 @@ fn go_on(app: &App, repo: i64) {
                 }
                 return Some(Duration::from_secs(1) - (now - l.went[0]));
             }
-            let first = (0..l.waiting.len())
-                .max_by_key(|at| rank(store, &l.waiting[*at].0))
-                .expect("someone waits");
             let (_, tx) = l.waiting.swap_remove(first);
             l.running += 1;
             l.went.push_back(now);

@@ -8,4 +8,9 @@ export type PullFiles = {
 /**
  * Most changed lines first, generated files left out of the count.
  */
-folders: Array<PullFolder>, };
+folders: Array<PullFolder>, 
+/**
+ * The version their diffs are asked for with; left out while beghu doesn't know the files'
+ * blobs before the PR, so there are no diffs to ask for.
+ */
+diffs?: number, };
