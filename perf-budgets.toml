@@ -427,13 +427,13 @@ target = 50
 reason = "A key to a PR's tab whose data is in the page, to the frame that shows it: the slowest of five switches between Files (332 files' folders), Brief and Commits, on PR 191. Set from the slowest of #260's CI runs (16.4 ms), after a first 18.1 from two of them."
 
 # Pages (#261), at a phone's size (perf/harness/src/browser.ts, `pageProbe` and `swipeProbe`).
-# From CI: the slower of two runs, +15% (#245); the long tasks are exact.
+# From CI: the slowest of three runs, +15% (#245); the long tasks are exact.
 
 [gates."browser.page-open.ms"]
-max = 52.3
-measured = 45.5
+max = 83.8
+measured = 72.9
 target = 100
-reason = "A click on an issue's row in a 390 px window to the frame with its page: its detail and first comments, nothing of it preloaded, a warm app."
+reason = "A click on an issue's row in a 390 px window to the frame with its page: its detail and first comments, nothing of it preloaded, a warm app. The same code measured 45.5 ms on a runner whose browser.cold.ms was 89.6, and this on one where it was 116.9."
 
 [gates."browser.pr-swipe.long-tasks"]
 max = 0
