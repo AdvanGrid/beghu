@@ -167,6 +167,12 @@ impl Trees {
         self.0.insert(id, data);
     }
 
+    /// What the tree `id` itself holds.
+    pub fn entries(&self, id: Oid) -> Result<Vec<Entry>, Error> {
+        let tree = self.0.get(&id).ok_or(Error::Missing(id))?;
+        entries(tree).map(|e| Ok(e?.1)).collect()
+    }
+
     /// What's at `path` under the tree `root`; `None` if nothing is. A tree that wasn't fetched is
     /// an error: nothing can be said of what's in it.
     pub fn find(&self, root: Oid, path: &str) -> Result<Option<Entry>, Error> {
@@ -188,22 +194,42 @@ impl Trees {
     }
 }
 
-/// The entry named `name`: a tree is `<octal mode> <name>\0<20 bytes>`, again and again.
-fn entry(mut tree: &[u8], name: &[u8]) -> Result<Option<Entry>, Error> {
-    const BAD: Error = Error::Bad("a tree");
-    while !tree.is_empty() {
-        let space = tree.iter().take(8).position(|b| *b == b' ').ok_or(BAD)?;
-        let (mode, rest) = (&tree[..space], &tree[space + 1..]);
-        let end = rest.iter().position(|b| *b == 0).ok_or(BAD)?;
-        let id = rest.get(end + 1..end + 21).ok_or(BAD)?;
-        if &rest[..end] == name {
-            let mode = std::str::from_utf8(mode).ok().ok_or(BAD)?;
-            return Ok(Some(Entry {
-                mode: u32::from_str_radix(mode, 8).ok().ok_or(BAD)?,
-                id: Oid::from_bytes(id).ok_or(BAD)?,
-            }));
+/// The entry named `name`.
+fn entry(tree: &[u8], name: &[u8]) -> Result<Option<Entry>, Error> {
+    for e in entries(tree) {
+        let (at, e) = e?;
+        if at == name {
+            return Ok(Some(e));
         }
-        tree = &rest[end + 21..];
     }
     Ok(None)
+}
+
+/// What a tree holds, by name: it's `<octal mode> <name>\0<20 bytes>`, again and again.
+fn entries(mut tree: &[u8]) -> impl Iterator<Item = Result<(&[u8], Entry), Error>> {
+    std::iter::from_fn(move || {
+        if tree.is_empty() {
+            return None;
+        }
+        let next = next_entry(tree);
+        // Past what isn't an entry nothing can be read.
+        tree = next.as_ref().map_or(&[], |(_, _, rest)| *rest);
+        Some(next.map(|(name, e, _)| (name, e)))
+    })
+}
+
+type Next<'a> = (&'a [u8], Entry, &'a [u8]);
+
+fn next_entry(tree: &[u8]) -> Result<Next<'_>, Error> {
+    const BAD: Error = Error::Bad("a tree");
+    let space = tree.iter().take(8).position(|b| *b == b' ').ok_or(BAD)?;
+    let (mode, rest) = (&tree[..space], &tree[space + 1..]);
+    let end = rest.iter().position(|b| *b == 0).ok_or(BAD)?;
+    let id = rest.get(end + 1..end + 21).ok_or(BAD)?;
+    let mode = std::str::from_utf8(mode).ok().ok_or(BAD)?;
+    let entry = Entry {
+        mode: u32::from_str_radix(mode, 8).ok().ok_or(BAD)?,
+        id: Oid::from_bytes(id).ok_or(BAD)?,
+    };
+    Ok((&rest[..end], entry, &rest[end + 21..]))
 }
