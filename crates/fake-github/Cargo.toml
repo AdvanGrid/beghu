@@ -38,6 +38,8 @@ sha2 = "0.10"
 tokio = { workspace = true, features = ["net", "process", "signal"] }
 
 [dev-dependencies]
+# beghu's own git client, which the fake's git is for.
+git-fetch = { workspace = true }
 reqwest = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }

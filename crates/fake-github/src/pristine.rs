@@ -4,7 +4,8 @@
 //! One real sync makes them, so they hold what a sync does and nothing here knows how a store is
 //! written: a server on pristine mirrors, with `tomsj` signed in, reads ahead until the store of
 //! each repo has every PR its mirror has open. The installation's quota is lifted meanwhile, as
-//! the 50k fixture takes more than GitHub's hour.
+//! the 50k fixture takes more than GitHub's hour. What the sync took goes to stderr: it's the one
+//! time beghu reads a whole fixture's code.
 
 use crate::{ACCESS_TTL, Config, DEV_APP_ID, DEV_APP_KEY, Fake, REFRESH_TTL, random};
 use reqwest::header::{COOKIE, LOCATION, SET_COOKIE};
@@ -69,6 +70,7 @@ async fn sync(fixture: &Path, server: &Path, work: &Path) -> Result<(), String> 
         .map(|(_, path)| path.clone())
         .ok_or_else(|| format!("{LOGIN} has no pristine mirror"))?;
     let mut waiting = open_prs(&mirror).map_err(|e| err(&e))?;
+    let (prs, repos) = (waiting.values().map(HashSet::len).sum(), waiting.len());
 
     let (id, secret) = ("Iv1.pristine".to_owned(), random(20));
     let cfg = Config {
@@ -90,7 +92,7 @@ async fn sync(fixture: &Path, server: &Path, work: &Path) -> Result<(), String> 
     let (api, git, ctl) = (listener().await?, listener().await?, listener().await?);
     let github = format!("http://{}", api.local_addr().map_err(|e| err(&e))?);
     let code = format!("http://{}", git.local_addr().map_err(|e| err(&e))?);
-    let faking = tokio::spawn(fake.serve(api, git, ctl));
+    let faking = tokio::spawn(fake.clone().serve(api, git, ctl));
 
     // A free port, as of now: the server opens it itself.
     let port = listener().await?.local_addr().map_err(|e| err(&e))?.port();
@@ -123,6 +125,7 @@ async fn sync(fixture: &Path, server: &Path, work: &Path) -> Result<(), String> 
         .spawn()
         .map_err(|e| format!("can't run {}: {e}", server.display()))?;
 
+    let started = Instant::now();
     let synced = async {
         sign_in(&url).await?;
         let mut last = Instant::now();
@@ -144,11 +147,13 @@ async fn sync(fixture: &Path, server: &Path, work: &Path) -> Result<(), String> 
         Ok(())
     };
     let synced = tokio::select! {
-        r = synced => r,
+        r = synced => r.map(|()| started.elapsed()),
         exit = child.wait() => Err(format!("the server ended: {exit:?}")),
     };
+    let asked = fake.state().calls.snapshot();
     // SIGTERM, for it to checkpoint every store: the files alone are then whole.
-    let stopped = match (synced, child.id()) {
+    let took = *synced.as_ref().unwrap_or(&Duration::ZERO);
+    let stopped = match (synced.map(|_| ()), child.id()) {
         (Ok(()), Some(pid)) => {
             let sent = tokio::process::Command::new("kill")
                 .arg(pid.to_string())
@@ -176,7 +181,42 @@ async fn sync(fixture: &Path, server: &Path, work: &Path) -> Result<(), String> 
             std::fs::remove_file(path).map_err(|e| err(&e))?;
         }
     }
+    let bytes = size(&data.join("repos")).map_err(|e| err(&e))?;
+    report(prs, repos, took, bytes, &asked);
     Ok(())
+}
+
+/// What one sync of a whole fixture took: its time, the requests by where they went, and the disk.
+fn report(prs: usize, repos: usize, took: Duration, bytes: u64, asked: &serde_json::Value) {
+    let (mut api, mut git) = (0, 0);
+    let ends = asked.as_object().into_iter().flatten();
+    for (end, n) in ends.flat_map(|(_, of_kind)| of_kind.as_object().into_iter().flatten()) {
+        let to = if end.starts_with("GIT ") {
+            &mut git
+        } else {
+            &mut api
+        };
+        *to += n.as_u64().unwrap_or(0);
+    }
+    eprintln!(
+        "one real sync: {prs} open PRs of {repos} repos in {:.1} s, {api} requests to the API and {git} to git, {:.1} MB of repo stores",
+        took.as_secs_f64(),
+        bytes as f64 / 1e6,
+    );
+}
+
+/// The bytes of everything in `dir`.
+fn size(dir: &Path) -> std::io::Result<u64> {
+    let mut sum = 0;
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let meta = e.metadata()?;
+        sum += match meta.is_dir() {
+            true => size(&e.path())?,
+            false => meta.len(),
+        };
+    }
+    Ok(sum)
 }
 
 async fn listener() -> Result<tokio::net::TcpListener, String> {

@@ -21,6 +21,95 @@
     },
     "status": 200
   },
+  "webhook.installation.new_permissions_accepted": {
+    "request": "webhook installation.new_permissions_accepted",
+    "shape": {
+      "action": "string",
+      "installation": {
+        "access_tokens_url": "string",
+        "account": {
+          "avatar_url": "string",
+          "events_url": "string",
+          "followers_url": "string",
+          "following_url": "string",
+          "gists_url": "string",
+          "gravatar_id": "string",
+          "html_url": "string",
+          "id": "number",
+          "login": "string",
+          "node_id": "string",
+          "organizations_url": "string",
+          "received_events_url": "string",
+          "repos_url": "string",
+          "site_admin": "boolean",
+          "starred_url": "string",
+          "subscriptions_url": "string",
+          "type": [
+            "string",
+            "null"
+          ],
+          "url": "string",
+          "user_view_type": "string"
+        },
+        "app_id": "number",
+        "app_slug": "string",
+        "client_id": "string",
+        "created_at": "string",
+        "events": {
+          "[]": "string"
+        },
+        "has_multiple_single_files": "boolean",
+        "html_url": "string",
+        "id": "number",
+        "permissions": {
+          "actions?": "string",
+          "checks": "string",
+          "contents?": "string",
+          "issues": "string",
+          "merge_queues": "string",
+          "metadata": "string",
+          "pull_requests": "string",
+          "statuses": "string"
+        },
+        "repositories_url": "string",
+        "repository_selection": "string",
+        "single_file_name": "never",
+        "single_file_paths": {
+          "[]": "never"
+        },
+        "suspended_at": "never",
+        "suspended_by": "never",
+        "target_id": "number",
+        "target_type": "string",
+        "updated_at": "string"
+      },
+      "sender": {
+        "avatar_url": "string",
+        "events_url": "string",
+        "followers_url": "string",
+        "following_url": "string",
+        "gists_url": "string",
+        "gravatar_id": "string",
+        "html_url": "string",
+        "id": "number",
+        "login": "string",
+        "node_id": "string",
+        "organizations_url": "string",
+        "received_events_url": "string",
+        "repos_url": "string",
+        "site_admin": "boolean",
+        "starred_url": "string",
+        "subscriptions_url": "string",
+        "type": [
+          "string",
+          "null"
+        ],
+        "url": "string",
+        "user_view_type": "string"
+      }
+    },
+    "status": 200
+  },
   "webhook.issue_comment.created": {
     "request": "webhook issue_comment.created",
     "shape": {
@@ -5333,6 +5422,270 @@
         "login": "string",
         "node_id": "string",
         "site_admin": "boolean",
+        "type": [
+          "string",
+          "null"
+        ],
+        "url": "string",
+        "user_view_type": "string"
+      }
+    },
+    "status": 200
+  },
+  "webhook.push": {
+    "request": "webhook push",
+    "shape": {
+      "after": "string",
+      "base_ref": "never",
+      "before": "string",
+      "commits": {
+        "[]": {
+          "added": {
+            "[]": "string"
+          },
+          "author": [
+            {
+              "date": "string",
+              "email": [
+                "string",
+                "null"
+              ],
+              "name": "string",
+              "username?": "string"
+            },
+            "null"
+          ],
+          "committer": {
+            "date": "string",
+            "email": [
+              "string",
+              "null"
+            ],
+            "name": "string",
+            "username?": "string"
+          },
+          "distinct": "boolean",
+          "id": "string",
+          "message": "string",
+          "modified": {
+            "[]": "string"
+          },
+          "removed": {
+            "[]": "string"
+          },
+          "timestamp": "string",
+          "tree_id": "string",
+          "url": "string"
+        }
+      },
+      "compare": "string",
+      "created": "boolean",
+      "deleted": "boolean",
+      "forced": "boolean",
+      "head_commit": [
+        {
+          "added": {
+            "[]": "string"
+          },
+          "author": [
+            {
+              "date": "string",
+              "email": [
+                "string",
+                "null"
+              ],
+              "name": "string",
+              "username?": "string"
+            },
+            "null"
+          ],
+          "committer": {
+            "date": "string",
+            "email": [
+              "string",
+              "null"
+            ],
+            "name": "string",
+            "username?": "string"
+          },
+          "distinct": "boolean",
+          "id": "string",
+          "message": "string",
+          "modified": {
+            "[]": "string"
+          },
+          "removed": {
+            "[]": "string"
+          },
+          "timestamp": "string",
+          "tree_id": "string",
+          "url": "string"
+        },
+        "null"
+      ],
+      "installation": {
+        "id": "number",
+        "node_id": "string"
+      },
+      "organization": {
+        "avatar_url": "string",
+        "description": "never",
+        "events_url": "string",
+        "hooks_url": "string",
+        "id": "number",
+        "issues_url": "string",
+        "login": "string",
+        "members_url": "string",
+        "node_id": "string",
+        "public_members_url": "string",
+        "repos_url": "string",
+        "url": "string"
+      },
+      "pusher": {
+        "email": [
+          "string",
+          "null"
+        ],
+        "name": "string"
+      },
+      "ref": "string",
+      "repository": {
+        "allow_forking": "boolean",
+        "archive_url": "string",
+        "archived": "boolean",
+        "assignees_url": "string",
+        "blobs_url": "string",
+        "branches_url": "string",
+        "clone_url": "string",
+        "collaborators_url": "string",
+        "comments_url": "string",
+        "commits_url": "string",
+        "compare_url": "string",
+        "contents_url": "string",
+        "contributors_url": "string",
+        "created_at": "number",
+        "custom_properties": {},
+        "default_branch": "string",
+        "deployments_url": "string",
+        "description": [
+          "string",
+          "null"
+        ],
+        "disabled": "boolean",
+        "downloads_url": "string",
+        "events_url": "string",
+        "fork": "boolean",
+        "forks": "number",
+        "forks_count": "number",
+        "forks_url": "string",
+        "full_name": "string",
+        "git_commits_url": "string",
+        "git_refs_url": "string",
+        "git_tags_url": "string",
+        "git_url": "string",
+        "has_discussions": "boolean",
+        "has_downloads": "boolean",
+        "has_issues": "boolean",
+        "has_pages": "boolean",
+        "has_projects": "boolean",
+        "has_pull_requests": "boolean",
+        "has_wiki": "boolean",
+        "homepage": "never",
+        "hooks_url": "string",
+        "html_url": "string",
+        "id": "number",
+        "is_template": "boolean",
+        "issue_comment_url": "string",
+        "issue_events_url": "string",
+        "issues_url": "string",
+        "keys_url": "string",
+        "labels_url": "string",
+        "language": [
+          "string",
+          "null"
+        ],
+        "languages_url": "string",
+        "license": "never",
+        "master_branch": "string",
+        "merges_url": "string",
+        "milestones_url": "string",
+        "mirror_url": "never",
+        "name": "string",
+        "node_id": "string",
+        "notifications_url": "string",
+        "open_issues": "number",
+        "open_issues_count": "number",
+        "organization": "string",
+        "owner": {
+          "avatar_url": "string",
+          "email": "never",
+          "events_url": "string",
+          "followers_url": "string",
+          "following_url": "string",
+          "gists_url": "string",
+          "gravatar_id": "string",
+          "html_url": "string",
+          "id": "number",
+          "login": "string",
+          "name": "string",
+          "node_id": "string",
+          "organizations_url": "string",
+          "received_events_url": "string",
+          "repos_url": "string",
+          "site_admin": "boolean",
+          "starred_url": "string",
+          "subscriptions_url": "string",
+          "type": [
+            "string",
+            "null"
+          ],
+          "url": "string",
+          "user_view_type": "string"
+        },
+        "private": "boolean",
+        "pull_request_creation_policy": "string",
+        "pulls_url": "string",
+        "pushed_at": "number",
+        "releases_url": "string",
+        "size": "number",
+        "ssh_url": "string",
+        "stargazers": "number",
+        "stargazers_count": "number",
+        "stargazers_url": "string",
+        "statuses_url": "string",
+        "subscribers_url": "string",
+        "subscription_url": "string",
+        "svn_url": "string",
+        "tags_url": "string",
+        "teams_url": "string",
+        "topics": {
+          "[]": "never"
+        },
+        "trees_url": "string",
+        "updated_at": "string",
+        "url": "string",
+        "visibility": "string",
+        "watchers": "number",
+        "watchers_count": "number",
+        "web_commit_signoff_required": "boolean"
+      },
+      "sender": {
+        "avatar_url": "string",
+        "events_url": "string",
+        "followers_url": "string",
+        "following_url": "string",
+        "gists_url": "string",
+        "gravatar_id": "string",
+        "html_url": "string",
+        "id": "number",
+        "login": "string",
+        "node_id": "string",
+        "organizations_url": "string",
+        "received_events_url": "string",
+        "repos_url": "string",
+        "site_admin": "boolean",
+        "starred_url": "string",
+        "subscriptions_url": "string",
         "type": [
           "string",
           "null"

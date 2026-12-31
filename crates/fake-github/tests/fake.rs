@@ -826,6 +826,15 @@ impl Fake {
     }
 }
 
+/// The deliveries about the PR a push was made to, beside the one `push` for its branch.
+async fn pushed_to_pr(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Received>) -> Vec<Received> {
+    let mut got = received_for(rx, Duration::from_secs(3)).await;
+    let all = got.len();
+    got.retain(|r| r.event != "push");
+    assert_eq!(all - got.len(), 1);
+    got
+}
+
 /// Every delivery that arrives within `wait`.
 async fn received_for(
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<Received>,
@@ -2795,10 +2804,7 @@ async fn an_installation_token_gets_the_permissions_asked_for_within_the_apps() 
 
     // Without a body: everything the installation has.
     let all: Value = fake.installation_token(&jwt).await.json().await.unwrap();
-    assert_eq!(
-        all["permissions"],
-        json!({ "issues": "write", "metadata": "read", "pull_requests": "read" })
-    );
+    assert_eq!(all["permissions"], manifest()["default_permissions"],);
     // Narrowed to what's asked.
     let res = mint(json!({ "permissions": { "issues": "read" } })).await;
     assert_eq!(res.status(), 201);
@@ -2822,7 +2828,7 @@ async fn an_installation_token_gets_the_permissions_asked_for_within_the_apps() 
     // More than the installation has: GitHub's 422.
     for body in [
         json!({ "permissions": { "administration": "write" } }),
-        json!({ "permissions": { "pull_requests": "write" } }),
+        json!({ "permissions": { "contents": "write", "administration": "read" } }),
     ] {
         assert_eq!(mint(body.clone()).await.status(), 422, "{body}");
     }
@@ -5347,7 +5353,7 @@ async fn a_push_sends_synchronize_and_a_force_push_replaces_the_commits() {
         json!({ "repo": "acme/web", "number": number, "sha": first }),
     )
     .await;
-    let got = received_for(&mut rx, Duration::from_secs(3)).await;
+    let got = pushed_to_pr(&mut rx).await;
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].event, "pull_request");
     let p = got[0].payload();
@@ -5398,7 +5404,7 @@ async fn a_push_sends_synchronize_and_a_force_push_replaces_the_commits() {
         )
         .await;
     assert_eq!(res["data"]["node"]["headRefOid"], second, "{res}");
-    let got = received_for(&mut rx, Duration::from_secs(3)).await;
+    let got = pushed_to_pr(&mut rx).await;
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].payload()["sender"]["login"], "ilze-k");
 
@@ -5420,7 +5426,7 @@ async fn a_push_sends_synchronize_and_a_force_push_replaces_the_commits() {
             c["sha"]
         );
     }
-    let got = received_for(&mut rx, Duration::from_secs(3)).await;
+    let got = pushed_to_pr(&mut rx).await;
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].payload()["before"], second);
 }
@@ -5492,7 +5498,8 @@ async fn an_edit_or_a_push_dated_with_at_happens_then_and_never_moves_updated_at
         json!({ "repo": "acme/web", "number": number, "at": lo + 300 }),
     )
     .await;
-    let got = received_for(&mut rx, Duration::from_secs(3)).await;
+    let mut got = received_for(&mut rx, Duration::from_secs(3)).await;
+    got.retain(|r| r.event != "push");
     assert_eq!(got.len(), 2);
     for r in &got {
         let p = r.payload();
@@ -5511,7 +5518,7 @@ async fn an_edit_or_a_push_dated_with_at_happens_then_and_never_moves_updated_at
         json!({ "repo": "acme/web", "number": number, "at": at + 300 }),
     )
     .await;
-    let got = received_for(&mut rx, Duration::from_secs(3)).await;
+    let got = pushed_to_pr(&mut rx).await;
     assert_eq!(got.len(), 1);
     let p = got[0].payload();
     assert_eq!(p["action"], "synchronize");
@@ -5871,4 +5878,367 @@ async fn state_counts_requests_by_token_and_endpoint_and_the_quota_can_be_raised
     fake.control(reqwest::Method::PUT, "/quota", json!({}))
         .await;
     assert_eq!(limit().await, 5000);
+}
+
+// --- what the App is granted, and git --------------------------------------------------------
+
+/// What an App made from beghu's manifest asks for.
+fn manifest() -> Value {
+    serde_json::from_str(include_str!("../../../github-app/manifest.json")).unwrap()
+}
+
+/// The installation on the org the recorded repo is in, and what's in it.
+const RECORDED: i64 = fixture::recorded::INSTALLATION_ID;
+const RECORDED_REPO: &str = fixture::recorded::REPO;
+
+impl Fake {
+    /// Asks the App's own endpoint `path` with its JWT.
+    async fn as_app(&self, method: reqwest::Method, path: &str, body: Value) -> (u16, Value) {
+        let now = unix_now();
+        let jwt = app_jwt(now - 30, now + 540, fake_github::DEV_APP_KEY);
+        let mut req = self
+            .http
+            .request(method, format!("{}{path}", self.api))
+            .bearer_auth(jwt);
+        if !body.is_null() {
+            req = req.json(&body);
+        }
+        let res = req.send().await.unwrap();
+        (res.status().as_u16(), res.json().await.unwrap())
+    }
+
+    /// A token of the recorded repo's installation, with `permissions` or all it has.
+    async fn token(&self, permissions: Value) -> (u16, Value) {
+        let body = match permissions {
+            Value::Null => Value::Null,
+            p => json!({ "permissions": p }),
+        };
+        let path = format!("/app/installations/{RECORDED}/access_tokens");
+        self.as_app(reqwest::Method::POST, &path, body).await
+    }
+
+    async fn code_token(&self) -> String {
+        let (status, minted) = self.token(json!({ "contents": "read" })).await;
+        assert_eq!(status, 201, "{minted}");
+        minted["token"].as_str().unwrap().to_owned()
+    }
+
+    fn git(&self) -> git_fetch::Git {
+        git_fetch::Git::new(&self.git, git_fetch::Limits::default()).unwrap()
+    }
+
+    /// Where `refs/heads/main` of the recorded repo is, asked with `token`.
+    async fn main(
+        &self,
+        git: &git_fetch::Git,
+        token: &str,
+    ) -> Result<git_fetch::Oid, git_fetch::Error> {
+        let token = git_fetch::Token::installation(token);
+        let main = ["refs/heads/main".to_owned()];
+        let refs = git.refs(RECORDED_REPO, &token, &main).await?;
+        Ok(refs
+            .iter()
+            .find(|r| r.name == "refs/heads/main")
+            .unwrap()
+            .id)
+    }
+
+    async fn grants(&self, change: Value) {
+        self.control(reqwest::Method::PUT, "/grants", change).await;
+    }
+
+    async fn graphql(&self, token: &str, query: &str, variables: Value) -> Value {
+        let res = self
+            .http
+            .post(format!("{}/graphql", self.api))
+            .bearer_auth(token)
+            .json(&json!({ "query": query, "variables": variables }))
+            .send()
+            .await
+            .unwrap();
+        res.json().await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn git_answers_a_token_with_contents_and_no_other() {
+    let fake = start().await;
+    let git = fake.git();
+    let token = fake.code_token().await;
+    let tip = fake.main(&git, &token).await.unwrap();
+
+    // Commits alone, then one commit's trees, then a file by its SHA.
+    let auth = git_fetch::Token::installation(&token);
+    let mut commits = Vec::new();
+    let history = git_fetch::Fetch::history(vec![tip], vec![]);
+    git.fetch(RECORDED_REPO, &auth, &history, |o| commits.push(o))
+        .await
+        .unwrap();
+    assert!(commits.len() > 200, "{}", commits.len());
+    assert!(commits.iter().all(|o| o.kind == git_fetch::Kind::Commit));
+    let head = commits.iter().find(|o| o.id == tip).unwrap();
+    let root = git_fetch::parse_commit(&head.data).unwrap().tree;
+    let mut trees = git_fetch::Trees::default();
+    let of_tip = git_fetch::Fetch::trees(vec![tip]);
+    git.fetch(RECORDED_REPO, &auth, &of_tip, |o| {
+        assert_ne!(o.kind, git_fetch::Kind::Blob);
+        if o.kind == git_fetch::Kind::Tree {
+            trees.insert(o.id, o.data);
+        }
+    })
+    .await
+    .unwrap();
+    let readme = trees.find(root, "AGENTS.md").unwrap().unwrap().id;
+    let mut files = Vec::new();
+    let one = git_fetch::Fetch::blobs(vec![readme]);
+    git.fetch(RECORDED_REPO, &auth, &one, |o| files.push(o))
+        .await
+        .unwrap();
+    assert_eq!((files.len(), files[0].id), (1, readme));
+    assert!(files[0].data.starts_with(b"# AGENTS.md"));
+
+    // Without Contents, for a repo it can't see and with a dead token, git says the same thing.
+    let (_, without) = fake.token(json!({ "issues": "read" })).await;
+    let without = without["token"].as_str().unwrap();
+    let refused = |r| matches!(r, Err(git_fetch::Error::NoAccess));
+    assert!(refused(fake.main(&git, without).await));
+    assert!(refused(fake.main(&git, "ghs_dead").await));
+    let elsewhere = git.refs("acme/web", &auth, &["refs/heads/".into()]).await;
+    assert!(matches!(elsewhere, Err(git_fetch::Error::NoAccess)));
+    let unknown = git.refs("acme/none", &auth, &["refs/heads/".into()]).await;
+    assert!(matches!(unknown, Err(git_fetch::Error::NoAccess)));
+
+    // They're counted by what they ask, with the REST calls.
+    let calls = fake.state().await["calls"]["installation"].clone();
+    assert_eq!(calls["GIT fetch"], 3, "{calls}");
+    assert!(calls["GIT ls-refs"].as_u64().unwrap() >= 4, "{calls}");
+}
+
+#[tokio::test]
+async fn git_can_be_slow_fail_refuse_a_stream_and_end_its_connections() {
+    let fake = start().await;
+    let git = fake.git();
+    let token = fake.code_token().await;
+    let tip = fake.main(&git, &token).await.unwrap();
+
+    let endpoint = "/*/*/git-upload-pack";
+    fake.control(
+        reqwest::Method::POST,
+        "/faults/latency",
+        json!({ "endpoint": endpoint, "ms": 700, "count": 1 }),
+    )
+    .await;
+    let asked = Instant::now();
+    fake.main(&git, &token).await.unwrap();
+    assert!(asked.elapsed() >= Duration::from_millis(700));
+
+    fake.fail_next(endpoint, 502).await;
+    let failed = fake.main(&git, &token).await;
+    assert!(
+        matches!(failed, Err(git_fetch::Error::Status(502))),
+        "{failed:?}"
+    );
+
+    // A refused stream is sent again a few times before anyone hears of it (reqwest does).
+    fake.control(reqwest::Method::PUT, "/git", json!({ "refuse": 20 }))
+        .await;
+    let refused = fake.main(&git, &token).await;
+    assert!(
+        matches!(refused, Err(git_fetch::Error::Refused)),
+        "{refused:?}"
+    );
+    let left = fake.state().await["git"]["refusing"].as_i64().unwrap();
+    assert!((1..20).contains(&left), "{left}");
+    fake.control(reqwest::Method::PUT, "/git", json!({ "refuse": 0 }))
+        .await;
+    assert_eq!(fake.main(&git, &token).await.unwrap(), tip);
+
+    // Every connection is ended while a request is under way: that one is answered, and the next
+    // goes over another.
+    fake.control(
+        reqwest::Method::POST,
+        "/faults/latency",
+        json!({ "endpoint": endpoint, "ms": 700, "count": 1 }),
+    )
+    .await;
+    let (slow, ()) = tokio::join!(fake.main(&git, &token), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fake.control(reqwest::Method::PUT, "/git", json!({ "goaway": true }))
+            .await;
+    });
+    assert_eq!(slow.unwrap(), tip);
+    assert_eq!(fake.main(&git, &token).await.unwrap(), tip);
+}
+
+#[tokio::test]
+async fn an_installation_keeps_what_it_had_until_its_owner_approves() {
+    let fake = start().await;
+    let mut rx = receiver(&fake).await;
+    let one = format!("/app/installations/{RECORDED}");
+    let get = reqwest::Method::GET;
+    let asks = manifest()["default_permissions"].clone();
+    let (_, app) = fake.as_app(get.clone(), "/app", Value::Null).await;
+    assert_eq!(app["permissions"], asks);
+    let (_, all) = fake
+        .as_app(get.clone(), "/app/installations", Value::Null)
+        .await;
+    let mine = |all: &Value| {
+        let mut each = all.as_array().unwrap().iter();
+        each.find(|i| i["id"] == RECORDED).unwrap().clone()
+    };
+    assert_eq!(mine(&all)["permissions"], asks);
+    assert_eq!(mine(&all)["account"]["type"], "Organization");
+
+    // The App asks for two more than the owner approved: a token for one is a 422.
+    let owner = fixture::recorded::OWNER;
+    fake.grants(json!({ "login": owner, "pending": ["contents", "checks"] }))
+        .await;
+    let (_, held) = fake.as_app(get.clone(), &one, Value::Null).await;
+    assert_eq!(held["permissions"]["contents"], Value::Null, "{held}");
+    assert_eq!(held["permissions"]["issues"], "write");
+    let events = held["events"].as_array().unwrap();
+    assert!(!events.contains(&json!("push")) && events.contains(&json!("issues")));
+    let (status, refused) = fake.token(json!({ "contents": "read" })).await;
+    assert_eq!(status, 422);
+    assert_eq!(
+        refused["message"],
+        "The permissions requested are not granted to this installation."
+    );
+    // Whatever it does hold still comes.
+    assert_eq!(fake.token(json!({ "issues": "read" })).await.0, 201);
+    let (_, app) = fake.as_app(get.clone(), "/app", Value::Null).await;
+    assert_eq!(app["permissions"], asks, "the App asks all the same");
+    assert!(
+        received_for(&mut rx, Duration::from_secs(2))
+            .await
+            .is_empty()
+    );
+
+    // Approved: the webhook has the whole new sets.
+    fake.grants(json!({ "login": owner, "grant": ["contents", "checks"] }))
+        .await;
+    let got = received_for(&mut rx, Duration::from_secs(3)).await;
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].event, "installation");
+    let p = got[0].payload();
+    assert_eq!(p["action"], "new_permissions_accepted");
+    assert_eq!(p["installation"]["id"], RECORDED);
+    assert_eq!(p["installation"]["permissions"], asks);
+    let events = p["installation"]["events"].as_array().unwrap();
+    assert!(events.contains(&json!("push")), "{events:?}");
+    let git = fake.git();
+    let token = fake.code_token().await;
+    fake.main(&git, &token).await.unwrap();
+
+    // The App stops asking: it's gone from every installation at once, live tokens included.
+    fake.grants(json!({ "withhold": ["contents"] })).await;
+    let gone = fake.main(&git, &token).await;
+    assert!(matches!(gone, Err(git_fetch::Error::NoAccess)));
+    let (_, all) = fake.as_app(get, "/app/installations", Value::Null).await;
+    let each = all.as_array().unwrap().iter();
+    let mut contents = each.map(|i| &i["permissions"]["contents"]);
+    assert!(contents.all(Value::is_null), "{all}");
+}
+
+#[tokio::test]
+async fn a_withdrawn_permission_sends_nothing_and_each_api_refuses_in_its_own_way() {
+    let fake = start().await;
+    let mut rx = receiver(&fake).await;
+    let (_, minted) = fake.token(Value::Null).await;
+    let token = minted["token"].clone();
+    let secret = token.as_str().unwrap();
+    let git = fake.git();
+    let tip = fake.main(&git, secret).await.unwrap().to_string();
+    let query = "query CommitLines($owner: String!, $name: String!, $o0: GitObjectID!) {
+      repository(owner: $owner, name: $name) {
+        o0: object(oid: $o0) { ... on Commit { additions deletions author { user { login } } } }
+      }
+    }";
+    let vars = json!({ "owner": "AdvanGrid", "name": "beghu", "o0": tip });
+    let answer = fake.graphql(secret, query, vars.clone()).await;
+    assert!(
+        answer["data"]["repository"]["o0"]["additions"].is_i64(),
+        "{answer}"
+    );
+    let typical = fixture::state::TYPICAL;
+    let pull = format!("/repos/{RECORDED_REPO}/pulls/{typical}/files");
+    assert_eq!(fake.get(&pull, &token).await.status(), 200);
+
+    let owner = fixture::recorded::OWNER;
+    fake.grants(json!({ "login": owner, "withhold": ["contents", "pull_requests"] }))
+        .await;
+    // Git: a 404. GraphQL: a null, and why. REST: a 403.
+    let refused = fake.main(&git, secret).await;
+    assert!(matches!(refused, Err(git_fetch::Error::NoAccess)));
+    let answer = fake.graphql(secret, query, vars).await;
+    assert_eq!(answer["data"]["repository"]["o0"], Value::Null, "{answer}");
+    assert_eq!(answer["errors"][0]["type"], "FORBIDDEN", "{answer}");
+    let res = fake.get(&pull, &token).await;
+    assert_eq!(res.status(), 403);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["message"], "Resource not accessible by integration");
+    // Issues are another permission.
+    let issues = format!("/repos/{RECORDED_REPO}/issues?sort=updated&direction=asc&per_page=1");
+    assert_eq!(fake.get(&issues, &token).await.status(), 200);
+
+    // Nor do the events behind them come any more, and nothing said so.
+    fake.control(
+        reqwest::Method::POST,
+        "/push",
+        json!({ "repo": RECORDED_REPO, "number": fixture::state::TYPICAL }),
+    )
+    .await;
+    assert!(
+        received_for(&mut rx, Duration::from_secs(3))
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_push_is_told_for_each_branch_of_the_repo_it_moved() {
+    let fake = start().await;
+    let mut rx = receiver(&fake).await;
+    let git = fake.git();
+    let token = fake.code_token().await;
+    let was = fake.main(&git, &token).await.unwrap().to_string();
+    let post = reqwest::Method::POST;
+    let to_main = json!({ "repo": RECORDED_REPO, "branch": "main", "commits": 2 });
+    let moved = fake.control(post.clone(), "/push", to_main).await;
+    let now = fake.main(&git, &token).await.unwrap().to_string();
+    assert_eq!(moved["head"], now.as_str());
+    let got = received_for(&mut rx, Duration::from_secs(3)).await;
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].event, "push");
+    let p = got[0].payload();
+    assert_eq!(p["ref"], "refs/heads/main");
+    assert_eq!((&p["before"], &p["after"]), (&json!(was), &json!(now)));
+    assert_eq!(p["forced"], false);
+    assert_eq!(p["installation"]["id"], RECORDED);
+
+    // A PR's own branch, forced; and one in a fork, whose pushes go to the fork alone.
+    let state = |number: i64, more: Value| {
+        let mut p = json!({ "repo": RECORDED_REPO, "number": number });
+        for (k, v) in more.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    };
+    let forced = state(fixture::state::TYPICAL, json!({ "force": true }));
+    fake.control(post.clone(), "/push", forced).await;
+    let got = received_for(&mut rx, Duration::from_secs(3)).await;
+    let events: Vec<&str> = got.iter().map(|r| &*r.event).collect();
+    assert_eq!(events, ["push", "pull_request"]);
+    let p = got[0].payload();
+    assert_eq!(p["ref"], "refs/heads/state/typical");
+    assert_eq!(p["forced"], true);
+    assert_eq!(p["after"], got[1].payload()["after"]);
+    let fork = state(fixture::state::FORK, json!({}));
+    fake.control(post, "/push", fork).await;
+    let got = received_for(&mut rx, Duration::from_secs(3)).await;
+    let events: Vec<&str> = got.iter().map(|r| &*r.event).collect();
+    assert_eq!(events, ["pull_request"]);
+    let head = got[0].payload()["pull_request"]["head"].clone();
+    assert_eq!(head["repo"]["fork"], true, "{head}");
+    assert_ne!(head["repo"]["full_name"], RECORDED_REPO);
 }

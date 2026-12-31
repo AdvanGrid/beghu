@@ -198,10 +198,7 @@ pub(crate) async fn middleware(State(fake): State<Fake>, req: Request, next: Nex
             .await;
         match held {
             Ok(Some(held)) if !any.iter().any(|p| holds(&held, p, least)) => {
-                return api::error(
-                    StatusCode::FORBIDDEN,
-                    "Resource not accessible by integration",
-                );
+                return crate::writes::lacking(any, least);
             }
             Ok(_) => {}
             Err(e) => return api::internal(e),
