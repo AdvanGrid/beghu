@@ -147,11 +147,38 @@ export function createMap(o: { ctl: () => PhoneCtl; drawer: Accessor<number> }) 
       placed = true;
       const h = held;
       held = undefined;
-      untrack(() => (h ? go(h, 0) : fitAll(0)));
+      const was = c.turned();
+      untrack(() => {
+        if (h) return go(h, 0);
+        if (!was) return fitAll(0);
+        // The desktop's canvas, its middle in the map's: as the window left it.
+        restore(undefined);
+        const at = middle();
+        go({ x: at.x - was.x * was.z, y: at.y - was.y * was.z, z: was.z }, 0);
+      });
     },
   );
 
+  /** The middle of the map above the drawer. */
+  const middle = () =>
+    untrack(() => {
+      const a = room();
+      return { x: a.w / 2, y: a.top + a.h / 2 };
+    });
+
+  /** Back to an entry: its view, held there while the canvas glides back. */
+  const restore = (v: View | undefined) => {
+    want = undefined;
+    clearTimeout(timer);
+    holdUntil = performance.now() + GLIDE_MS + 150;
+    held = undefined;
+    if (!v) return;
+    if (mv() && placed) go(v, 0);
+    else held = v;
+  };
+
   const hooks: MapHooks = {
+    middle: () => (mv() ? middle() : { x: 0, y: 0 }),
     chrome: () => <Chrome ctl={o.ctl()} fit={fitAll} />,
     tap({ it, title, double }) {
       const ctl = o.ctl();
@@ -193,16 +220,7 @@ export function createMap(o: { ctl: () => PhoneCtl; drawer: Accessor<number> }) 
     centre: () => untrack(centre),
     /** The view as it is, for a history entry. */
     view: () => untrack(() => mv()?.view()),
-    /** Back to an entry: its view, held there while the canvas glides back. */
-    restore(v: View | undefined) {
-      want = undefined;
-      clearTimeout(timer);
-      holdUntil = performance.now() + GLIDE_MS + 150;
-      held = undefined;
-      if (!v) return;
-      if (mv() && placed) go(v, 0);
-      else held = v;
-    },
+    restore,
   };
 }
 

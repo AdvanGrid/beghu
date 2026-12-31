@@ -1231,8 +1231,8 @@ const s = stylex.create({
     maxWidth: 210,
   },
   // On a phone the scenario picker has a line of its own, the select taking what the label leaves.
-  pickerWide: { flexBasis: { default: "auto", [media.phone]: "100%" }, minWidth: 0 },
-  wide: { flexGrow: { default: 0, [media.phone]: 1 }, maxWidth: { default: 360, [media.phone]: "100%" }, minWidth: 0 },
+  pickerWide: { flexBasis: { default: "auto", [media.pages]: "100%" }, minWidth: 0 },
+  wide: { flexGrow: { default: 0, [media.pages]: 1 }, maxWidth: { default: 360, [media.pages]: "100%" }, minWidth: 0 },
   switch: { borderColor: colors.line, borderRadius: 6, borderStyle: "solid", borderWidth: 1, overflow: "hidden", display: "inline-flex" },
   seg: {
     borderWidth: 0,

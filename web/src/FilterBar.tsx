@@ -9,6 +9,7 @@ import type { MatchMode } from "./bindings/MatchMode";
 import { QUERY_SET, applied, blendFits, effectiveMatch, hasText, markModeSwitch, MATCHES, hasToken, modeOf, queryOf, SORTS, sortValueOf, tokenAt, withChain, withMatch, withMode, withQuery, withSort, withToken, chainOf, type Chain, type Mode, type SortValue } from "./query";
 import { colors, fonts } from "./tokens.stylex";
 import { atOfPath, atString } from "./at";
+import { closePage } from "./pages";
 
 const MODES: { value: Mode; label: string }[] = [
   { value: "list", label: "List" },
@@ -52,11 +53,18 @@ export function FilterBar() {
   const [focused, setFocused] = createSignal(false);
   const navigate = useNavigate();
   let box!: HTMLInputElement;
-  // The keys' way in (keys.ts): the caret goes to the end, to add a token.
-  touch("focusFilter", () => {
-    box.focus();
-    box.setSelectionRange(box.value.length, box.value.length);
-  });
+  // The keys' way in (keys.ts): the caret goes to the end, to add a token. From a page over the
+  // list, which closes for it.
+  touch("focusFilter", () =>
+    closePage(
+      `/issues${location.search}`,
+      (to) => navigate(to, { scroll: false }),
+      () => {
+        box.focus();
+        box.setSelectionRange(box.value.length, box.value.length);
+      },
+    ),
+  );
   // "New issue" beside the presets, by key: the create form in the panel, the view kept.
   touch("create", () => navigate(`/new${location.search}`));
   // List | Tree | Focus: the view's mode, in the URL (`?mode=tree`) as a new history entry, so

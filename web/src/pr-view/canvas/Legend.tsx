@@ -199,16 +199,16 @@ const s = stylex.create({
   // Above a phone's drawer (#186, `--drawer-h`, the order of actions' legend), else 12 px up.
   // On a phone (the order of actions' key) at the bottom right: the lifelines' heads run down the left.
   slot: {
-    alignItems: { default: "normal", [media.phone]: "flex-end" },
+    alignItems: { default: "normal", [media.pages]: "flex-end" },
     display: "flex",
     flexDirection: "column",
     justifyContent: "flex-end",
     position: "absolute",
     zIndex: 20,
     bottom: "calc(var(--drawer-h, 0px) + 12px)",
-    left: { default: "var(--key-left, 12px)", [media.phone]: "auto" },
+    left: { default: "var(--key-left, 12px)", [media.pages]: "auto" },
     maxHeight: "50%",
-    right: { default: "auto", [media.phone]: 12 },
+    right: { default: "auto", [media.pages]: 12 },
   },
   keyButton: {
     borderColor: colors.line,

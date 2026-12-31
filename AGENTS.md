@@ -65,11 +65,17 @@ CI runs all of these; run them before you commit:
   or add a trigger
 - The browser suite, against a running stack: `./dev-ctl start --scale 1k`, then
   `npm --prefix web run e2e` (set `DEV_APP_PORT` as for `./dev-ctl` if you changed it). It runs in
-  Chromium, and the PR view's phone specs also in WebKit (`phone-webkit`, iOS Safari's stand-in):
-  `npx playwright install --with-deps chromium webkit` in `web/`, as CI does. A host without
-  WebKit's system libraries runs the phone specs in Chromium's mobile emulation (`phone`) and
+  Chromium, and the specs of the pages below 900 px (`pages.spec.ts`) and of the PR view on a phone
+  (`phone.spec.ts`) also in WebKit (`phone-webkit`, iOS Safari's stand-in):
+  `npx playwright install --with-deps chromium webkit` in `web/`, as CI does. WebKit sends the
+  session's Secure cookies to https only, so Playwright starts an HTTPS front to the stack for it
+  (`web/e2e/https-front.ts`, with `openssl`), on the app's port + 270 or `DEV_FRONT_PORT`. The
+  run's last lines say how many of its specs WebKit ran; in CI, none passing fails the job. A host
+  without WebKit's system libraries runs these specs in Chromium's mobile emulation (`phone`) and
   leaves `phone-webkit` to CI. A real iPhone (Safari) and Android phone, in both themes, stay a
-  manual check on the PR view's build checklist (#186)
+  manual check: on the PR view's build checklist (#186), and for the pages (#261) opening and
+  closing an issue and a PR (the button, the phone's Back), swiping between a PR's tabs, a comment
+  typed with the on-screen keyboard up, and a turn of the phone with it half-written
 
 ## Rules
 

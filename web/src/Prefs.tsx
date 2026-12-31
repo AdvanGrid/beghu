@@ -23,7 +23,7 @@ import { getCliSignIns, installLine, loginLine, revokeSignIn, type CliSignIn } f
 import { ago, fullDate } from "./time";
 import { Failure } from "./Root";
 import { StillImporting } from "./WhileImporting";
-import { colors, fonts } from "./tokens.stylex";
+import { colors, fonts, media } from "./tokens.stylex";
 
 /** How long a recorded key waits for a second one, to make a sequence. */
 const SECOND_KEY_MS = 1200;
@@ -546,7 +546,7 @@ const s = stylex.create({
     backgroundColor: colors.bg,
     borderInlineStartColor: colors.line,
     borderInlineStartStyle: "solid",
-    borderInlineStartWidth: 1,
+    borderInlineStartWidth: { default: 1, [media.pages]: 0 },
     display: "flex",
     flexBasis: 0,
     flexDirection: "column",
@@ -579,6 +579,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
+    display: { default: "inline", [media.pages]: "none" },
   },
   intro: {
     margin: 0,

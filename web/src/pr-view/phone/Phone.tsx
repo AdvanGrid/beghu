@@ -1,4 +1,4 @@
-// The PR view on a phone (#186, below 720 px; the view's own chunk, View.tsx loads it): one
+// The PR view on a page (#186 and #261, ../../pages.ts; its own chunk, View.tsx loads it): one
 // screen. The canvas fills the area under the top bar as a map (Map.tsx), starting folded to
 // groups, with a drawer over it holding two tabs: Elements (Path's column for whatever is picked,
 // Elements.tsx) and Details (the desktop panel for the selection, ending with a folded "Drawn as":
@@ -33,11 +33,12 @@
 //   tab panel; its handle says whether the drawer is up past its peek (`aria-expanded`). Its
 //   foot keeps clear of a phone's home indicator (`env(safe-area-inset-bottom)`).
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack, type Accessor } from "solid-js";
 import { useLocation } from "@solidjs/router";
 import type { IssueDetail } from "../../api";
 import type { Graph } from "../../analysis";
 import { parseAt } from "../../at";
+import { touch } from "../../keys";
 import { colors, fonts } from "../../tokens.stylex";
 import { Canvas, DOUBLE_MS, type View } from "../canvas/Canvas";
 import { CrumbRow } from "../Crumb";
@@ -99,6 +100,9 @@ interface Kept {
   kept?: Subject;
 }
 
+/** The drawer as it was. */
+type Left = Pick<Kept, "tab" | "inside" | "kept"> & { height: number };
+
 /**
  * The phone's view. `Analysed` is the view's (Analysed.tsx), handed over rather than imported, so
  * this chunk imports nothing back from the view's.
@@ -108,13 +112,16 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
   const c = useCanvas();
   const m = () => nav.model();
   const location = useLocation<{ back?: string }>();
-  const [tab, setTab] = createSignal<Tab>("elements");
-  const [inside, setInside] = createSignal<string>();
+  // A window that comes back to this layout finds the drawer as it left it.
+  const left = untrack(() => props.steps.left.drawer) as Left | undefined;
+  const [tab, setTab] = createSignal<Tab>(left?.tab ?? "elements");
+  const [inside, setInside] = createSignal<string | undefined>(left?.inside);
   const [room, setRoom] = createSignal(0);
-  const [height, setHeight] = createSignal(0);
+  const [height, setHeight] = createSignal(left?.height ?? 0);
   const [dragging, setDragging] = createSignal(false);
   /** What the drawer is about while a line is picked: what it was about before. */
-  const [kept, setKept] = createSignal<Subject>();
+  const [kept, setKept] = createSignal<Subject | undefined>(left?.kept);
+  onCleanup(() => untrack(() => (props.steps.left.drawer = { tab: tab(), inside: inside(), kept: kept(), height: height() } satisfies Left)));
 
   const half = () => Math.round(room() * 0.5);
   const full = () => Math.max(half(), room() - KEEP);
@@ -372,6 +379,11 @@ export function Phone(props: { steps: PhoneSteps; where: string; graph: Accessor
     switchTab(TABS[to]!);
     document.getElementById(`phone-tab-${TABS[to]!}`)?.focus();
   };
+
+  // The keys of a PR's tabs, by place: the pages the view has. (Files, the first, comes with its page.)
+  touch("prTab2", () => nav.tab("canvas"), undefined, "Map as blocks");
+  touch("prTab3", () => switchTab("elements"), undefined, "Elements");
+  touch("prTab4", () => nav.tab("order"), undefined, "Map as order of actions");
 
   const title = createMemo(() => subjectTitle(m(), purposesOf(m()), sc(), subject()));
   const pr = () => parseAt(props.where);

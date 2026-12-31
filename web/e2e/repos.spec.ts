@@ -64,6 +64,33 @@ test("a user with no installation installs the App, comes back to pick repos, an
   }
 });
 
+test("a reset that lands while the picker's repos are being read has them read again", async ({ page }) => {
+  await page.goto("/auth/login?login=tomsj");
+  await page.waitForURL((u) => u.pathname === "/issues");
+  const thrown: Error[] = [];
+  page.on("pageerror", (e) => thrown.push(e));
+  // The stream opens, with its reset, once the first read is on its way, and that's held till the reset is through.
+  let asked!: () => void;
+  const reading = new Promise<void>((r) => (asked = r));
+  let reads = 0;
+  let answer!: () => void;
+  const answered = new Promise<void>((r) => (answer = r));
+  await page.route("**/api/repos", async (route) => {
+    asked();
+    if (++reads === 1) await answered;
+    await route.continue();
+  });
+  await page.route("**/api/stream*", async (route) => {
+    await reading;
+    await route.continue();
+  });
+  await page.goto("/repos");
+  await expect.poll(() => reads).toBe(2);
+  answer();
+  await expect(page.locator('[data-perf="pick-repo"]')).toHaveCount(11);
+  expect(thrown).toEqual([]);
+});
+
 test("the picker lists every visible repo, ticked as synced, and shows in both themes", async ({ page }) => {
   await page.goto("/auth/login?login=tomsj");
   await page.waitForURL((u) => u.pathname === "/issues");

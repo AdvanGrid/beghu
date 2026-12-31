@@ -94,6 +94,12 @@
 // `allFolders` (Shift+E) opens or closes them all. The tree's own Enter, arrows, Home and End are
 // ARIA's, and only on a row that has the focus.
 //
+// On a page the PR view (pr-view/phone/Phone.tsx) offers `prTab2` (the map as blocks), `prTab3` (the
+// drawer's Elements) and `prTab4` (the map as the order of actions), from its canvas too.
+//
+// With a page over the list (pages.ts, `covered`) the page is the `panel` area, wherever in it the
+// focus is, so the keys do what they do in a panel; `toList` closes it (Root.tsx).
+//
 // This file is in first-load JS, so it holds only what dispatch needs; the words the hint bar
 // and the overlay show are in Hints.tsx, loaded after first paint.
 import { createEffect, createSignal, getOwner, onCleanup } from "solid-js";
@@ -243,9 +249,9 @@ export const WHERE: Readonly<Record<Action, readonly Area[]>> = {
   nextChange: ["panel"],
   previousChange: ["panel"],
   prTab1: BROWSE,
-  prTab2: BROWSE,
-  prTab3: BROWSE,
-  prTab4: BROWSE,
+  prTab2: [...BROWSE, "canvas"],
+  prTab3: [...BROWSE, "canvas"],
+  prTab4: [...BROWSE, "canvas"],
   prTab5: BROWSE,
   filesTab: BROWSE,
   checksTab: BROWSE,
@@ -651,9 +657,17 @@ function areaOf(el: Element | null): Area {
   return marked ?? "page";
 }
 
-const [area, setArea] = createSignal<Area>("page");
+/** Whether a page covers the list (pages.ts): Root.tsx says. Reactive. */
+const [covered, setCovered] = createSignal(false);
+export { covered, setCovered };
+
+/** With a page over the list, nowhere in particular is in the page. */
+const inPage = (a: Area): Area => (a === "page" && covered() ? "panel" : a);
+/** Where the focus is this moment, for a key. */
+const whereNow = () => inPage(areaOf(document.activeElement));
+const [focusIn, setArea] = createSignal<Area>("page");
 /** Where the focus is now. Reactive. */
-export { area };
+export const area = (): Area => inPage(focusIn());
 
 /** The latest offered of `actions`, among those on offer that work in `where`. */
 function latest(actions: Iterable<Action>, where: Area): Action | undefined {
@@ -729,7 +743,7 @@ document.addEventListener("focusout", (e) => setArea(areaOf(e.relatedTarget as E
 window.addEventListener("keydown", (e) => {
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
   if (altGraph(e)) {
-    const typed = typedAction(e, areaOf(document.activeElement));
+    const typed = typedAction(e, whereNow());
     if (typed !== undefined) {
       e.preventDefault();
       trigger(typed);
@@ -738,7 +752,7 @@ window.addEventListener("keydown", (e) => {
   }
   // Holding Shift for a sequence's second key isn't that key yet.
   if (MODIFIERS.has(e.key)) return;
-  const where = areaOf(document.activeElement);
+  const where = whereNow();
   if (where === "help") return endSequence();
   // A sequence's second key, on the keymap it started on; any other key ends it, and counts as itself.
   if (pending) {

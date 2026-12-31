@@ -42,12 +42,13 @@
 // - The crumb (#219 §3, Crumb.tsx): one row under the top bar's tabs, on every tab, the view's
 //   one way up (Scope › Focus); its scope crumbs (`Nav.scopeTo`) and a step's scenario and chapter
 //   (`Nav.order`) are new entries. On a phone it's the drawer's (phone/Phone.tsx).
-// - Below 720 px, the phone's view (#186, phone/Phone.tsx, its own chunk): one screen, the canvas
-//   as a map under a drawer holding Path's column (Elements) and the panel (Details), with its
-//   own top bar in place of this one. Width picks the layout: crossing 720 px swaps them, the
-//   scope, the focus and the settings kept. While the graph or the phone's chunk loads, or
-//   either fails (no analysis among them), a phone gets a bar with the way out, "← #‹n›" to the
-//   PR's panel (`PhoneStub`): the app's header isn't shown on a phone's view (Root.tsx).
+// - On a page (../pages.ts: below 900 px, or a phone on its side), the phone's view (#186,
+//   phone/Phone.tsx, its own chunk): one screen, the canvas as a map under a drawer holding Path's
+//   column (Elements) and the panel (Details), with its own top bar in place of this one. The
+//   window picks the layout: crossing swaps them, the scope, the focus, the settings, what's open
+//   and the map's place kept (canvas/store.ts). With a mouse the app's hint line stays. While the graph or the phone's chunk loads, or
+//   either fails (no analysis among them), a page gets a bar with the way out, "← #‹n›" to the
+//   PR's panel (`PhoneStub`): the app's header isn't shown on the view's page (Root.tsx).
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, Errored, For, lazy, Loading, onSettled, refresh, Show, untrack, type Accessor } from "solid-js";
 import { revalidate, useLocation, useNavigate, type RouteSectionProps } from "@solidjs/router";
@@ -56,6 +57,7 @@ import { AnalyseStart } from "../Analyse";
 import { getGraph, takePreloaded, type Graph } from "../analysis";
 import { at, atString, idAt, parseAt } from "../at";
 import { onAnalysis, onPush } from "../live";
+import { pages } from "../pages";
 import { Failure, reloadOnce } from "../Root";
 import { ChunkFailed } from "../router";
 import { colors, fonts, media } from "../tokens.stylex";
@@ -73,7 +75,7 @@ import { rootOf, trailParam } from "./path/trail";
 import { parseState, sameScope, sameSel, scopeString, selString, writeState, type Replacing, type Scope, type Sel, type Tab, type ViewState } from "./state";
 import { ui } from "./ui";
 
-/** The phone's view (#186): its own chunk, loaded below 720 px. */
+/** The phone's view (#186): its own chunk, loaded on a page. */
 const Phone = lazy(
   () =>
     import("./phone/Phone").catch((e: unknown) => {
@@ -81,19 +83,6 @@ const Phone = lazy(
     }),
   { export: "Phone" },
 );
-
-/** Whether the window is a phone's width (below 720 px, the tokens' `media.phone`), as it changes. */
-function createPhone(): Accessor<boolean> {
-  const q = typeof matchMedia === "function" ? matchMedia(media.phone.replace(/^@media\s*/, "")) : undefined;
-  const [on, setOn] = createSignal(q?.matches ?? false);
-  onSettled(() => {
-    if (!q) return;
-    const change = () => setOn(q.matches);
-    q.addEventListener("change", change);
-    return () => q.removeEventListener("change", change);
-  });
-  return on;
-}
 
 /**
  * The phone's steps (#186): each a browser history entry (nav.ts `entry`), keeping what the canvas
@@ -104,6 +93,8 @@ export interface PhoneSteps {
   step: () => void;
   /** Whether there's a step to go back to. */
   canBack: Accessor<boolean>;
+  /** The map and drawer as they were when the window last left their layout, for them to come back to. */
+  left: { drawer?: unknown };
   /** What the map and drawer keep per entry, and how they get it back; undone with the returned function. */
   keep: (k: { snap: () => unknown; restore: (s: unknown) => void }) => () => void;
 }
@@ -148,7 +139,7 @@ type Back = { back?: string; step?: number; depth?: number; stepping?: string };
 export function PrView(props: RouteSectionProps) {
   /** The body's moves, once it's there: the tabs switch through them. */
   const [nav, setNav] = createSignal<Nav>();
-  const phone = createPhone();
+  const phone = pages;
   const where = createMemo(() => atString(at(props.params.owner ?? "", props.params.repo ?? "", props.params.number ?? "")));
   // The first reads are the route preload's, as it started them; any after (a Retry, Show it,
   // another PR) go through the query cache.
@@ -386,8 +377,6 @@ function NoAnalysisYet(props: { where: string; detail: Accessor<IssueDetail>; lo
 /** How many entries' snapshots a page keeps for Back. */
 const KEPT = 200;
 
-/** Below this width the panel goes under the canvas. */
-const NARROW = 900;
 /** The narrowest either side of the divider may be. */
 const MIN_SIDE = 320;
 const DIVIDER = 4;
@@ -645,6 +634,7 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   const steps: PhoneSteps = {
     step: nav.entry,
     canBack: () => depth() > 0,
+    left: {},
     keep: (k) => {
       keeper = k;
       return () => {
@@ -694,7 +684,6 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   // The panel's width, kept on this device, and the divider that sets it.
   const [preferred, setPreferred] = createSignal(readWidth());
   const [room, setRoom] = createSignal(0);
-  const [narrow, setNarrow] = createSignal(false);
   const width = () => {
     const total = room() - DIVIDER;
     const want = preferred() ?? Math.max(MIN_SIDE, total * 0.4);
@@ -702,13 +691,9 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
   };
   let row!: HTMLDivElement;
   onSettled(() => {
-    const ro = new ResizeObserver(() => {
-      setRoom(row.clientWidth);
-      setNarrow(window.innerWidth < NARROW);
-    });
+    const ro = new ResizeObserver(() => setRoom(row.clientWidth));
     ro.observe(row);
     setRoom(row.clientWidth);
-    setNarrow(window.innerWidth < NARROW);
     const onStorage = (e: StorageEvent) => {
       if (e.key === WIDTH_KEY) setPreferred(readWidth());
     };
@@ -798,24 +783,22 @@ function Body(props: { graph: Accessor<Graph>; detail: Accessor<IssueDetail>; wh
               </Errored>
             </Show>
           </div>
-          <Show when={!narrow()}>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize the panel"
-              aria-valuemin={MIN_SIDE}
-              aria-valuemax={Math.max(MIN_SIDE, room() - DIVIDER - MIN_SIDE)}
-              aria-valuenow={width()}
-              title="Drag to resize; double-click to reset"
-              {...stylex.attrs(s.divider)}
-              onPointerDown={drag}
-              onDblClick={() => {
-                setPreferred(undefined);
-                writeWidth(undefined);
-              }}
-            />
-          </Show>
-          <aside aria-label="Details" {...stylex.attrs(s.panel, narrow() ? s.panelNarrow : s.panelWidth(width()))}>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize the panel"
+            aria-valuemin={MIN_SIDE}
+            aria-valuemax={Math.max(MIN_SIDE, room() - DIVIDER - MIN_SIDE)}
+            aria-valuenow={width()}
+            title="Drag to resize; double-click to reset"
+            {...stylex.attrs(s.divider)}
+            onPointerDown={drag}
+            onDblClick={() => {
+              setPreferred(undefined);
+              writeWidth(undefined);
+            }}
+          />
+          <aside aria-label="Details" {...stylex.attrs(s.panel, s.panelWidth(width()))}>
             <Panel note={note()?.text} dismiss={() => setNote(undefined)} />
           </aside>
           </Show>
@@ -941,7 +924,7 @@ const s = stylex.create({
   startLoading: { height: 28 },
   body: {
     display: "flex",
-    flexDirection: { default: "row", [media.stacked]: "column" },
+    flexDirection: { default: "row", [media.pages]: "column" },
     flexGrow: 1,
     position: "relative",
     minHeight: 0,
@@ -955,7 +938,6 @@ const s = stylex.create({
   },
   panel: { backgroundColor: colors.bg, flexShrink: 0, minHeight: 0, overflowY: "auto", },
   panelWidth: (w: number) => ({ width: w }),
-  panelNarrow: { flexBasis: 0, flexGrow: 1, borderTopColor: colors.line, borderTopStyle: "solid", borderTopWidth: 1 },
   newer: {
     borderRadius: 999,
     gap: 10,

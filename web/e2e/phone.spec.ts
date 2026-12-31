@@ -9,16 +9,18 @@
 // folded behind Key and saying "double-tap", and the map fitted again on leaving it; the map at its fit from its first frame on a load, with no glide;
 // Start over under View wherever there's something to start over from; a link followed in Details
 // offering one way back; no app header or key-hint
-// bar, and a way out to the PR while the view loads, fails or has no analysis; and at 720 px the
-// desktop view, unchanged, a block opened on either side of it staying open.
+// bar, and a way out to the PR while the view loads, fails or has no analysis; and at 900 px the
+// desktop view, unchanged, a block opened on either side of it staying open and the map's place
+// kept. (Pages themselves, #261, are pages.spec.ts's.)
 //
 // The projects run it at a phone's size with touch: `phone` in Chromium's mobile emulation and
 // `phone-webkit` in WebKit (iPhone 13's viewport), as iOS Safari's stand-in
 // (playwright.config.ts). Every tap on the map checks the map took it as a finger's
 // (`data-tapped="touch"`), not as the click a browser sends after it, so neither project passes
 // on the click path. A drag (the drawer's) needs more than a tap: Chromium's DevTools touch
-// events drive it, which WebKit has no way to, so that test is Chromium's. WebKit skips the whole
-// spec while the stack is http (below). It only reads tomsj's analysis.
+// events drive it, which WebKit has no way to, so that test is Chromium's. WebKit reads the stack through an
+// HTTPS front (https-front.ts), as it sends no Secure cookie over http. It only reads tomsj's
+// analysis.
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { committed } from "./analyses";
 
@@ -49,21 +51,22 @@ const viewOf = (page: Page) =>
     const st = (el as HTMLElement).style;
     return { x: Math.round(parseFloat(st.getPropertyValue("--tx"))), y: Math.round(parseFloat(st.getPropertyValue("--ty"))), z: Number(Number(st.getPropertyValue("--z")).toFixed(3)) };
   });
-/** Waits for the map's view to stop moving, and returns it: the same at two reads far enough
- * apart that a pan under way (300 ms) shows between them. */
+/** Waits for the map's view to stop moving, and returns it: the same at three reads far enough
+ * apart that a pan under way (300 ms), or one a slow host starts late, shows between them. */
 async function steadyView(page: Page) {
   // A tap's placement waits out the double tap it may begin (350 ms), then pans (300 ms).
   await page.waitForTimeout(450);
   let last = await viewOf(page);
+  let same = 0;
   await expect
     .poll(async () => {
       await page.waitForTimeout(150);
       const now = await viewOf(page);
-      const same = JSON.stringify(now) === JSON.stringify(last);
+      same = JSON.stringify(now) === JSON.stringify(last) ? same + 1 : 0;
       last = now;
       return same;
     }, { intervals: [0] })
-    .toBe(true);
+    .toBeGreaterThanOrEqual(2);
   return last;
 }
 const height = async (page: Page) => Number(await drawer(page).getAttribute("data-height"));
@@ -109,6 +112,8 @@ async function twoTaps(page: Page, p: { x: number; y: number }) {
   if (page.context().browser()?.browserType().name() !== "chromium") {
     await page.touchscreen.tap(p.x, p.y);
     await page.touchscreen.tap(p.x, p.y);
+    // iOS sends a double click after them; Playwright's WebKit, whose taps are each on their own, doesn't.
+    await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, clientX: x, clientY: y, detail: 2 })), p);
     return;
   }
   const cdp = await page.context().newCDPSession(page);
@@ -153,12 +158,6 @@ async function tapTitle(page: Page, id: string) {
 
 /** The column group holding top-level part `id`, as the canvas names it. */
 const CHANGED = "column:changed";
-
-// WebKit can't sign in to the http dev stack: it keeps the session's `Secure`, `__Host-` cookies
-// but never sends them to http://localhost (Chromium treats localhost as secure, WebKit doesn't),
-// so `/auth/callback` fails and every page is "signed out". Its touch is real (a tap is a
-// `pointerType: "touch"` pointer), so these run on it once the stack it reaches is https.
-test.skip(({ browserName }) => browserName === "webkit", "WebKit sends no Secure cookie to http://localhost: it can't sign in");
 
 test.beforeEach(async ({ page }) => {
   await signIn(page);
@@ -278,18 +277,18 @@ test("the map is at its fit from its first drawn frame on a load, with no glide 
     const world = document.querySelector<HTMLElement>('[data-perf="canvas-world"]')!;
     const tick = () => {
       w.zs.push(Number(world.style.getPropertyValue("--z")));
-      if (w.zs.length < 30) requestAnimationFrame(tick);
+      if (w.zs.length < 2000) requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   });
   await page.locator('[data-perf="phone-fit"]').tap();
-  await page.waitForFunction(() => (window as unknown as { zs: number[] }).zs.length >= 30);
-  const zs = await page.evaluate(() => (window as unknown as { zs: number[] }).zs);
   // A frame between the block's zoom and the whole (opened) drawing's: it glided (one is enough,
   // as a busy host may draw few frames in its 300 ms).
   const to = (await steadyView(page)).z;
   expect(to).not.toBeCloseTo(moved.z, 2);
-  const between = zs.filter((z) => z > Math.min(moved.z, to) + 0.001 && z < Math.max(moved.z, to) - 0.001);
+  const zs = await page.evaluate(() => (window as unknown as { zs: number[] }).zs);
+  const [first, last] = [zs[0]!, zs.at(-1)!];
+  const between = zs.filter((z) => z > Math.min(first, last) + 1e-6 && z < Math.max(first, last) - 1e-6);
   expect(between.length).toBeGreaterThan(0);
 });
 
@@ -871,9 +870,9 @@ test("Start over is under View wherever there's something to start over from, an
   else await expect(elements(page).locator('[data-perf="phone-view"]')).toHaveCount(0);
 });
 
-test("at 720 px and wider the desktop view is unchanged; below it, the phone's, the selection kept", async ({ page }) => {
+test("at 900 px and wider the desktop view is unchanged; below it, the phone's, the selection kept", async ({ page }) => {
   await open(page, "?sel=part:crates-server");
-  await page.setViewportSize({ width: 720, height: 800 });
+  await page.setViewportSize({ width: 900, height: 800 });
   await expect(page.locator('[data-perf="tab-canvas"]')).toBeVisible();
   await expect(page.locator('[data-perf="canvas-toolbar"]')).toBeVisible();
   await expect(page.locator('[data-perf="zoom-bar"]')).toBeVisible();
@@ -881,12 +880,12 @@ test("at 720 px and wider the desktop view is unchanged; below it, the phone's, 
   await expect(page.locator('[data-perf="app-footer"]')).toBeVisible();
   await expect(drawer(page)).toHaveCount(0);
   await expect(selOf(page)).toBe("part:crates-server");
-  await page.setViewportSize({ width: 719, height: 800 });
+  await page.setViewportSize({ width: 899, height: 800 });
   await expect(drawer(page)).toBeVisible();
   await expect(title(page)).toHaveText(nodeOf("crates-server").name);
 });
 
-test("a block opened on the phone stays open across 720 px and back, as a phone turned keeps the reader's place", async ({ page }) => {
+test("a block opened on the phone stays open across 900 px and back, as a window dragged keeps the reader's place", async ({ page }) => {
   await open(page);
   await tapItem(page, CHANGED);
   await settled(page);
@@ -895,8 +894,8 @@ test("a block opened on the phone stays open across 720 px and back, as a phone 
   await tapItem(page, box);
   await settled(page);
   await expect(item(page, box)).toHaveAttribute("aria-expanded", "true");
-  // Turned: the desktop view, the same blocks open and the same selection.
-  await page.setViewportSize({ width: 844, height: 390 });
+  // Wide: the desktop view, the same blocks open and the same selection.
+  await page.setViewportSize({ width: 1000, height: 700 });
   await expect(page.locator('[data-perf="tab-canvas"]')).toBeVisible();
   await settled(page);
   await expect(item(page, CHANGED)).toHaveAttribute("aria-expanded", "true");
@@ -921,7 +920,44 @@ test("a block opened on the phone stays open across 720 px and back, as a phone 
   await expect(page.locator('[data-perf="phone-back"]')).toBeVisible();
 });
 
-test("a purpose's fold keeps its scope (`at`) and its canvas across 720 px, and Back walks the same entries at both widths", async ({ page }) => {
+test("the map keeps the reader's zoom and place across 900 px, and a map they never moved is fitted anew", async ({ page }) => {
+  await open(page);
+  /** The map point at the middle of what the drawer leaves of it, and the zoom. */
+  const middle = () =>
+    page.evaluate(() => {
+      const st = (document.querySelector('[data-perf="canvas-world"]') as HTMLElement).style;
+      const [x, y, z] = ["--tx", "--ty", "--z"].map((k) => parseFloat(st.getPropertyValue(k))) as [number, number, number];
+      const box = document.querySelector('[data-perf="canvas-viewport"]')!.getBoundingClientRect();
+      const foot = document.querySelector('[data-perf="phone-drawer"]')?.getBoundingClientRect().top ?? box.bottom;
+      return { x: (box.width / 2 - x) / z, y: ((foot - box.top) / 2 - y) / z, z };
+    });
+  // Never moved: the desktop fits its own.
+  const fitted = await middle();
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await expect(page.locator('[data-perf="tab-canvas"]')).toBeVisible();
+  await settled(page);
+  await expect.poll(async () => Math.abs((await middle()).z - fitted.z)).toBeGreaterThan(0.01);
+  // Zoomed in by hand, it stays where the reader has it, at both widths.
+  const zoomIn = page.locator('[data-perf="zoom-in"]');
+  await zoomIn.click();
+  await zoomIn.click();
+  await steadyView(page);
+  const seen = await middle();
+  for (const size of [{ width: 390, height: 844 }, { width: 1000, height: 700 }]) {
+    await page.setViewportSize(size);
+    if (size.width < 900) await expect(drawer(page)).toBeVisible();
+    else await expect(drawer(page)).toHaveCount(0);
+    await settled(page);
+    await steadyView(page);
+    const now = await middle();
+    expect(now.z).toBeCloseTo(seen.z, 2);
+    // To the pixel across; down, the phone's middle is under its key strip, 34 px high.
+    expect(Math.abs(now.x - seen.x) * now.z).toBeLessThan(2);
+    expect(Math.abs(now.y - seen.y) * now.z).toBeLessThan(19);
+  }
+});
+
+test("a purpose's fold keeps its scope (`at`) and its canvas across 900 px, and Back walks the same entries at both widths", async ({ page }) => {
   const at = tops[1]!;
   const slug = `purpose:${at.id.replace(/^purpose:/, "")}`;
   await open(page, `?sel=${encodeURIComponent(slug)}`);
@@ -934,8 +970,8 @@ test("a purpose's fold keeps its scope (`at`) and its canvas across 720 px, and 
   const picked = selOf(page);
   const atOf = () => new URL(page.url()).searchParams.get("at");
   expect(atOf()).toBe(slug);
-  // Turned: the desktop's view, the same scope and focus.
-  await page.setViewportSize({ width: 844, height: 390 });
+  // Wide: the desktop's view, the same scope and focus.
+  await page.setViewportSize({ width: 1000, height: 700 });
   await expect(page.locator('[data-perf="tab-canvas"]')).toBeVisible();
   await expect(page.locator('[data-perf="crumbs"]')).toContainText(`All purposes › ${at.name} ›`);
   await expect(page.locator('[data-perf="crumbs"] [aria-current="location"]')).toHaveText(nodeOf(id).name);

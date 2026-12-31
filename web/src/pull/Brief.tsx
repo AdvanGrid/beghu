@@ -5,11 +5,13 @@ import { createSignal, For, onSettled, Show, type Element } from "solid-js";
 import { Avatar } from "../bits";
 import type { Unit } from "../HeldDetail";
 import { ago, fullDate } from "../time";
-import { colors } from "../tokens.stylex";
+import { pages } from "../pages";
+import { colors, media } from "../tokens.stylex";
 import { Cap, FolderParts, folderName, many, onGitHub, row, type Pull } from "./parts";
 
-/** How much of the description shows at first; one line more isn't worth a cut. */
+/** How many lines of the description show at first, beside the list and on a page; one more isn't worth a cut. */
 const LINES = 15;
+const LINES_PAGE = 4;
 
 export function Brief(props: {
   d: Pull;
@@ -80,11 +82,15 @@ export function Brief(props: {
 /** The description in a box of its own, its first lines until all of it is asked for. */
 function Description(props: { by: Element; whole: boolean; setWhole: (whole: boolean) => void; children: Element }) {
   // Cut until it's measured, so a long one never shows whole first.
-  const [long, setLong] = createSignal<boolean>();
+  const [lines, setLines] = createSignal<number>();
+  const long = () => {
+    const n = lines();
+    return n === undefined ? undefined : n > (pages() ? LINES_PAGE : LINES) + 1;
+  };
   let text!: HTMLDivElement;
   let box!: HTMLElement;
   onSettled(() => {
-    const measure = () => setLong(text.offsetHeight > parseFloat(getComputedStyle(text).lineHeight) * (LINES + 1));
+    const measure = () => setLines(text.offsetHeight / parseFloat(getComputedStyle(text).lineHeight));
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(text);
@@ -155,7 +161,7 @@ const s = stylex.create({
   // `clip`, not `hidden`: nothing scrolls inside it.
   cut: {
     overflow: "clip",
-    maxHeight: `calc(${LINES} * 1.55em)`,
+    maxHeight: { default: `calc(${LINES} * 1.55em)`, [media.pages]: `calc(${LINES_PAGE} * 1.55em)` },
   },
   fade: {
     maskImage: `linear-gradient(${colors.fg} 82%, transparent)`,

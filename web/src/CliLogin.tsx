@@ -11,7 +11,7 @@ import { forgetFailure, getMe, Gone, SessionEnded, signIn, TooManyCodes } from "
 import { ago, fullDate } from "./time";
 import { decideCliLogin, getCliCode, normaliseCode, shownCode, type CliCode } from "./cli";
 import { Failure } from "./Root";
-import { colors, fonts } from "./tokens.stylex";
+import { colors, fonts, media } from "./tokens.stylex";
 
 export function CliLoginPanel() {
   const location = useLocation();
@@ -241,7 +241,7 @@ const s = stylex.create({
     backgroundColor: colors.bg,
     borderInlineStartColor: colors.line,
     borderInlineStartStyle: "solid",
-    borderInlineStartWidth: 1,
+    borderInlineStartWidth: { default: 1, [media.pages]: 0 },
     display: "flex",
     flexBasis: 0,
     flexDirection: "column",
@@ -274,6 +274,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
+    display: { default: "inline", [media.pages]: "none" },
   },
   body: {
     margin: 0,

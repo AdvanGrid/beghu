@@ -8,7 +8,7 @@ import { area, available, deniedWhy, doesNow, keysIn, touch, type Action, type A
 import { showBinding } from "./keyNames";
 import { writesPaused } from "./live";
 import { pullTab, type PullTab } from "./selecting";
-import { colors, fonts } from "./tokens.stylex";
+import { colors, fonts, media } from "./tokens.stylex";
 
 /** What each touchpoint does, as the hint bar and the overlay say it. */
 export const LABEL: Record<Action, string> = {
@@ -98,7 +98,8 @@ const QUICK: Record<"page" | "list" | "panel" | "composer" | "editor" | "lightbo
   // Diff mode's change keys are on offer only while it's on.
   panel: ["next", "previous", "scrollDown", "scrollUp", "labels", "assignees", "milestone", "comment", "editTitle", "closeReopen", "diff", "nextChange", "previousChange", "imageOpen", "focusIssue", "toList", "help"],
   lightbox: ["imageClose"],
-  canvas: ["nextStep", "previousStep", "openFold", "nextLine", "outLevel", "zoomIn", "zoomOut", "zoomFit", "canvasEscape", "help"],
+  // The PR view's page has its tabs' keys (none of them the first).
+  canvas: ["nextStep", "previousStep", "openFold", "nextLine", "outLevel", "zoomIn", "zoomOut", "zoomFit", "canvasEscape", "prTab2", "prTab3", "prTab4", "help"],
   // Only bindings with Ctrl or Cmd work while typing.
   composer: ["send", "openIssue", "focusFilter", "help"],
   editor: ["saveEdit", "cancelEdit", "help"],
@@ -116,6 +117,10 @@ const PULL_QUICK: Record<PullTab, Action[]> = {
   commits: ["next", "previous", "scrollDown", "scrollUp", "help"],
   discussion: QUICK.panel,
 };
+
+/** The PR view's page (pr-view/phone/Phone.tsx) with the focus nowhere in particular: it offers a PR's tab keys but the first. */
+const VIEW_PAGE: Action[] = ["prTab2", "prTab3", "prTab4", "help"];
+const onViewPage = () => available("prTab2") && !available("prTab1");
 
 /** A widget's own keys: what the hint bar shows while it has the focus. */
 type Syntax = { syntax: string; does: string; off?: string };
@@ -143,7 +148,7 @@ const PICKER: Syntax[] = [
  * (`pull`) before an issue's while the panel shows a PR. `only`: the keys are the section's only while its
  * `action` is on offer, and what they do then.
  */
-const SECTIONS: { name: string; areas: Area[]; actions: Action[]; own?: Syntax[]; pull?: true; only?: { action: Action; does: Partial<Record<Action, string>> } }[] = [
+const SECTIONS: { name: string; areas: Area[]; actions: Action[]; own?: Syntax[]; pull?: true; viewPage?: true; only?: { action: Action; does: Partial<Record<Action, string>> } }[] = [
   { name: "List", areas: ["list", "page"], actions: ["next", "previous", "scrollDown", "scrollUp", "first", "last", "collapse", "expand", "openIssue", "create", "toggleMode", "focusIssue"] },
   { name: "Issue", areas: ["panel"], actions: ["scrollDown", "scrollUp", "labels", "assignees", "milestone", "blockedBy", "blocking", "relatesTo", "comment", "editTitle", "closeReopen", "imageOpen", "toList"] },
   { name: "PR", pull: true, areas: ["panel"], actions: [...TABS, "filesTab", "checksTab", "commitsTab", "wholeDescription", "openOnGitHub"] },
@@ -157,6 +162,7 @@ const SECTIONS: { name: string; areas: Area[]; actions: Action[]; own?: Syntax[]
   { name: "Diff", areas: ["panel"], actions: ["diff", "fromOlder", "fromNewer", "toOlder", "toNewer", "nextChange", "previousChange"] },
   { name: "Image", areas: ["lightbox"], actions: ["imageClose"] },
   { name: "PR view's canvas", areas: ["canvas"], actions: ["partLeft", "partRight", "partUp", "partDown", "nextLine", "previousLine", "nextStep", "previousStep", "openFold", "outLevel", "zoomIn", "zoomOut", "zoomReset", "zoomFit", "canvasEscape"] },
+  { name: "PR view's page", areas: ["page", "canvas"], actions: VIEW_PAGE.slice(0, 3), viewPage: true },
   { name: "Comment box", areas: ["composer"], actions: ["send", "openIssue"] },
   { name: "Title or description editor", areas: ["editor"], actions: ["saveEdit", "cancelEdit"] },
   { name: "Picker", areas: ["picker"], actions: [], own: PICKER },
@@ -190,7 +196,8 @@ export function Hints() {
     if (a === "filter") return SEARCH;
     if (a === "picker") return [...PICKER, ...offered(a, ["help"])];
     if (a === "help") return [{ syntax: "Esc", does: "Close" }];
-    return offered(a, a === "panel" && available("prTab1") ? PULL_QUICK[pullTab()] : QUICK[a]);
+    if (a === "panel" && available("prTab1")) return offered(a, PULL_QUICK[pullTab()]);
+    return offered(a, onViewPage() && a === "page" ? VIEW_PAGE : QUICK[a]);
   };
   return (
     <>
@@ -216,8 +223,8 @@ function Help() {
   let dialog!: HTMLDialogElement;
   let from: Area = "page";
   let back: HTMLElement | null = null;
-  const rank = (sec: (typeof SECTIONS)[number]) => (sec.areas.includes(from) ? 2 : 0) + (sec.pull && available("prTab1") ? 1 : 0);
-  const order = () => [...SECTIONS].sort((a, b) => rank(b) - rank(a));
+  const rank = (sec: (typeof SECTIONS)[number]) => (sec.areas.includes(from) ? 2 : 0) + ((sec.pull && available("prTab1")) || (sec.viewPage && from === "page") ? 1 : 0);
+  const order = () => SECTIONS.filter((sec) => !sec.viewPage || onViewPage()).sort((a, b) => rank(b) - rank(a));
   /** A section's keys, but those another's have taken over for now, for the same area (`only`). */
   const actionsOf = (sec: (typeof SECTIONS)[number]) =>
     sec.actions.filter((a) => sec.only || !SECTIONS.some((o) => o.only && available(o.only.action) && o.only.does[a] !== undefined && o.areas[0] === sec.areas[0]));
@@ -310,7 +317,7 @@ const s = stylex.create({
     gap: 14,
     overflow: "hidden",
     color: colors.muted,
-    display: "flex",
+    display: { default: "none", [media.keys]: "flex" },
     fontSize: 11.5,
     marginInlineStart: "auto",
     whiteSpace: "nowrap",

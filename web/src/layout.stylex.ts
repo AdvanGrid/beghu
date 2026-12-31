@@ -36,9 +36,18 @@ export const colW = stylex.defineVars({
 /**
  * The issue detail's sticky title bar's height (IssuePanel.tsx): Diff mode's header sticks under
  * it (diff/BodyDiff.tsx), and turning Diff on scrolls the body's post to just under it. A PR's tabs
- * (pull/Tabs.tsx, `tabBar` high) stick between the two.
+ * (pull/Tabs.tsx, `tabBar` high) stick between the two. On a page (pages.ts, `barsOver`) there's no
+ * title bar, the page's own bar over it says the title, and the tabs are a finger's height.
  */
 export const detailBars = stylex.defineConsts({
   titleBar: 34,
   tabBar: 36,
+  tabBarPage: 44,
+});
+
+/** The app's own bars (Root.tsx), their line in them: its header, its foot, and the bar over a page. */
+export const appBars = stylex.defineConsts({
+  header: 45,
+  foot: 25,
+  page: 48,
 });

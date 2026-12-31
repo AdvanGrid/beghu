@@ -6,7 +6,7 @@
 // ends with the "Still importing" note while an import runs. A reset push reads the repos again
 // (an install's webhook makes its repos visible after the setup URL has sent the browser here).
 import * as stylex from "@stylexjs/stylex";
-import { createMemo, createSignal, Errored, For, Loading, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Errored, For, Loading, onCleanup, Show } from "solid-js";
 import { query, revalidate, useNavigate } from "@solidjs/router";
 import { forgetFailure, request, SessionEnded, signIn } from "./api";
 import { StillImporting } from "./WhileImporting";
@@ -14,7 +14,7 @@ import { onPush, writesPaused } from "./live";
 import type { PickableRepo } from "./bindings/PickableRepo";
 import type { RepoPicker } from "./bindings/RepoPicker";
 import { Failure } from "./Root";
-import { colors } from "./tokens.stylex";
+import { colors, media } from "./tokens.stylex";
 
 /** Every repo the account can see, whether it's synced, and where installing the App starts. */
 const getRepos = query(() => request<RepoPicker>("/api/repos"), "repos");
@@ -22,13 +22,13 @@ const getRepos = query(() => request<RepoPicker>("/api/repos"), "repos");
 /** Bumped by every reset push once this chunk has loaded: the picker reads its repos again. */
 const [resets, setResets] = createSignal(0);
 /** Whether the open picker holds ticks not yet saved: a reset leaves it alone then. */
-let holding = () => false;
+let holding = false;
 // Subscribed as the chunk loads, before the picker's first read, so a reset that lands while
 // that read is in flight (an install's webhook, just after the setup URL sent the browser here)
 // still reads the repos again.
 onPush((p) => {
   // A reset, or a role or archived flag that changed (`roles`): the picker shows both.
-  if ((p.kind === "reset" || p.kind === "roles") && !holding()) setResets((n) => n + 1);
+  if ((p.kind === "reset" || p.kind === "roles") && !holding) setResets((n) => n + 1);
 });
 
 /** Syncs exactly `repos` (ids): the ones added start importing, the ones left out leave. */
@@ -66,7 +66,12 @@ function Picker() {
     const now = picked();
     return was.size !== now.size || [...now].some((id) => !was.has(id));
   };
-  holding = () => changed() || saving();
+  // Kept up to date from here: a push can't ask, as the repos may be on their way.
+  createEffect(
+    () => changed() || saving(),
+    (now) => void (holding = now),
+  );
+  onCleanup(() => (holding = false));
   const toggle = (id: number, on: boolean) => {
     const next = new Set(picked());
     if (on) next.add(id);
@@ -198,7 +203,7 @@ const s = stylex.create({
     backgroundColor: colors.bg,
     borderInlineStartColor: colors.line,
     borderInlineStartStyle: "solid",
-    borderInlineStartWidth: 1,
+    borderInlineStartWidth: { default: 1, [media.pages]: 0 },
     display: "flex",
     flexBasis: 0,
     flexDirection: "column",
@@ -231,6 +236,7 @@ const s = stylex.create({
       default: colors.muted,
       ":hover": colors.fg,
     },
+    display: { default: "inline", [media.pages]: "none" },
   },
   intro: {
     margin: 0,

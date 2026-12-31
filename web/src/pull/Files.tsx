@@ -11,7 +11,7 @@ import type { PullFolder } from "../bindings/PullFolder";
 import { CueLine, cueStyles } from "../cue";
 import type { DetailIntent } from "../HeldDetail";
 import { area, touch } from "../keys";
-import { colors, fonts } from "../tokens.stylex";
+import { colors, fonts, media } from "../tokens.stylex";
 import { createHeldList, END } from "./held";
 import { filesOf, followed } from "./lists";
 import { Behind, Cap, FolderParts, Lines, ListedOnly, many, Nothing, onGitHub, row as rowLook, type Pull } from "./parts";
@@ -181,7 +181,8 @@ function Tree(props: { pr: number; d: Pull; files: PullFiles; scroller: HTMLElem
     const frame = requestAnimationFrame(() => {
       const key = untrack(selected)?.key;
       if (key === undefined) return;
-      const focus = document.activeElement === props.scroller;
+      // A click on the Brief's folder: Safari gives a clicked button no focus, so there's none to go.
+      const focus = document.activeElement === props.scroller || (untrack(state).show === true && document.activeElement === document.body);
       if (untrack(state).show) {
         change(pr, { show: false });
         select(key, focus, "start");
@@ -331,11 +332,13 @@ const s = stylex.create({
     display: "flex",
     justifyContent: "space-between",
   },
+  // Without a mouse there are no keys to say (parts.tsx, `Cap`): their room stays.
   keys: {
     overflow: "hidden",
     color: colors.muted,
     fontSize: 12,
     textOverflow: "ellipsis",
+    visibility: { default: "hidden", [media.keys]: "visible" },
     whiteSpace: "nowrap",
     minWidth: 0,
   },
