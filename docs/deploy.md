@@ -162,10 +162,12 @@ refused either way.
 | `BEGHU_ANALYSIS_DIR` | no (image: `/app/analysis`) | The agent's tools, `validate.mjs` and `merge.mjs`, built from the same commit (`crates/analysis-wasm/build.sh`). An analysis run serves them as they are. Set but missing either file refuses startup; unset, a run answers 503 for them. |
 | `GITHUB_API_URL` | no | Default `https://api.github.com`. Dev and CI point it at Fake GitHub. |
 | `GITHUB_WEB_URL` | no | Default `https://github.com`. It serves the OAuth pages. |
+| `GITHUB_GIT_URL` | no | Default `GITHUB_WEB_URL`. Where a repo's git is read, over HTTP/2. Dev and CI point it at Fake GitHub's git listener. |
 | `GITHUB_ATTACHMENTS_URL` | no | Default `https://private-user-images.githubusercontent.com`: where the attachment URLs GitHub mints into a post's HTML point. The attachment route fetches from nowhere else. Dev and CI point it at Fake GitHub's `/private-user-images`. |
 | `BEGHU_DEV_IMAGE_HOSTS` | no, dev only | Loopback `ip:port`s, comma-separated, that the image proxy may fetch from despite its address guard: Fake GitHub's stand-in for the web's image hosts. beghu refuses to start with it set unless `GITHUB_API_URL` is on this machine. Never set it in production. |
 | `BEGHU_DEV_UNPACED` | no, dev only | `1` lets beghu read PRs ahead as fast as Fake GitHub answers, without the pace that keeps it inside GitHub's limits: for making the dev stack's pristine repo stores. beghu refuses to start with it set unless `GITHUB_API_URL` is on this machine. |
 | `BEGHU_DEV_WRITABLE_REPOS` | no, dev only | `owner/name`s, comma-separated: the only repos beghu writes to. Any other write is refused before it reaches GitHub. `./dev-ctl start --github` sets it to `AdvanGrid/beghu-sandbox`. Leave it unset in production. |
+| `BEGHU_REPO_STORE_MAX` | no | What the repo stores may take on the volume, all together: bytes, or a number with `MB` or `GB` after it. Default `5 GB`. At the ceiling, PRs kept whole go back to their first screen, least recently selected first, then first screens go too, and the server logs it. A repo's history and its PRs' file lists always stay. |
 | `BEGHU_MIRROR_CONNECTIONS` | no | The cap on open mirror connections across all accounts. Default 256. |
 
 Fake GitHub's dev App key is committed to this repo (`crates/fake-github/src/dev-app-key.pem`),
@@ -201,7 +203,8 @@ What's on it:
 | `control.db` (with `-wal`, `-shm` while running) | Accounts, sessions, encrypted tokens, synced repos, webhook deliveries, preferences. The only state that can't be rebuilt. |
 | `backups/` | The control DB's backups. See [Backups and restore](#backups-and-restore). |
 | `mirrors/<github user id>.db` | Each account's mirror. It's disposable: it's rebuilt from GitHub if it's lost, and never backed up. |
-| `repos/<github repo id>.db` | A repo store: the totals, file lists and commits of the repo's open PRs, for every account that syncs it. Disposable as the mirrors are, and never backed up. A closed PR's rows go a day after it closed; the whole file goes once only dormant accounts, or none, sync the repo. |
+| `repos/<github repo id>.db` | A repo store: the totals, file lists and commits of the repo's open PRs, the repo's history (its commits, without files) and the code its open PRs change, compressed, for every account that syncs it. Disposable as the mirrors are, and never backed up: it's fetched again. A closed PR's rows go a day after it closed; the whole file goes once only dormant accounts, or none, sync the repo. The code and history also go at once when the installation withdraws Contents. |
+| `repos/<github repo id>/blobs/<sha>.zst` | That code's larger files, over 100 KB each. They go with the store. |
 | `analyses/<github user id>.db` | Each account's PR view analysis runs and latest analyses. Not backed up (an analysis is made again by running the agent again); deleted with the mirror when the account goes dormant or disconnects. An account that loses access to a repo loses its analyses of that repo's PRs. An ended run is kept 30 days, to tell its agent why it ended, then pruned by the daily check. |
 | `assets/` | The web build's hashed assets, this build's and the ones still kept from earlier builds. |
 | `builds/<build id>.json` | Each build's asset list, and when a later build superseded it. |
@@ -212,6 +215,58 @@ directory bind-mounted there must be writable by uid 65532 (`chown -R 65532:6553
 Disk: about 0.5 GB per account with 20k issues and 20k PRs, plus room for one re-import at a time,
 whose new mirror is built beside the old one. Ten GB covers about five accounts. These numbers are
 placeholders until real builds are measured.
+
+The repo stores come on top, up to `BEGHU_REPO_STORE_MAX` (5 GB by default) however many repos are
+synced. Measured on beghu's own PRs, kept whole: 34 KB for one of 7 files, 3.1 MB for one of 332. A
+PR nobody has selected takes less, its first screen's files alone: 5,694 open PRs across 11 repos
+took 25.5 MB, their repos' history included. Those PRs share most of their files, so plan by the
+first two.
+
+## The GitHub App
+
+`github-app/manifest.json` has every permission and event beghu asks for.
+`github-app/create-app.mjs` makes a new App from it, and the file is only for that: changing it
+changes no App that exists.
+
+| Permission | What it's for |
+|---|---|
+| Metadata: read | Which repos there are, and each person's role. GitHub gives it to every App. |
+| Issues: write | Reading issues, and the changes people make to them. |
+| Pull requests: write | Reading PRs, "Viewed", and updating a PR's branch. |
+| Contents: write | Reading the repo's history and the code its PRs change, over git. Writing is only for merging, updating a branch and deleting a merged one, each when someone asks. beghu never pushes code. |
+| Checks: read, Commit statuses: read | Whether a PR's checks pass. |
+| Actions: write | Which jobs are running, and running failed ones again when someone asks. |
+| Merge queues: read | Where a PR is in a merge queue. |
+
+| Events | What they're for |
+|---|---|
+| `issues`, `issue_comment`, `label`, `milestone`, `sub_issues`, `issue_dependencies`, `issue_relates_to` | Issues, their comments and relationships. |
+| `pull_request`, `pull_request_review`, `push` | PRs, and the pushes to their branches and the ones they merge into. |
+| `check_run`, `check_suite`, `status`, `workflow_job`, `merge_group` | Checks, and merge queues. |
+| `repository` | Repos renamed, moved, archived and deleted. |
+
+GitHub sends an App its `installation` events without being asked. It never needs
+Administration.
+
+### Upgrading to a build that asks for more
+
+A new build may need permissions or events your App doesn't have yet. The server compares the two
+at startup and logs a warning that names what's missing.
+
+1. In the App's settings on GitHub, under "Permissions & events", add what the warning names, or
+   everything the tables above have. Save.
+2. GitHub then asks every account the App is installed on, by email and on the installation's
+   page. An owner of the account approves the update, all of it or none.
+3. Until they do, the installation goes on with what it had. beghu says in place what it can't
+   show and who can change that, and the repo picker marks the owner with "Waiting for approval of
+   beghu's new permissions".
+4. An approval reaches beghu by webhook, and what it opens is read within minutes. Nothing needs a
+   restart. beghu also compares the permissions daily and at each start, so a missed webhook only
+   delays it.
+
+Taking a permission back needs no approval, and GitHub doesn't say so by webhook. beghu notices at
+the first refusal, or in the daily check. When it's Contents, it deletes the history and code it
+kept of that installation's repos.
 
 ## Starting and stopping
 
@@ -404,11 +459,15 @@ ships whatever the build produces. The perf gates (#117) will enforce it.
 ## The contract check
 
 `.github/workflows/contract.yml` runs `crates/contract` against real GitHub as a private App,
-`beghu-ci`, to keep Fake GitHub honest (`docs/research/contract-check-shapes.md`). Reads run
-nightly on a few busy repos with read-only installation tokens, and read webhook payloads back
-from the App's delivery log. Writes run weekly, on `workflow_dispatch`, and on pushes to `main`
-that touch the fake's templates or beghu's GitHub client, all on `AdvanGrid/beghu-sandbox`, each
-undone in the same run. Run it by hand (`workflow_dispatch`, `both`) before each release.
+`beghu-ci`, to keep Fake GitHub honest (`docs/research/contract-check-shapes.md`). The App is
+installed on two repos and nothing else: the private `AdvanGrid/beghu-sandbox` and the public
+`AdvanGrid/beghu-queue-sandbox`. Its permissions include Contents: write, so a key in CI must reach
+no repo that matters. Reads run nightly on both with read-only installation tokens, git's own reads
+(what a repo's branches are at, its history without files, and files by their SHA) with a token
+that has Contents and nothing else, and read webhook payloads back from the App's delivery log.
+Writes run weekly, on `workflow_dispatch`, and on pushes to `main` that touch the fake's templates
+or beghu's GitHub client, all on `AdvanGrid/beghu-sandbox`, each undone in the same run. What only
+busy repos have is read by hand with a dev App before a release. Run it by hand (`workflow_dispatch`, `both`) before each release.
 Drift fails the run and is commented on the one "Contract drift" issue on the sandbox. Webhook
 events unseen for 14 days go on the same issue under "Coverage gaps". It never runs on pull
 requests.
@@ -419,19 +478,16 @@ Setup, once, by an org owner:
    `node github-app/create-app.mjs --org AdvanGrid --name beghu-ci --hook-url https://smee.io/<a channel nobody listens to>`.
    Its webhook must stay active, or GitHub keeps no delivery log to read. In its settings,
    turn off user-token expiration and turn on device flow.
-2. Install it on the busy repos (`advangrid`, `hermes`, `adv-website`) and on `beghu-sandbox`,
-   but not on `beghu`.
+2. Install it on `beghu-sandbox` and `beghu-queue-sandbox`, and on nothing else.
 3. Sign the machine user in to `beghu-ci` once by device flow, and keep its token. The machine
-   user is an org member with Read on one installed repo and Write on the sandbox. The write run
+   user is an org member with Read on `beghu-queue-sandbox` and Write on `beghu-sandbox`. The write run
    writes with its token, as beghu writes with users' tokens. It needs Write because a lower role
    has some edits silently dropped. The write run assigns only the machine user itself.
 4. On `AdvanGrid/beghu`, make an environment called `contract`, limited to `main`, with these
    secrets: `CONTRACT_APP_ID`, `CONTRACT_APP_KEY` (the PEM), `CONTRACT_CLIENT_ID`,
-   `CONTRACT_CLIENT_SECRET`, `CONTRACT_USER_TOKEN` (the machine user's token), and
-   `CONTRACT_REPOS` (`AdvanGrid/advangrid,AdvanGrid/hermes,AdvanGrid/adv-website`; only the read
-   run needs it). Until `CONTRACT_APP_ID` and `CONTRACT_APP_KEY` are set, each run skips with a
-   notice instead of failing. The workflow masks the repo names in its log, and reports name
-   them by their place in the list.
+   `CONTRACT_CLIENT_SECRET` and `CONTRACT_USER_TOKEN` (the machine user's token). Until
+   `CONTRACT_APP_ID` and `CONTRACT_APP_KEY` are set, each run skips with a notice instead of
+   failing. The repos it reads are in the workflow (`CONTRACT_REPOS`).
 
 The repo is public, and GitHub turns off a public repo's scheduled workflows after 60 days
 without activity. The workflow's weekly `keepalive` job enables it again. If it stops anyway,
