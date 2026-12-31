@@ -56,6 +56,7 @@ function page() {
     help: new El("BUTTON", new El("DIALOG", body, "help")),
     lightbox: new El("BUTTON", new El("DIALOG", body, "lightbox")),
     canvas: new El("DIV", new El("DIV", body, "canvas")),
+    files: new El("DIV", new El("DIV", body, "files")),
   };
 }
 
@@ -226,7 +227,7 @@ for (const platform of ["Linux x86_64", "MacIntel"]) {
     it("keeps every touchpoint silent outside the areas it works in", async () => {
       const { keys, els, press } = await load(platform);
       const ran: string[] = [];
-      const areas = ["page", "list", "panel", "composer", "editor", "picker", "filter", "text", "help", "lightbox", "canvas"] as const;
+      const areas = ["page", "list", "panel", "composer", "editor", "picker", "filter", "text", "help", "lightbox", "canvas", "files"] as const;
       for (const action of keys.ACTIONS) {
         const withdraw = keys.touch(action, () => ran.push(action));
         for (const area of areas.filter((a) => !keys.WHERE[action].includes(a))) {

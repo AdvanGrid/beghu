@@ -121,6 +121,7 @@ const PullBranches = lazy(() => import("./Pull"), { export: "PullBranches" });
 const PullTabs = lazy(() => import("./Pull"), { export: "PullTabs" });
 const OpenOnGitHub = lazy(() => import("./Pull"), { export: "OpenOnGitHub" });
 const ReviewsElsewhere = lazy(() => import("./Pull"), { export: "ReviewsElsewhere" });
+const OpenPrView = lazy(() => import("./Pull"), { export: "OpenPrView" });
 const AnalyseButton = lazy(() => import("./Pull"), { export: "AnalyseButton" });
 
 /** The title and body editors: loaded when one first opens; a failed load is handled as a picker's. */
@@ -1172,6 +1173,7 @@ function Body(props: {
                 </a>
               }
             >
+              <OpenPrView d={d()} />
               <AnalyseButton d={d()} />
               <OpenOnGitHub href={githubUrl(d())} />
             </Show>

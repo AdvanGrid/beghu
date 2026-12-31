@@ -26,12 +26,13 @@
 // - The fallback: with `unbacked`, its sentence leads the PR's panel in the walk's place, and the
 //   tabs open on All changes.
 import * as stylex from "@stylexjs/stylex";
-import { createMemo, createSignal, For, Show, type Element } from "solid-js";
+import { createMemo, createSignal, Errored, For, lazy, Loading, Show, type Element } from "solid-js";
 import type { Conflict, Edge, Node, Purpose, Rule, Walk } from "../bindings/analysis";
+import { ChunkFailed } from "../router";
 import { colors } from "../tokens.stylex";
 import { useLight } from "./canvas/store";
 import { ClaimList, SourceBox } from "./claims";
-import { Conflicts } from "./Conflicts";
+import { ChunkFailure } from "./common";
 import type { Model } from "./model";
 import { line, part, useNav } from "./nav";
 import { issueLabel, lineWalk, partWalk, purposesOf, sourcesOf, type Purposes, type Role, type Walked } from "./purposes";
@@ -39,6 +40,25 @@ import { PurposeDot } from "./PurposeDot";
 import type { Sel } from "./state";
 import { PanelTabs, type PanelTab } from "./PanelTabs";
 import { Cue, Mark, Pick, Reveal, Ticks, ui } from "./ui";
+
+/** The conflicts' cards (Conflicts.tsx): their own chunk, loaded with the first of them shown. */
+const ConflictCards = lazy(
+  () =>
+    import("./Conflicts").catch((e: unknown) => {
+      throw new ChunkFailed(`can't load the conflicts: ${String(e)}`);
+    }),
+  { export: "Conflicts" },
+);
+
+function Conflicts(props: { list: readonly Conflict[]; heading?: boolean }) {
+  return (
+    <Errored fallback={(err, reset) => <ChunkFailure what="the conflicts" perf="conflicts-failed" error={err()} reset={reset} />}>
+      <Loading fallback={<div aria-busy="true" />}>
+        <ConflictCards list={props.list} heading={props.heading} />
+      </Loading>
+    </Errored>
+  );
+}
 
 /**
  * The top of every place: the kind line and the title. The way up is the view's crumb (#219,

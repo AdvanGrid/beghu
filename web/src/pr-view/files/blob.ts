@@ -1,0 +1,94 @@
+// What a file's diff leaves out: the lines of an opened gap, a page of them at a time as the
+// window reaches them, and the rest of a line the server cut (crates/server/src/repo_store/file.rs).
+// Kept for as long as the file's page is open; the browser's cache has them after that.
+import { createSignal, untrack } from "solid-js";
+import { request } from "../../api";
+import type { At } from "../../at";
+import type { PullBlobLine } from "../../bindings/PullBlobLine";
+import type { PullBlobLines } from "../../bindings/PullBlobLines";
+import type { PullFileCut } from "../../bindings/PullFileCut";
+import { api } from "../../pull/diffs";
+
+/** How many lines come at once. */
+const PAGE = 1_000;
+
+/** A cut line: what came of the rest, and how many characters are still to come. */
+export type Rest = { text: string; more: number };
+type Page = { lines?: readonly string[]; read?: Promise<void> };
+
+/** One side of a file: the blob `sha`, `lines` long. */
+export function createBlob(at: At, sha: string, lines: number, cut: readonly PullFileCut[] = []) {
+  const pages = new Map<number, Page>();
+  const rests = new Map<number, Rest>(cut.map((c) => [c.line, { text: "", more: c.more }]));
+  // One signal says that lines came or failed: few are ever drawn at a time.
+  const [came, setCame] = createSignal(0);
+  const [failed, setFailed] = createSignal<unknown>();
+  const say = () => setCame((n) => n + 1);
+
+  const load = (k: number): Promise<void> => {
+    const page = pages.get(k) ?? {};
+    pages.set(k, page);
+    if (page.lines) return Promise.resolve();
+    page.read ??= request<PullBlobLines>(api(at, `blobs/${sha}/lines/${k * PAGE + 1}-${Math.min(lines, (k + 1) * PAGE)}`)).then(
+      (got) => {
+        page.lines = got.lines;
+        for (const c of got.cut ?? []) if (!rests.has(c.line)) rests.set(c.line, { text: "", more: c.more });
+        say();
+      },
+      (e: unknown) => {
+        page.read = undefined;
+        setFailed(() => e);
+        throw e;
+      },
+    );
+    return page.read;
+  };
+  /** The pages lines `from` to `to` are in. */
+  const pagesOf = (from: number, to: number) => {
+    const out: number[] = [];
+    for (let k = Math.floor((from - 1) / PAGE); k * PAGE < to; k++) out.push(k);
+    return out;
+  };
+
+  return {
+    /** Line `n`'s text, once it's here. Reactive. */
+    line: (n: number): string | undefined => {
+      came();
+      return pages.get(Math.floor((n - 1) / PAGE))?.lines?.[(n - 1) % PAGE];
+    },
+    /** Brings lines `from` to `to`. Rejects if they don't come. */
+    want: async (from: number, to: number): Promise<void> => {
+      if (untrack(failed) !== undefined) setFailed(undefined);
+      await Promise.all(pagesOf(from, to).map(load));
+    },
+    /** Why the last lines asked for didn't come. Reactive. */
+    failed,
+    /** What line `n` has after its cut, if it's cut. Reactive. */
+    rest: (n: number): Rest | undefined => {
+      came();
+      return rests.get(n);
+    },
+    /** Brings more of cut line `n`, of which `held` characters are here. */
+    more: async (n: number, held: number): Promise<void> => {
+      const was = rests.get(n);
+      if (!was || was.more === 0) return;
+      const got = await request<PullBlobLine>(api(at, `blobs/${sha}/line/${n}/${held}`));
+      rests.set(n, { text: was.text + got.text, more: got.more });
+      say();
+    },
+  };
+}
+export type Blob = ReturnType<typeof createBlob>;
+
+/** How many characters a text has as the server counts them: a surrogate pair is one. */
+export function charsOf(text: string): number {
+  let n = text.length;
+  for (let i = 0; i < text.length - 1; i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 0xd800 && c < 0xdc00) {
+      n--;
+      i++;
+    }
+  }
+  return n;
+}

@@ -51,3 +51,11 @@ export const appBars = stylex.defineConsts({
   foot: 25,
   page: 48,
 });
+
+/** The PR view's Files (pr-view/files/): its list's width, a diff's row, and what stands before a line's text (its two numbers and its sign). */
+export const filesView = stylex.defineConsts({
+  list: 300,
+  row: 20,
+  number: 46,
+  sign: 18,
+});

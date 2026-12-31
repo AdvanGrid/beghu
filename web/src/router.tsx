@@ -53,8 +53,8 @@ const CliLoginPanel = lazy(
 );
 
 /**
- * The PR view (`/:owner/:repo/pull/:number/view`) is its own chunk too, `pr-view/`, never
- * imported statically from the list or the panel.
+ * The PR view (`/:owner/:repo/pull/:number/view`) is its own chunk too, a small shell whose tabs
+ * are chunks of their own, `pr-view/`, never imported statically from the list or the panel.
  */
 const PrView = lazy(
   () =>
@@ -83,11 +83,12 @@ const issue = {
   component: IssuePanel,
 };
 
-// The PR view, full screen in the app's chrome: its preload starts the analysis graph's fetch
-// alongside the chunk's import (shell → (chunk ∥ graph) → draw), and the PR's detail, which the
-// view's live facts come from (its head, how far behind, the run's state), as the panel reads it.
+// The PR view, full screen in the app's chrome: its preload starts the reads and the chunk of the
+// tab it opens alongside the view's own (shell → (chunks ∥ reads) → draw), and the PR's detail,
+// which the view's live facts come from (its head, how far behind, the run's state), as the panel
+// reads it.
 const view = {
-  preload: (({ params, intent }) => preloadView(at(params.owner ?? "", params.repo ?? "", params.number ?? ""), intent)) satisfies RoutePreloadFunc,
+  preload: (({ params, intent, location }) => preloadView(at(params.owner ?? "", params.repo ?? "", params.number ?? ""), intent, location.search)) satisfies RoutePreloadFunc,
   component: PrView,
 };
 

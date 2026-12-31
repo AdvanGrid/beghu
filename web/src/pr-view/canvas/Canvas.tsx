@@ -203,7 +203,7 @@ const Order = lazy(
 export function Canvas(props: { shown?: () => boolean; map?: MapHooks }) {
   const nav = useNav();
   return (
-    <Show when={nav.state().tab === "order"} fallback={<Drawing shown={props.shown} map={props.map} />}>
+    <Show when={nav.on() === "order"} fallback={<Drawing shown={props.shown} map={props.map} />}>
       <Show when={props.map}>
         <OrderTab />
       </Show>

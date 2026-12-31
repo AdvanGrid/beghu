@@ -48,7 +48,7 @@ import { Panel } from "../Panel";
 import { purposesOf } from "../purposes";
 import { sameSel, type Sel } from "../state";
 import type { Analysed } from "../Analysed";
-import type { PhoneSteps } from "../View";
+import type { PhoneSteps } from "../Explorers";
 import { Elements, subjectTitle, type Subject } from "./Elements";
 import { DrawnAsFold } from "./DrawnAs";
 import { createMap } from "./Map";

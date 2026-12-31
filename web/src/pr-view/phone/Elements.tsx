@@ -104,7 +104,7 @@ export function Elements(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail:
   const sub = () => props.ctl.subject();
   const c = useCanvas();
   const view = () => <ViewSection ctl={props.ctl} graph={props.graph} detail={props.detail} Analysed={props.Analysed} />;
-  const order = () => nav.state().tab === "order";
+  const order = () => nav.on() === "order";
   /** View under any other list, while there's something to start over from. */
   const viewIfMoved = () => <Show when={!c.atStart()}>{view()}</Show>;
   return (
@@ -251,7 +251,7 @@ function Rows(props: { ctl: PhoneCtl; rows: readonly Row[]; toggle: (key: string
 /** A block: a group's parts, or an open part's inside; its lines to other blocks; fold or open it on the map. */
 function BlockList(props: { ctl: PhoneCtl; id: string; inside: boolean }) {
   const nav = useNav();
-  const order = () => nav.state().tab === "order";
+  const order = () => nav.on() === "order";
   const c = useCanvas();
   const m = () => nav.model();
   const group = () => (props.inside ? undefined : c.scene().groups.get(props.id));
@@ -358,7 +358,7 @@ function PartList(props: { ctl: PhoneCtl; id: string }) {
               <button type="button" {...stylex.attrs(s.button)} data-perf="phone-details" onClick={() => props.ctl.details(part(props.id))}>
                 Details
               </button>
-              <Show when={inside() && nav.state().tab !== "order"}>
+              <Show when={inside() && nav.on() !== "order"}>
                 <button type="button" {...stylex.attrs(s.button)} data-perf="phone-open-inside" onClick={() => props.ctl.openInside(props.id)}>
                   Open inside ({inside()} {inside() === 1 ? "part" : "parts"})
                 </button>
@@ -446,7 +446,7 @@ function Chip(props: { ctl: PhoneCtl; line: PLine }) {
 function ViewSection(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail: Accessor<IssueDetail>; Analysed: typeof Analysed }) {
   const nav = useNav();
   const c = useCanvas();
-  const order = () => nav.state().tab === "order";
+  const order = () => nav.on() === "order";
   return (
     <>
       <div {...stylex.attrs(s.section)} data-perf="phone-view">
@@ -455,10 +455,10 @@ function ViewSection(props: { ctl: PhoneCtl; graph: Accessor<Graph>; detail: Acc
       <div {...stylex.attrs(s.view)}>
         <div {...stylex.attrs(s.mapSwitch)} role="group" aria-label="Map" data-perf="phone-map">
           <span {...stylex.attrs(s.kind, s.mapLabel)}>Map</span>
-          <button type="button" {...stylex.attrs(s.seg, nav.state().tab !== "order" && s.segOn)} aria-pressed={order() ? "false" : "true"} data-perf="phone-map-blocks" onClick={() => nav.tab("canvas")}>
+          <button type="button" {...stylex.attrs(s.seg, nav.on() !== "order" && s.segOn)} aria-pressed={order() ? "false" : "true"} data-perf="phone-map-blocks" onClick={() => nav.tab("canvas")}>
             Blocks
           </button>
-          <button type="button" {...stylex.attrs(s.seg, nav.state().tab === "order" && s.segOn)} aria-pressed={order() ? "true" : "false"} data-perf="phone-map-order" onClick={() => nav.tab("order")}>
+          <button type="button" {...stylex.attrs(s.seg, nav.on() === "order" && s.segOn)} aria-pressed={order() ? "true" : "false"} data-perf="phone-map-order" onClick={() => nav.tab("order")}>
             Order of actions
           </button>
         </div>

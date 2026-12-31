@@ -1,15 +1,15 @@
 // The PR panel's Analyse split button (#177), in the status row before "Open on GitHub", and its
-// popover; the same button in the PR view's top bar, and the view's empty state's start (#181).
+// popover; the same button in the PR view's top bar (#181). The view's empty state's start
+// (pr-view/NoGraph.tsx) shows a run by the parts here.
 // Part of the PR panel's chunk (Pull.tsx), shared with the PR view's (pr-view/).
 //
 // The label is the state: Analyse; Analyse again (the last run expired, no analysis); ● Waiting
 // for agent (amber, pulsing); ● Agent working or ● CLI working (green, pulsing); ● Upload refused
-// (red, steady); PR view, PR view · N behind or PR view · outdated (accent; plain PR view while
-// the count is on its way), with a live run's dot and a short word after it (PR view · 2 behind
-// · ● Working: a re-analysis under way), the full state in its accessible name and title, so the
-// status row's chips keep their room. The main part does the obvious thing: with nothing live it
-// copies the prompt and starts a run; PR view links to the full-screen view; otherwise it opens
-// the popover. ▾ always opens the popover, which holds the analysis, the live run (its steps, one
+// (red, steady); Analysed, Analysed · N behind or Analysed · outdated (plain Analysed while the
+// count is on its way). A live run's state shows in place of the analysis's: a re-analysis under
+// way. The main part does the obvious thing: with nothing live and no analysis it copies the prompt
+// and starts a run; otherwise it opens the popover. The way to the analysis is the PR view's button
+// beside it (Pull.tsx). ▾ always opens the popover, which holds the analysis, the live run (its steps, one
 // status line, Copy again, End run, what was copied), or Analyse this PR with the CLI's
 // alternative. In the view's top bar the main part reads Analyse again, or the live run's state,
 // and its popover has no End run: ending a run is the PR panel's.
@@ -26,10 +26,8 @@
 // button keeps what it showed, and the kept prompts stay.
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack, type Accessor } from "solid-js";
-import { useLocation } from "@solidjs/router";
 import { tabAccount } from "./account";
 import { copy } from "./clipboard";
-import { viewPath } from "./analysis";
 import { PrTooLarge, readAt } from "./api";
 import type { PullDetail } from "./bindings/PullDetail";
 import type { PrAnalysis } from "./bindings/PrAnalysis";
@@ -39,8 +37,8 @@ import { endRun, forgetPrompts, keepPrompt, keptPrompt, promptsSeen, startRun, t
 import { ago, fullDate } from "./time";
 import { colors, fonts } from "./tokens.stylex";
 
-/** What the button shows: one of the seven states. */
-type State = "analyse" | "again" | "waiting" | "working" | "refused" | "view";
+/** What the button shows: one of the six states. */
+type State = "analyse" | "again" | "waiting" | "working" | "refused" | "analysed";
 /** A live run's state, as its dot shows it. */
 type RunState = "waiting" | "working" | "refused";
 
@@ -49,7 +47,7 @@ const COPIED_MS = 1500;
 /** How long a run this tab started shows as waiting before the detail must say so itself. */
 const STARTED_FOR_MS = 15_000;
 /** How often the open popover's ages ("last heard 2m ago") are worked out again. */
-const TICK_MS = 30_000;
+export const TICK_MS = 30_000;
 /** What can take focus in the popover, in order. */
 const FOCUSABLE = "button:not([disabled]), summary, a[href], [tabindex]:not([tabindex='-1'])";
 
@@ -162,8 +160,7 @@ export function createRun(props: { d: AnalysedPr }) {
   };
 
   const state = (): State => {
-    if (analysis()) return "view";
-    return runState() ?? (expired() ? "again" : "analyse");
+    return runState() ?? (analysis() ? "analysed" : expired() ? "again" : "analyse");
   };
 
   /** The live run's words, beside its dot. */
@@ -273,7 +270,6 @@ type Run = ReturnType<typeof createRun>;
  */
 export function AnalyseButton(props: { d: AnalysedPr; inView?: boolean }) {
   const m = createRun(props);
-  const location = useLocation();
 
   const [open, setOpen] = createSignal(false);
   /** Bumped every TICK_MS while the popover is open: its ages read the clock again. */
@@ -281,33 +277,13 @@ export function AnalyseButton(props: { d: AnalysedPr; inView?: boolean }) {
   /** The button that opened the popover: focus goes back to it on Escape. */
   let opener: HTMLButtonElement | undefined;
 
-  /** The live run's word beside PR view: short, as the status row has little room. */
-  const runWord = () => {
-    switch (m.runState()) {
-      case "refused":
-        return "Refused";
-      case "waiting":
-        return "Waiting";
-      case "working":
-        return "Working";
-      default:
-        return undefined;
-    }
-  };
-
-  /** PR view, and how far behind (nothing while it's counted). */
-  const view = () => {
-    const b = m.analysis()?.behind;
-    return b === undefined || b === "counting" ? "PR view" : b === "outdated" ? "PR view · outdated" : `PR view · ${b} behind`;
-  };
-
-  /** The state in full: what the button shows, or (PR view with a live run) says it means. */
+  /** What the button shows: in the PR view, where the analysis is on screen, what it does. */
   const label = () => {
     switch (m.state()) {
-      case "view": {
-        const words = m.runWords();
-        if (props.inView) return words ?? "Analyse again";
-        return words ? `${view()} · ${words}` : view();
+      case "analysed": {
+        if (props.inView) return "Analyse again";
+        const b = m.analysis()?.behind;
+        return b === undefined || b === "counting" ? "Analysed" : b === "outdated" ? "Analysed · outdated" : `Analysed · ${b} behind`;
       }
       case "again":
         return "Analyse again";
@@ -327,10 +303,8 @@ export function AnalyseButton(props: { d: AnalysedPr; inView?: boolean }) {
     });
   };
 
-  /** The panel's PR view: the main part links to the full-screen view. */
-  const links = () => m.state() === "view" && !props.inView;
   /** Whether the main part opens the popover rather than starting a run. */
-  const mainOpens = () => !links() && (props.inView ? m.runState() !== undefined : m.state() !== "analyse" && m.state() !== "again");
+  const mainOpens = () => m.runState() !== undefined || (m.state() === "analysed" && !props.inView);
 
   /** Opens or closes the popover from `from`, which focus goes back to on Escape. */
   const toggle = (from: HTMLButtonElement) => {
@@ -389,66 +363,23 @@ export function AnalyseButton(props: { d: AnalysedPr; inView?: boolean }) {
     };
   });
 
-  /** PR view with a live run, not just copied: its short word, beside the dot. */
-  const short = () => (m.state() === "view" && !props.inView && !(m.copied() === "prompt" && !open()) ? runWord() : undefined);
-
   const dot = () => dotOf(m.runState());
-
-  /** The label's text and the live run's dot, as the main part shows them. */
-  const face = () => (
-    <Show
-      when={short()}
-      fallback={
-        <>
-          <Show when={dot()}>{(d) => <span {...stylex.attrs(s.dot, d())} aria-hidden="true" />}</Show>
-          <span {...stylex.attrs(s.labelText)}>{m.copied() === "prompt" && !open() ? "Copied" : label()}</span>
-        </>
-      }
-    >
-      {(w) => (
-        <>
-          <span {...stylex.attrs(s.labelText)}>{view()} ·</span>
-          {/* A flex box: the space is for the text (`textContent`), the gap for the eye. */}
-          <span {...stylex.attrs(s.word)}>
-            <span {...stylex.attrs(s.dot, dot())} aria-hidden="true" /> {w()}
-          </span>
-        </>
-      )}
-    </Show>
-  );
 
   return (
     <span ref={wrap} {...stylex.attrs(s.wrap)} data-perf="analyse" data-state={m.state()} data-run={m.runState()}>
-      <Show
-        when={links()}
-        fallback={
-          <button
-            type="button"
-            {...stylex.attrs(s.main, m.state() === "view" && !props.inView && s.mainView)}
-            data-perf="analyse-main"
-            disabled={m.busy() && !mainOpens()}
-            onClick={main}
-            aria-haspopup={mainOpens() ? "dialog" : undefined}
-            aria-expanded={mainOpens() ? (open() ? "true" : "false") : undefined}
-            aria-label={short() ? label() : undefined}
-            title={mainOpens() ? label() : "Copies a prompt for your agent and starts an analysis run"}
-          >
-            {face()}
-          </button>
-        }
+      <button
+        type="button"
+        {...stylex.attrs(s.main)}
+        data-perf="analyse-main"
+        disabled={m.busy() && !mainOpens()}
+        onClick={main}
+        aria-haspopup={mainOpens() ? "dialog" : undefined}
+        aria-expanded={mainOpens() ? (open() ? "true" : "false") : undefined}
+        title={mainOpens() ? label() : "Copies a prompt for your agent and starts an analysis run"}
       >
-        {/* The panel's way back from the view (its top bar's ← ‹repo›#‹n›) keeps the list's view. */}
-        <a
-          href={viewPath(props.d)}
-          state={JSON.stringify({ back: location.pathname + location.search })}
-          {...stylex.attrs(s.main, s.mainView, s.mainLink)}
-          data-perf="analyse-main"
-          aria-label={short() ? label() : undefined}
-          title={label()}
-        >
-          {face()}
-        </a>
-      </Show>
+        <Show when={dot()}>{(d) => <span {...stylex.attrs(s.dot, d())} aria-hidden="true" />}</Show>
+        <span {...stylex.attrs(s.labelText)}>{m.copied() === "prompt" && !open() ? "Copied" : label()}</span>
+      </button>
       <button
         type="button"
         {...stylex.attrs(s.caret)}
@@ -514,7 +445,7 @@ export function AnalyseButton(props: { d: AnalysedPr; inView?: boolean }) {
  * The live run: its steps, its one status line (with `after`, when given), Copy again (or Copy a
  * new link) and End run when `end` is given, and what was copied.
  */
-function RunNow(props: { m: Run; r: PrRun; tick: Accessor<number>; end?: () => void; show: () => void; after?: string }) {
+export function RunNow(props: { m: Run; r: PrRun; tick: Accessor<number>; end?: () => void; show: () => void; after?: string }) {
   const m = props.m;
   return (
     <>
@@ -564,51 +495,6 @@ function RunNow(props: { m: Run; r: PrRun; tick: Accessor<number>; end?: () => v
         </p>
       </details>
     </>
-  );
-}
-
-/**
- * The PR view's empty state's start (`NoAnalysis`): Analyse this PR with the CLI's alternative,
- * or, while a run is live, its steps and status in the button's place, saying the page fills in
- * when the upload is accepted. No End run here: that's the PR panel's popover's.
- */
-export function AnalyseStart(props: { d: AnalysedPr }) {
-  const m = createRun(props);
-  /** Bumped every TICK_MS while a run shows: its ages read the clock again. */
-  const [tick, setTick] = createSignal(0);
-  onSettled(() => {
-    const ticking = setInterval(() => setTick((n) => n + 1), TICK_MS);
-    return () => clearInterval(ticking);
-  });
-  return (
-    <div {...stylex.attrs(s.start)} data-perf="analyse-start" data-run={m.runState()}>
-      <Show
-        when={m.run()}
-        fallback={
-          <>
-            <button type="button" {...stylex.attrs(s.primary, s.big)} disabled={m.busy() || writesPaused()} onClick={() => void m.analyse()}>
-              {m.copied() === "prompt" ? "Copied" : "Analyse this PR"}
-            </button>
-            <p {...stylex.attrs(s.small, s.muted, s.text)}>
-              Copies a prompt to paste into Claude Code, Codex or any agent with a shell and git. Or from a terminal:{" "}
-              <code {...stylex.attrs(s.code)}>{m.cli()}</code>{" "}
-              <button type="button" {...stylex.attrs(s.secondary, s.inline)} onClick={() => void m.copyCli()}>
-                {m.copied() === "cli" ? "Copied" : "Copy"}
-              </button>
-            </p>
-          </>
-        }
-      >
-        {(r) => <RunNow m={m} r={r()} tick={tick} show={() => {}} after="This page fills in when the upload is accepted." />}
-      </Show>
-      <Show when={m.failed()}>
-        {(f) => (
-          <p role="alert" {...stylex.attrs(s.text, s.bad)} data-perf="analyse-failed">
-            {f()}
-          </p>
-        )}
-      </Show>
-    </div>
   );
 }
 
@@ -682,8 +568,8 @@ function Steps(props: { r: PrRun; uploaded: boolean }) {
 const pulse = stylex.keyframes({ "0%": { opacity: 1 }, "50%": { opacity: 0.35 }, "100%": { opacity: 1 } });
 
 const s = stylex.create({
-  // Gives way before the status row's chips do: its text ellipsises (`labelText`; a live run's
-  // word and the caret stay). A PR's row wraps (IssuePanel.tsx), so it gets a line of its own,
+  // Gives way before the status row's chips do: its text ellipsises (`labelText`; the caret
+  // stays). A PR's row wraps (IssuePanel.tsx), so it gets a line of its own,
   // with the actions after it, before it has to.
   wrap: { display: "inline-flex", flexShrink: 1, position: "relative", minWidth: 0 },
   main: {
@@ -708,9 +594,6 @@ const s = stylex.create({
   },
   // The label's text: the part that ellipsises.
   labelText: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 },
-  // A live run's short word beside PR view: kept whole.
-  word: { gap: 6, alignItems: "center", display: "inline-flex", flexShrink: 0, whiteSpace: "nowrap" },
-  mainView: { borderColor: colors.accent, color: colors.accent },
   caret: {
     borderColor: colors.line,
     borderRadius: 6,
@@ -788,12 +671,6 @@ const s = stylex.create({
     fontWeight: 600,
     whiteSpace: "nowrap",
   },
-  // The panel's PR view: a link that looks like the button it replaces.
-  mainLink: { textDecoration: "none", boxSizing: "border-box" },
-  // The PR view's empty state's start.
-  start: { gap: 8, alignItems: "flex-start", display: "flex", flexDirection: "column" },
-  big: { paddingInline: 16, fontSize: 14, height: 34 },
-  inline: { paddingInline: 8, marginInlineStart: 4, height: 22, },
   primary: {
     borderColor: colors.accentBg,
     borderRadius: 6,

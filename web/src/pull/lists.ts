@@ -3,12 +3,15 @@
 // and an old one is Gone. So a list the tab has never goes stale, and it keeps the last few.
 //
 // The files load as their PR is selected (`preloadFiles`, selecting.ts), never for a keyboard
-// neighbour, and again as a push names new ones. The commits load when their tab opens.
+// neighbour, and again as a push names new ones; with them the diffs of the PR's first screen and
+// the PR view's Files, so `P` finds it all here. The commits load when their tab opens.
 import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { getIssue, getIssueAt, Gone, request, SessionEnded, signIn } from "../api";
 import { atString, idAt, type At } from "../at";
 import type { PullCommits } from "../bindings/PullCommits";
 import type { PullFiles } from "../bindings/PullFiles";
+import { pages } from "../pages";
+import { api, firstOf, preloadDiffs } from "./diffs";
 
 /** How many lists the tab keeps: the last read. */
 const KEPT = 12;
@@ -34,10 +37,16 @@ function list<T>(url: string): T | Promise<T> {
   return k.value === undefined ? (k.read as Promise<T>) : (k.value as T);
 }
 
-const api = (a: At, rest: string) => `/api/${encodeURIComponent(a.owner)}/${encodeURIComponent(a.repo)}/pulls/${a.number}/${rest}`;
-
 export const filesOf = (a: At, digest: string) => list<PullFiles>(api(a, `files/${digest}`));
 export const commitsOf = (a: At, digest: string) => list<PullCommits>(api(a, `commits/${digest}`));
+
+/** The tab has the list `digest` names from elsewhere. */
+export function keepFiles(a: At, digest: string, value: PullFiles): void {
+  kept.set(api(a, `files/${digest}`), { value, read: Promise.resolve(value) });
+}
+
+/** Whether the tab has a list of the files of the PR at `a`. */
+export const hasFiles = (a: At): boolean => [...kept].some(([url, k]) => k.value !== undefined && url.startsWith(api(a, "files/")));
 
 /** The PR the panel shows, and its files' name. */
 let open: { key: string; digest: string | undefined } | undefined;
@@ -56,7 +65,10 @@ export function hidesPull(a: At): void {
   if (open?.key === keyOf(a)) open = undefined;
 }
 
-/** Loads the files of the PR at `a`, whose detail is on its way or here. Rejects if either fails. */
+/**
+ * Loads the files of the PR at `a`, whose detail is on its way or here, then what the PR view would
+ * open with. Rejects if the detail or the list fails.
+ */
 export async function preloadFiles(a: At): Promise<void> {
   let digest = open?.key === keyOf(a) ? open.digest : undefined;
   if (digest === undefined) {
@@ -65,7 +77,13 @@ export async function preloadFiles(a: At): Promise<void> {
     const d = await (id === undefined ? getIssueAt(atString(a)) : getIssue(id));
     digest = d.pull?.digest;
   }
-  if (digest !== undefined) await filesOf(a, digest);
+  if (digest === undefined) return;
+  const files = await filesOf(a, digest);
+  // On a page a file opens on GitHub.
+  if (untrack(pages)) return;
+  preloadDiffs(a, firstOf(files.folders.flatMap((f) => f.files)), files.diffs);
+  // A chunk that doesn't load says so when the view opens.
+  for (const chunk of [import("../pr-view/View"), import("../pr-view/files/Files")]) chunk.catch(() => undefined);
 }
 
 /** One turn of the event loop: what a read wrote is on screen. */
