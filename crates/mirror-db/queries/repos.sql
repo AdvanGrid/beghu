@@ -17,14 +17,16 @@ WHERE id = :id AND (role IS NOT :role OR archived IS NOT :archived);
 -- read, and for a repo only stubs point into) and whether it's archived.
 -- name: repo_access :opt
 -- param: id i64
-SELECT r.id, r.owner, r.name, r.role, r.archived AS "archived: bool", r.synced AS "synced: bool"
+SELECT r.id, r.owner, r.name, r.role, r.archived AS "archived: bool", r.synced AS "synced: bool",
+       r.installation_id
 FROM repos r WHERE r.id = :id;
 
 -- The same, by `owner/name` as a relationship picker names a repo.
 -- name: repo_access_named :opt
 -- param: owner &str
 -- param: name &str
-SELECT r.id, r.owner, r.name, r.role, r.archived AS "archived: bool", r.synced AS "synced: bool"
+SELECT r.id, r.owner, r.name, r.role, r.archived AS "archived: bool", r.synced AS "synced: bool",
+       r.installation_id
 FROM repos r WHERE r.owner = :owner COLLATE NOCASE AND r.name = :name COLLATE NOCASE;
 
 -- The synced repos and the account's role on each, for `/api/me`.

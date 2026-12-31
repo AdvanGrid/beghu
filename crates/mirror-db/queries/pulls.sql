@@ -8,6 +8,11 @@ SELECT r.owner, r.name, r.installation_id, r.synced AS "synced: bool",
        r.importing AS "importing: bool"
 FROM repos r WHERE r.id = :id;
 
+-- Whether the account sees a repo of installation `:installation`.
+-- name: sees_installation :one
+-- param: installation i64
+SELECT EXISTS (SELECT 1 FROM repos r WHERE r.installation_id = :installation) AS "sees!: bool";
+
 -- The repo's open PRs, the newest-updated first.
 -- name: open_pulls :many
 -- param: repo_id i64
