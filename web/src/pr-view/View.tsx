@@ -343,8 +343,8 @@ function NoAnalysisYet(props: { where: string; detail: Accessor<IssueDetail>; lo
     <div {...stylex.attrs(s.empty)} data-perf="no-analysis">
       <h2 {...stylex.attrs(s.emptyTitle)}>No analysis of this PR yet</h2>
       <p {...stylex.attrs(ui.p)}>
-        beghu never reads your code. Your own agent does: it checks out the PR, maps its parts, what it's for and where it contradicts itself,
-        and uploads the map here. Only you can see it.
+        Your own agent makes it: it checks out the PR, maps its parts, what it's for and where it contradicts itself, and uploads the map
+        here. Only you can see it.
       </p>
       {/* The start needs the PR's detail (its run, what to pin): without it, say so, with Retry. */}
       <Errored

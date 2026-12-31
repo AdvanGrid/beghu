@@ -4,6 +4,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Show } from "solid-js";
 import { Gone, NoAccess, ServerError, SessionEnded, signIn, Unavailable, Unreachable } from "../api";
 import type { PullBusyFolder } from "../bindings/PullBusyFolder";
+import type { PullCommit } from "../bindings/PullCommit";
 import type { PullSection } from "../bindings/PullSection";
 import type { ShownDetail } from "../overlay";
 import { keymap, type Action } from "../keys";
@@ -31,6 +32,15 @@ export function Lines(props: { of: Pick<PullSection, "additions" | "deletions"> 
       </Show>
     </span>
   );
+}
+
+/** How many lines a commit changes, once beghu knows. */
+export function CommitLines(props: { of: Pick<PullCommit, "additions" | "deletions"> }) {
+  const lines = () => {
+    const { additions, deletions } = props.of;
+    return additions === undefined || deletions === undefined ? undefined : { additions, deletions };
+  };
+  return <Show when={lines()}>{(of) => <Lines of={of()} />}</Show>;
 }
 
 /** The key that runs `action` now, as a cap; nothing while it has none. */
@@ -145,6 +155,7 @@ export function ListedOnly(props: { children: string; href: string }) {
 
 const s = stylex.create({
   lines: {
+    flexShrink: 0,
     fontSize: 12,
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",

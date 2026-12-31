@@ -21,7 +21,8 @@ import { Commits } from "./Commits";
 import { PullFacts } from "./Facts";
 import { Files } from "./Files";
 import { hidesPull, showsPull } from "./lists";
-import { Cap, onGitHub, TabFailure, type Pull } from "./parts";
+import { CodeState } from "./Missing";
+import { Cap, Nothing, onGitHub, TabFailure, type Pull } from "./parts";
 import { change, enter, openIn, stateOf } from "./state";
 import { createSwipe, type Places } from "./swipe";
 
@@ -200,11 +201,16 @@ export function PullTabs(props: {
           </Tab>
         </Show>
         <Show when={tab === "files"}>
+          <CodeState pull={props.d.pull} />
           <Tab what="files" d={props.d}>
             <Show when={props.d.pull?.digest}>{(digest) => <Files d={props.d} digest={digest()} scroller={props.scroller()} intent={props.intent} again={props.again} />}</Show>
           </Tab>
         </Show>
         <Show when={tab === "commits"}>
+          <CodeState pull={props.d.pull} />
+          <Show when={props.d.pull?.reading === "pull" && !props.d.pull.commits_digest}>
+            <Nothing>Reading the commits…</Nothing>
+          </Show>
           <Tab what="commits" d={props.d}>
             <Show when={props.d.pull?.commits_digest}>
               {(digest) => <Commits d={props.d} digest={digest()} scroller={props.scroller()} intent={props.intent} again={props.again} />}

@@ -1,5 +1,7 @@
-// The Commits tab: a PR's commits, the newest first. GitHub lists only the newest 250 of a PR's,
-// and the end of the list says so. A commit opens on GitHub, in the PR.
+// The Commits tab: a PR's commits, the newest first, each with its lines. beghu lists them all from
+// the repo's history, up to 10,000. Until it can read the repo's code they're GitHub's own list, the
+// newest 250 and no lines. The end of a list that isn't all of them says so. A commit opens on
+// GitHub, in the PR.
 import * as stylex from "@stylexjs/stylex";
 import { createMemo, Show, untrack } from "solid-js";
 import type { PullCommit } from "../bindings/PullCommit";
@@ -11,7 +13,7 @@ import { ago, fullDate } from "../time";
 import { colors, fonts } from "../tokens.stylex";
 import { createHeldList, END } from "./held";
 import { commitsOf, followed } from "./lists";
-import { Behind, ListedOnly, many, Nothing, onGitHub, row as rowLook, type Pull } from "./parts";
+import { Behind, CommitLines, ListedOnly, many, Nothing, onGitHub, row as rowLook, type Pull } from "./parts";
 import { Rows, type RowsApi } from "./Rows";
 
 const ROW_H = 44;
@@ -42,14 +44,19 @@ function CommitList(props: { d: Pull; commits: PullCommits; scroller: HTMLElemen
   const held = createHeldList<readonly PullCommit[]>({
     target: newestFirst,
     keys: (l) => l.map((c) => c.sha),
-    // A commit never changes: its SHA is all of it.
-    mix: (shown) => shown,
+    // A commit never changes, but its lines come after it.
+    mix: (shown, target) => {
+      const now = new Map(target.map((c) => [c.sha, c]));
+      return shown.map((c) => now.get(c.sha) ?? c);
+    },
     reading: props.intent.reading,
     view: () => api,
   });
   const rows = createMemo(() => held.shown().map((c) => ({ key: c.sha, h: ROW_H, c })));
   const total = () => props.d.pull?.commits ?? 0;
   const listed = () => props.commits.commits.length;
+  /** The most GitHub lists of a PR's commits: a longer list is the history's. */
+  const fromGitHub = () => listed() <= 250;
   return (
     <>
       <Show when={rows().length === 0 && total() === 0}>
@@ -89,13 +96,14 @@ function CommitList(props: { d: Pull; commits: PullCommits; scroller: HTMLElemen
                     </time>
                   </span>
                 </span>
+                <CommitLines of={c()} />
               </a>
             </div>
           );
         }}
       </Rows>
       <Show when={total() > listed()}>
-        <ListedOnly href={onGitHub(props.d, "/commits")}>{`GitHub lists only the newest ${listed().toLocaleString("en")} of the ${many(total(), "commit")}`}</ListedOnly>
+        <ListedOnly href={onGitHub(props.d, "/commits")}>{`${fromGitHub() ? "GitHub lists only the" : "These are the"} newest ${listed().toLocaleString("en")} of the ${many(total(), "commit")}`}</ListedOnly>
       </Show>
     </>
   );
