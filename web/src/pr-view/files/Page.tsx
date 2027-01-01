@@ -841,7 +841,7 @@ const r = stylex.create({
     lineHeight: "16px",
     marginInlineStart: 6,
     position: "sticky",
-    right: 12,
+    right: 0,
   },
   bare: { color: colors.muted, fontFamily: fonts.ui, fontSize: 11, fontStyle: "italic", userSelect: "none" },
   gap: { backgroundColor: colors.bgRaised },
