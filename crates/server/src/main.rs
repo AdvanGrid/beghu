@@ -60,6 +60,8 @@ async fn run() {
     eprintln!("beghu {build_id} listening on http://localhost:{port}");
     let serving = tokio::spawn(beghu_server::serve_until(listener, opened.app(), signals));
     opened.start().await.unwrap_or_else(|e| fail(&e, 1));
+    // Beside the first requests: nobody's first file waits for its language's queries.
+    std::thread::spawn(code_kinds::set_up);
     match serving.await {
         Ok(Ok(())) => {}
         Ok(Err(e)) => fail(&format!("server failed: {e}"), 1),

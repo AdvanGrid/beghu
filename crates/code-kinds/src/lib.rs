@@ -88,8 +88,16 @@ pub enum Plain {
     Failed,
 }
 
+/// Sets every language up, which takes a second in all, and about 15 MB: the first file of each
+/// would wait up to 0.3 s for it otherwise.
+pub fn set_up() {
+    for lang in Lang::ALL {
+        lang.set_up();
+    }
+}
+
 /// The kinds and definitions of `file`, whatever its bytes are, within `time`. Setting up a language
-/// the process hasn't met yet takes up to 0.1 s and isn't counted.
+/// the process hasn't met yet isn't counted ([`set_up`]).
 pub fn mark(lang: Lang, file: &[u8], time: Duration) -> Result<Marks, Plain> {
     if file.len() > MOST_BYTES {
         return Err(Plain::TooLarge);
