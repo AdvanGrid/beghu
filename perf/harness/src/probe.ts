@@ -22,8 +22,8 @@ export type Check =
   | { kind: "brief"; id: number }
   /** The PR's panel shows `tab`, with its list's first row. */
   | { kind: "tab"; tab: "brief" | "files" | "commits" }
-  /** The PR view's Files shows the diff of the file at `path`, its rows drawn. */
-  | { kind: "file"; path: string }
+  /** The PR view's Files shows the diff of the file at `path`, its rows drawn, and in their colours if it has any. */
+  | { kind: "file"; path: string; coloured: boolean }
   /** The PR view's canvas has drawn the analysis (`data-drawn`), with blocks on it. */
   | { kind: "drawing"; analysis?: string }
   /**
@@ -102,9 +102,10 @@ export function probe(initial: Check | null): void {
       const row = { brief: "last-commit", files: "folder", commits: "commit" }[c.tab];
       return !!document.querySelector(`[data-perf="pull-panel"][data-tab="${c.tab}"] [data-perf="${row}"]`);
     },
-    file(c: { path: string }) {
+    file(c: { path: string; coloured: boolean }) {
       const page = document.querySelector<HTMLElement>('[data-perf="file-page"]');
-      return page?.dataset.path === c.path && page.dataset.state === "rows" && page.querySelector('[data-perf="line"]') !== null;
+      if (page?.dataset.path !== c.path || page.dataset.state !== "rows") return false;
+      return page.querySelector(`[data-perf="line"]${c.coloured ? " [data-text] > span" : ""}`) !== null;
     },
     drawing(c: { analysis?: string }) {
       const v = document.querySelector<HTMLElement>('[data-perf="canvas-viewport"][data-drawn]');
