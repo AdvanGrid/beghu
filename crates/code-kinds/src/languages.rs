@@ -61,7 +61,7 @@ impl Lang {
             return Some(lang);
         }
         let (_, extension) = file.rsplit_once('.')?;
-        Lang::of_label(&extension.to_ascii_lowercase()).filter(|_| extension != "text")
+        Lang::of_label(&extension.to_ascii_lowercase())
     }
 
     /// The language with this [`Lang::name`].

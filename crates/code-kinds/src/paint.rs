@@ -1,7 +1,8 @@
 //! Parses a text, runs its language's query, and paints each byte with what it is.
 
 use crate::languages::Use;
-use crate::{Clock, Kind, Lang, definitions};
+use crate::{Kind, Lang, Meter, definitions, meter};
+use std::cell::RefCell;
 use std::ops::Range;
 use tree_sitter::{
     Node, ParseOptions, ParseState, Parser, QueryCursor, QueryCursorOptions, QueryCursorState,
@@ -14,6 +15,9 @@ const DEEPEST: usize = 3;
 /// and each step goes through them all. None of the queries needs more than a few.
 const MOST_OPEN: u32 = 512;
 
+/// How much of the text the parser gets at once.
+const PIECE: usize = 64 << 10;
+
 /// A byte's kind by its letter, or 0 for none.
 type Painted = Vec<u8>;
 
@@ -21,13 +25,13 @@ type Painted = Vec<u8>;
 pub(crate) fn file(
     lang: Lang,
     text: &str,
-    clock: &mut Clock,
+    meter: &mut Meter,
 ) -> Option<(Painted, Vec<definitions::Found>)> {
     let mut painter = Painter {
         text: text.as_bytes(),
         painted: vec![0; text.len()],
         parser: Parser::new(),
-        clock,
+        meter,
     };
     let found = painter.paint(lang, &[], DEEPEST)?;
     Some((painter.painted, found))
@@ -37,7 +41,7 @@ struct Painter<'a> {
     text: &'a [u8],
     painted: Painted,
     parser: Parser,
-    clock: &'a mut Clock,
+    meter: &'a mut Meter,
 }
 
 /// A node with a kind, or with none by name.
@@ -61,7 +65,7 @@ impl Painter<'_> {
         pieces: &[tree_sitter::Range],
         deeper: usize,
     ) -> Option<Vec<definitions::Found>> {
-        let compiled = self.clock.stopped(|| lang.set_up());
+        let compiled = self.meter.stopped(|| lang.set_up());
         self.parser
             .set_language(&compiled.language)
             .expect("the grammar fits the parser");
@@ -69,13 +73,25 @@ impl Painter<'_> {
             .set_included_ranges(pieces)
             .expect("the pieces are in order");
 
-        let (text, clock) = (self.text, &mut *self.clock);
+        let (text, meter) = (self.text, &mut *self.meter);
+        meter.parsing = true;
+        meter::forget_largest();
         let tree = {
-            let mut late = |_: &ParseState| !clock.check();
+            let reading = RefCell::new(&mut *meter);
+            let mut late = |_: &ParseState| !reading.borrow_mut().check();
             let options = ParseOptions::new().progress_callback(&mut late);
-            let mut read = |at: usize, _| text.get(at..).unwrap_or_default();
-            self.parser
-                .parse_with_options(&mut read, None, Some(options))?
+            // In pieces: a step may read on to the file's end, and nothing else is asked meanwhile. So
+            // the file ends here once its time is up. Not for its memory: the end is where the
+            // parser takes the most, and it's asked again before it gets there.
+            let mut read = |at: usize, _| match reading.borrow_mut().late() {
+                true => &[],
+                false => piece(text, at),
+            };
+            let tree = self
+                .parser
+                .parse_with_options(&mut read, None, Some(options));
+            meter.parsing = false;
+            tree?
         };
 
         let mut marks = Vec::new();
@@ -84,8 +100,8 @@ impl Painter<'_> {
         {
             let mut cursor = QueryCursor::new();
             cursor.set_match_limit(MOST_OPEN);
-            // A query that's stopped ends as one that's done does. The clock knows which it was.
-            let mut late = |_: &QueryCursorState| !clock.check();
+            // A query that's stopped ends as one that's done does. The meter knows which it was.
+            let mut late = |_: &QueryCursorState| !meter.check();
             let options = QueryCursorOptions::new().progress_callback(&mut late);
             let mut matches =
                 cursor.matches_with_options(&compiled.query, tree.root_node(), text, options);
@@ -140,7 +156,7 @@ impl Painter<'_> {
                 }
             }
         }
-        if !self.clock.check() {
+        if !self.meter.check() {
             return None;
         }
         self.fill(marks, pieces);
@@ -197,6 +213,16 @@ impl Painter<'_> {
             }
         }
     }
+}
+
+/// Some of `text` from `at` on, without cutting a character.
+fn piece(text: &[u8], at: usize) -> &[u8] {
+    let left = text.get(at..).unwrap_or_default();
+    let mut long = left.len().min(PIECE);
+    while long < left.len() && (0x80..0xc0).contains(&left[long]) {
+        long += 1;
+    }
+    &left[..long]
 }
 
 /// The language a fence's label names: its first word, without what some tools put after it.

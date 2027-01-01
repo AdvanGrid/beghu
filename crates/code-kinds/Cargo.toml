@@ -29,6 +29,8 @@ mesquite_tsx = "=0.2.0"
 mesquite_typescript = "=0.2.0"
 mesquite_xml = "=0.2.0"
 mesquite_yaml = "=0.2.0"
+# How long a thread has had a processor: already in the build through tempfile.
+rustix = { version = "1", features = ["time"] }
 
 [lints]
 workspace = true

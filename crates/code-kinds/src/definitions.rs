@@ -1,5 +1,6 @@
 //! A file's functions, and what holds them.
 
+use crate::Kind;
 use std::ops::Range;
 
 /// The most characters a name is kept with.
@@ -56,7 +57,8 @@ pub(crate) struct Found {
     pub holds: bool,
 }
 
-pub(crate) fn in_order(text: &str, mut found: Vec<Found>) -> Vec<Definition> {
+/// `found` in `text`, whose bytes are `painted` with their kinds.
+pub(crate) fn in_order(text: &str, painted: &[u8], mut found: Vec<Found>) -> Vec<Definition> {
     // Two patterns can find one node (`impl Point`, `impl Display for Point`): the longer name is it.
     found.sort_unstable_by_key(|f| (f.at.start, usize::MAX - f.at.end, usize::MAX - f.name.len()));
     found.dedup_by(|a, b| a.at == b.at);
@@ -66,15 +68,16 @@ pub(crate) fn in_order(text: &str, mut found: Vec<Found>) -> Vec<Definition> {
         .chain(text.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
     let line = |byte: usize| (starts.partition_point(|&start| start <= byte) - 1) as u32;
-    let bytes = text.as_bytes();
+    let (bytes, comment) = (text.as_bytes(), Kind::Comment.letter());
     found
         .into_iter()
         .filter_map(|f| {
             let start = line(f.at.start);
-            // A body on the lines below its signature starts after the line that ends that.
+            // A body on the lines below its signature starts after the line that ends that. So does
+            // a comment between the two, which some grammars leave out of the body.
             let before = f.body.map(|body| {
-                let blank = |b: &&u8| b.is_ascii_whitespace();
-                body - bytes[..body].iter().rev().take_while(blank).count()
+                let blank = |&at: &usize| bytes[at].is_ascii_whitespace() || painted[at] == comment;
+                body - (0..body).rev().take_while(blank).count()
             });
             let end = line(f.at.end.saturating_sub(1).max(f.at.start));
             let name = name(&text[f.name]);

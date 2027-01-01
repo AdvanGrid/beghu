@@ -3,7 +3,7 @@
 //! again with `UPDATE_SAMPLES=1 cargo test -p code-kinds`, read what changed in `samples/*.txt`, and
 //! raise `VERSION`.
 
-use code_kinds::{Definition, Lang, TIME, mark, shown};
+use code_kinds::{Definition, Lang, Limits, mark, shown};
 use std::fs;
 use std::path::Path;
 
@@ -21,7 +21,7 @@ fn each_sample_is_marked_as_it_was() {
         let name = path.file_name().unwrap().to_str().unwrap();
         let lang = Lang::of_path(name).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        let marks = mark(lang, text.as_bytes(), TIME * 10).unwrap();
+        let marks = mark(lang, text.as_bytes(), Limits::of(text.len())).unwrap();
         assert_eq!(
             Definition::read(&Definition::write(&marks.definitions)).as_ref(),
             Some(&marks.definitions),

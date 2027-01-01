@@ -40,7 +40,7 @@
       pub fn new(x: f64, label: &'a str) -> Self {
 |     kkkkkk ttt a  yyy  aaaaa   aa yyy     yyyy
           Point { x, y: 0.5e3, label }
-|         yyyyy      a  nnnnn
+|         yyyyy   a  a  nnnnn  aaaaa
       }
   
       async fn far(&self, others: &[Point<'_>]) -> Option<f64> {

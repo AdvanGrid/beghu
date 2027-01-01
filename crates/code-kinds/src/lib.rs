@@ -4,12 +4,13 @@
 //! are which [`Kind`] and which are definitions. What a kind looks like is the browser's choice.
 //!
 //! The files are anyone's. [`mark`] doesn't start on one over [`MOST_BYTES`], and stops parsing and
-//! querying once its time is up, wherever it is: the file is then [`Plain`]. Nesting is followed in
-//! loops, except in one place in the parser (it merges the ways a broken file can be read), so call
-//! [`mark`] on a thread with a stack of [`STACK`] bytes.
+//! querying once it's over one of its [`Limits`], wherever it is: the file is then [`Plain`]. Nesting
+//! is followed in loops, except in one place in the parser (it merges the ways a broken file can be
+//! read), so call [`mark`] on a thread with a stack of [`STACK`] bytes.
 
 mod definitions;
 mod languages;
+mod meter;
 mod paint;
 mod runs;
 
@@ -22,13 +23,43 @@ use std::time::{Duration, Instant};
 
 /// The version of the parsers, the queries and the two stored forms. Raise it when any of them
 /// changes what comes out: kinds stored under another version are worked out again.
-pub const VERSION: i64 = 1;
+pub const VERSION: i64 = 2;
 
-/// The largest file that's parsed. At this size SQL, the hungriest, takes about 430 MB.
+/// The largest file that's parsed.
 pub const MOST_BYTES: usize = 4 << 20;
 
-/// How long a file may take, parsing and querying together.
-pub const TIME: Duration = Duration::from_secs(2);
+/// A file over this is a large one. One large file and three others may be marked at once: together
+/// they stay under 512 MB, which is what a server is asked to have (`docs/deploy.md`), whatever is in
+/// them (`tests/memory.rs`).
+pub const LARGE: usize = 256 << 10;
+
+/// What a file may take, parsing and querying together.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// Of a processor: what else the machine does isn't counted.
+    pub time: Duration,
+    /// By the clock. A file over this and not over `time` may fare better another time.
+    pub wait: Duration,
+    /// Of memory, in bytes, beside the file itself.
+    pub memory: usize,
+}
+
+impl Limits {
+    /// Those of a file of `bytes`. Dense code takes up to 64 times its size, Markdown 100.
+    pub fn of(bytes: usize) -> Limits {
+        Limits {
+            time: Duration::from_secs(2),
+            wait: Duration::from_secs(6),
+            memory: if bytes > LARGE { 320 << 20 } else { 32 << 20 },
+        }
+    }
+}
+
+/// What the parser's last step may take, as a multiple of its own stack, which it keeps in one piece:
+/// at the end of a broken file it goes through the stack by up to 64 ways at once and copies what's on
+/// each, and nothing stops it there. So that much is left for it. The stack is small, 512 KB for 4 MB
+/// of code, unless tens of thousands of brackets are open, or as many comments follow each other.
+const LAST_STEP: usize = 14;
 
 /// The stack [`mark`]'s thread needs. Only the part that's used takes memory.
 pub const STACK: usize = 256 << 20;
@@ -77,13 +108,18 @@ pub struct Marks {
     pub definitions: Vec<Definition>,
 }
 
-/// Why a file has no kinds though its language is known. It would end the same way again.
+/// Why a file has no kinds though its language is known. It would end the same way again, but for
+/// [`Plain::Starved`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Plain {
     /// It's over [`MOST_BYTES`].
     TooLarge,
-    /// Its time ran out.
+    /// It's over [`Limits::time`].
     TooSlow,
+    /// It's over [`Limits::memory`].
+    TooMuch,
+    /// It's over [`Limits::wait`].
+    Starved,
     /// The parser panicked on it.
     Failed,
 }
@@ -96,30 +132,26 @@ pub fn set_up() {
     }
 }
 
-/// The kinds and definitions of `file`, whatever its bytes are, within `time`. Setting up a language
+/// The kinds and definitions of `file`, whatever its bytes are, within `limits`. Setting up a language
 /// the process hasn't met yet isn't counted ([`set_up`]).
-pub fn mark(lang: Lang, file: &[u8], time: Duration) -> Result<Marks, Plain> {
+pub fn mark(lang: Lang, file: &[u8], limits: Limits) -> Result<Marks, Plain> {
     if file.len() > MOST_BYTES {
         return Err(Plain::TooLarge);
     }
+    let mut meter = Meter::new(limits);
     // The lines are shown with `�` for what isn't UTF-8, and the lengths must fit that.
     let text = String::from_utf8_lossy(file);
     let found = catch_unwind(AssertUnwindSafe(|| {
-        lang.set_up();
-        let mut clock = Clock {
-            until: Instant::now() + time,
-            over: false,
-        };
-        let (kinds, found) = paint::file(lang, &text, &mut clock)?;
+        let (kinds, found) = paint::file(lang, &text, &mut meter)?;
         let marks = Marks {
             kinds: runs::words(&text, &kinds),
-            definitions: definitions::in_order(&text, found),
+            definitions: definitions::in_order(&text, &kinds, found),
         };
-        clock.check().then_some(marks)
+        meter.check().then_some(marks)
     }));
     match found {
         Ok(Some(marks)) => Ok(marks),
-        Ok(None) => Err(Plain::TooSlow),
+        Ok(None) => Err(meter.over.unwrap_or(Plain::Failed)),
         Err(_) => Err(Plain::Failed),
     }
 }
@@ -160,24 +192,73 @@ pub fn tree(lang: Lang, file: &str) -> String {
     format!("{:#}", tree.root_node())
 }
 
-/// A file's time.
-struct Clock {
-    until: Instant,
-    over: bool,
+/// What a file has taken so far.
+struct Meter {
+    limits: Limits,
+    from: Instant,
+    /// The processor's time at the start, and the memory held.
+    worked: Duration,
+    held: isize,
+    /// Whether it's the parser that takes now, whose [`LAST_STEP`] is still to come.
+    parsing: bool,
+    /// Which limit it's over.
+    over: Option<Plain>,
 }
 
-impl Clock {
-    /// Whether there's time left.
-    fn check(&mut self) -> bool {
-        self.over = self.over || Instant::now() >= self.until;
-        !self.over
+impl Meter {
+    fn new(limits: Limits) -> Meter {
+        Meter {
+            limits,
+            from: Instant::now(),
+            worked: worked(),
+            held: meter::held(),
+            parsing: false,
+            over: None,
+        }
     }
 
-    /// Runs `f` without counting its time.
+    /// Whether there's some left of everything.
+    fn check(&mut self) -> bool {
+        if self.over.is_some() {
+            return false;
+        }
+        let waited = self.from.elapsed();
+        let held = meter::held().wrapping_sub(self.held);
+        let last = match self.parsing {
+            true => LAST_STEP * meter::largest(),
+            false => 0,
+        };
+        self.over = if held + last as isize > self.limits.memory as isize {
+            Some(Plain::TooMuch)
+        } else if waited < self.limits.time.min(self.limits.wait) {
+            // It can't have worked for longer, and to ask is a call to the system.
+            None
+        } else if worked().saturating_sub(self.worked) >= self.limits.time {
+            Some(Plain::TooSlow)
+        } else {
+            (waited >= self.limits.wait).then_some(Plain::Starved)
+        };
+        self.over.is_none()
+    }
+
+    /// Whether its time is up.
+    fn late(&mut self) -> bool {
+        !self.check() && self.over != Some(Plain::TooMuch)
+    }
+
+    /// Runs `f` without counting what it takes.
     fn stopped<T>(&mut self, f: impl FnOnce() -> T) -> T {
-        let from = Instant::now();
+        let (from, was, held) = (Instant::now(), worked(), meter::held());
         let out = f();
-        self.until += from.elapsed();
+        self.from += from.elapsed();
+        self.worked += worked().saturating_sub(was);
+        self.held += meter::held().wrapping_sub(held);
         out
     }
+}
+
+/// How long this thread has had a processor.
+fn worked() -> Duration {
+    let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
 }

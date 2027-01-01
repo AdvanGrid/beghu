@@ -445,6 +445,7 @@ dependencies = [
  "mesquite_typescript",
  "mesquite_xml",
  "mesquite_yaml",
+ "rustix",
 ]
 
 [[package]]

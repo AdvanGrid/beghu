@@ -77,5 +77,5 @@
 
 holder Point : 11-11-29
 function far : 18-18-19
-function move : 21-22-29
+function move : 21-21-29
 function first : 32-32-38

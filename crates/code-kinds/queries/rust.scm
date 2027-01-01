@@ -5,6 +5,7 @@
 (primitive_type) @type
 (field_identifier) @attr
 (shorthand_field_identifier) @attr
+(shorthand_field_initializer (identifier) @attr)
 (parameter pattern: (identifier) @attr)
 (closure_parameters (identifier) @attr)
 (lifetime) @attr

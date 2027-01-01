@@ -9,7 +9,7 @@
     balance NUMERIC(12, 2) CHECK (balance >= 0.5),
 |   aaaaaaa yyyyyyy nn  n  kkkkk  aaaaaaa    nnn
     owner_id INT REFERENCES public.users (id) ON DELETE CASCADE
-|   aaaaaaaa yyy kkkkkkkkkk yyyyyy yyyyy      kkkkkkkkkkkkkkkkk
+|   aaaaaaaa yyy kkkkkkkkkk yyyyyy yyyyy  aa  kkkkkkkkkkkkkkkkk
   );
   
   /* The totals,
@@ -17,7 +17,7 @@
      a row per owner. */
 | cccccccccccccccccccccc
   CREATE INDEX accounts_owner ON accounts (owner_id DESC);
-| kkkkkkkkkkkk                kk yyyyyyyy           kkkk
+| kkkkkkkkkkkk                kk yyyyyyyy  aaaaaaaa kkkk
   
   WITH totals AS (
 | kkkk yyyyyy kk
@@ -46,7 +46,7 @@
 | kkkkk nn
   
   INSERT INTO accounts (name, balance) VALUES ('it''s', -12), ('b', 1.5);
-| kkkkkkkkkkk yyyyyyyy                 kkkkkk  sssssss  nnn    sss  nnn
+| kkkkkkkkkkk yyyyyyyy  aaaa  aaaaaaa  kkkkkk  sssssss  nnn    sss  nnn
   UPDATE accounts SET balance = balance + $1 WHERE id = 7;
 | kkkkkk yyyyyyyy kkk aaaaaaa   aaaaaaa   aa kkkkk aa   n
   ALTER TABLE accounts ADD COLUMN created_at TIMESTAMPTZ;

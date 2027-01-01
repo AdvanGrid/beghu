@@ -2,7 +2,7 @@
 //! definitions and how long it took. With `--tree`, the parser's tree too.
 //! `cargo run -p code-kinds --example show -- [--tree] <file> [<name to take the language from>]`
 
-use code_kinds::{Lang, STACK, TIME, mark, tree};
+use code_kinds::{Lang, Limits, STACK, mark, tree};
 use std::time::Instant;
 
 fn main() {
@@ -18,7 +18,7 @@ fn main() {
             println!("{}", tree(lang, &text));
         }
         let from = Instant::now();
-        let marks = mark(lang, &file, TIME);
+        let marks = mark(lang, &file, Limits::of(file.len()));
         let took = from.elapsed();
         match marks {
             Ok(marks) => {

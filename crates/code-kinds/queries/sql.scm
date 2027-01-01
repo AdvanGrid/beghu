@@ -9,7 +9,10 @@
 ; Columns, parameters
 (field name: (identifier) @attr)
 (column_definition name: (identifier) @attr)
-(column name: (identifier) @attr)
+(column (identifier) @attr)
+(index_fields (field column: (identifier) @attr))
+(column_definition (keyword_references) (identifier) @attr)
+(constraint (keyword_references) (identifier) @attr)
 (term alias: (identifier) @attr)
 (parameter) @attr
 
