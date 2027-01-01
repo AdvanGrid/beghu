@@ -30,7 +30,7 @@ export default defineConfig({
   // Full Chromium rather than the headless shell, in every project but WebKit's: a project's
   // `channel: undefined` doesn't undo a shared one, so it's set per project.
   projects: chromiumBut("webkit", [
-    { name: "browser", testIgnore: /(live|held|held-restore|held-detail|relationships|relationship-writes|tree|focus|writes|edits|markdown-style|media|diff|pickers|repos|sync|prs|pull-facts|pull-tabs|pull-code|files|analyse|pr-view|canvas|purposes|path|order|phone|pages|touch|lost-access|moves|create|roles|prefs|deploy)\.spec\.ts$/ },
+    { name: "browser", testIgnore: /(live|held|held-restore|held-detail|relationships|relationship-writes|tree|focus|writes|edits|markdown-style|media|diff|pickers|repos|sync|prs|pull-facts|pull-tabs|pull-code|files|colours|analyse|pr-view|canvas|purposes|path|order|phone|pages|touch|lost-access|moves|create|roles|prefs|deploy)\.spec\.ts$/ },
     // The specs that edit (live.spec.ts with held.spec.ts, held-restore.spec.ts and held-detail.spec.ts,
     // relationships.spec.ts with relationship-writes.spec.ts, tree.spec.ts and focus.spec.ts, writes.spec.ts with
     // markdown-style.spec.ts, edits.spec.ts, media.spec.ts and diff.spec.ts, pickers.spec.ts, repos.spec.ts,
@@ -68,8 +68,8 @@ export default defineConfig({
     // tab, and grant it again.
     { name: "pull-code", testMatch: /pull-code\.spec\.ts$/, dependencies: ["pull-tabs"], timeout: 180_000, workers: 1 },
     // files.spec.ts slows and fails GitHub's git for every tab, pushes to a PR, and withholds
-    // Contents as pull-code.spec.ts does.
-    { name: "files", testMatch: /\/files\.spec\.ts$/, dependencies: ["pull-code"], timeout: 180_000, workers: 1 },
+    // Contents as pull-code.spec.ts does; colours.spec.ts reads the same PRs.
+    { name: "files", testMatch: /\/(files|colours)\.spec\.ts$/, dependencies: ["pull-code"], timeout: 180_000, workers: 1 },
     // analyse.spec.ts edits PRs' bodies and pushes to them, which moves them in every tab's list.
     { name: "analyse", testMatch: /analyse\.spec\.ts$/, dependencies: ["files"], timeout: 60_000, workers: 1 },
     // pr-view.spec.ts uploads analyses of AdvanGrid/beghu#191 through ./dev-ctl, which moves the PR

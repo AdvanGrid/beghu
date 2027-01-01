@@ -1,6 +1,8 @@
 // Changed files' diffs (crates/server/src/repo_store/file.rs), one request a file. An address names
-// both blobs and the diff's version, so an answer never goes stale: the tab keeps the last ones
-// read, and the browser's cache has the rest.
+// both blobs, what they're coloured as, and the version of the diff and of the colours, so an answer
+// never goes stale: the tab keeps the last ones read, and the browser's cache has the rest. Only a
+// large file that had to come from GitHub first may be sent without its colours, as `pending`; the
+// same address is asked again at once then, and has them when it answers (`colouredOf`).
 //
 // They load ahead of being opened: a PR's first screen as it's selected (`preloadFiles`,
 // lists.ts), a folder's first files and a file's own while the panel's Files rests on it (Files.tsx),
@@ -37,19 +39,17 @@ export function plainOf(f: PullFile): Plain | undefined {
   return undefined;
 }
 
-/** The language a file's code is taken for: its extension. */
-const langOf = (path: string) => /\.([a-z0-9]{1,12})$/i.exec(path)?.[1]?.toLowerCase();
-
-export function diffUrl(a: At, f: PullFile, version: number): string {
+export function diffUrl(a: At, f: PullFile, version: string): string {
   const s = sidesOf(f);
-  const lang = langOf(f.path);
-  return api(a, `diffs/${s.old ?? "none"}/${s.new ?? "none"}/${version}${lang ? `?lang=${lang}` : ""}`);
+  return api(a, `diffs/${s.old ?? "none"}/${s.new ?? "none"}/${version}${f.lang ? `?lang=${f.lang}` : ""}`);
 }
 
 /** How many changed lines the kept diffs may have in all: PR 191's, twice over. */
 const KEPT_LINES = 200_000;
 
-type Kept = { value?: PullFileDiff; read: Promise<PullFileDiff>; lines: number };
+type Kept = { value?: PullFileDiff; read: Promise<PullFileDiff>; lines: number; coloured?: Promise<PullFileDiff> };
+const isPending = (d: PullFileDiff | undefined) => d?.kind === "lines" && d.pending === true;
+
 const kept = new Map<string, Kept>();
 let lines = 0;
 
@@ -68,14 +68,37 @@ function keep(url: string, f: PullFile, read: Promise<PullFileDiff>, value?: Pul
     drop(old);
   }
   read.then(
-    (v) => (k.value = v),
+    (v) => {
+      k.value = v;
+      if (isPending(v)) colour(url, k);
+    },
     () => kept.get(url) === k && drop(url),
   );
   return k;
 }
 
+/** Asks for the diff at `url` again, which came without its colours. If that fails, its next opening does. */
+function colour(url: string, k: Kept): Promise<PullFileDiff> {
+  k.coloured ??= request<PullFileDiff>(url).then(
+    (v) => (k.value = v),
+    (e: unknown) => {
+      k.coloured = undefined;
+      throw e;
+    },
+  );
+  k.coloured.catch(() => undefined);
+  return k.coloured;
+}
+
+/** The diff of `f` with its colours, if `diffOf` gave one that's still without. */
+export function colouredOf(a: At, f: PullFile, version: string): Promise<PullFileDiff> | undefined {
+  const url = diffUrl(a, f, version);
+  const k = kept.get(url);
+  return k && (k.coloured || isPending(k.value)) ? colour(url, k) : undefined;
+}
+
 /** The diff of `f`: itself if the tab has it, else on its way. A failed read isn't kept. */
-export function diffOf(a: At, f: PullFile, version: number): PullFileDiff | Promise<PullFileDiff> {
+export function diffOf(a: At, f: PullFile, version: string): PullFileDiff | Promise<PullFileDiff> {
   const url = diffUrl(a, f, version);
   const has = kept.get(url);
   if (has) {
@@ -88,12 +111,12 @@ export function diffOf(a: At, f: PullFile, version: number): PullFileDiff | Prom
 }
 
 /** The tab has the diff of `f` from elsewhere. */
-export function keepDiff(a: At, f: PullFile, version: number, value: PullFileDiff): void {
+export function keepDiff(a: At, f: PullFile, version: string, value: PullFileDiff): void {
   keep(diffUrl(a, f, version), f, Promise.resolve(value), value);
 }
 
 /** Loads the diffs of `files` ahead: those that have one, and that beghu knows both sides of. */
-export function preloadDiffs(a: At, files: readonly PullFile[], version: number | undefined): void {
+export function preloadDiffs(a: At, files: readonly PullFile[], version: string | undefined): void {
   if (version === undefined) return;
   for (const f of files) if (!plainOf(f)) void Promise.resolve(diffOf(a, f, version)).catch(() => undefined);
 }

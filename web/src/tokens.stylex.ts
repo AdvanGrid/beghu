@@ -56,6 +56,11 @@ export const colors = stylex.defineVars({
   // deeper ones (22-35%). Text stays fg over each, at least 7:1 light and dark.
   diffDelBg: "light-dark(rgb(207 34 46 / 0.08), rgb(248 81 73 / 0.12))",
   diffAddBg: "light-dark(rgb(26 127 55 / 0.10), rgb(63 185 80 / 0.14))",
+  // The same two under code in its colours (pr-view/files/): each kind is at least 4.5:1 on them, as
+  // it is on bg. Light comments are 4.55 on white, so the light halves can hardly be tinted
+  // (comments: 4.52 on the red one, 4.50 on the green); the line's numbers keep the tints above.
+  diffDelCode: "light-dark(#fffefe, rgb(248 81 73 / 0.12))",
+  diffAddCode: "light-dark(#fbfffb, rgb(63 185 80 / 0.14))",
   diffDelWord: "light-dark(rgb(207 34 46 / 0.22), rgb(248 81 73 / 0.35))",
   diffAddWord: "light-dark(rgb(26 127 55 / 0.25), rgb(63 185 80 / 0.35))",
   avatarFg: "light-dark(#ffffff, #ffffff)",

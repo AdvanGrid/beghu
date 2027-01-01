@@ -15,13 +15,14 @@ import type { PullFileSizes } from "../../bindings/PullFileSizes";
 import { cx, cxTable } from "../../cx";
 import { touch } from "../../keys";
 import { filesView } from "../../layout.stylex";
-import { diffOf, diffUrl, plainOf, sidesOf } from "../../pull/diffs";
+import { colouredOf, diffOf, diffUrl, plainOf, sidesOf } from "../../pull/diffs";
 import { createWaiting } from "../../pull/Facts";
 import { diffAt, FileMark } from "../../pull/file";
 import { Lines, many, whyFailed } from "../../pull/parts";
 import { fetchOf, forgetFileFetch } from "../../selecting";
 import { colors, fonts } from "../../tokens.stylex";
-import { createBlob, type Rest } from "./blob";
+import { createBlob, type Blob, type Rest } from "./blob";
+import { codeOf } from "./code";
 import { heldOf, selected, type Copies } from "./copying";
 import { isLine, Sheet, type Change, type LineRow, type Row } from "./sheet";
 import { createWindow, ROW } from "./window";
@@ -30,7 +31,7 @@ import { createWindow, ROW } from "./window";
 export interface Opened {
   file: PullFile;
   /** Its diff's version, unless beghu can't read the PR's code, or hasn't yet. */
-  version: number | undefined;
+  version: string | undefined;
   /** Where it opens: at its first change or its last, for `N`, or at a line. Else at its top. */
   land?: "first" | "last";
   line?: string;
@@ -90,16 +91,19 @@ export function Page(props: PageProps) {
       forgetFileFetch(at, file.path);
     };
     got.then(
-      (d) => (done(), setDiff(() => d)),
+      (d) => (done(), setDiff(() => d), colour()),
       (e: unknown) => (done(), e instanceof SessionEnded ? signIn() : setFailed(() => e)),
     );
   };
+  // One that came without its colours takes them where it is, when they come.
+  const colour = () => void colouredOf(at, file, version!)?.then((d) => (setDiff(() => d), flush(), untrack(blobs).now?.recolour())).catch(() => undefined);
   if (first instanceof Promise) wait(first);
+  else if (first) onSettled(colour);
   const read = () => {
     setFailed(undefined);
     const got = diffOf(at, file, version!);
     if (got instanceof Promise) wait(got);
-    else setDiff(() => got);
+    else (setDiff(() => got), colour());
   };
   onSettled(() => () => clearTimeout(waits));
 
@@ -119,10 +123,17 @@ export function Page(props: PageProps) {
     return d && new Sheet(d, open());
   });
   const sides = sidesOf(file);
-  const blobs = createMemo(() => {
+  /** What its lines are asked for as: nothing while its colours aren't here, or if it has none. */
+  const as = () => {
     const d = lines();
-    const side = (sha: string | undefined, long: number, old: boolean) => (d && sha ? createBlob(at, sha, long, d.cut?.filter((c) => (c.old ?? false) === old)) : undefined);
-    return { old: side(sides.old, d?.old_lines ?? 0, true), now: side(sides.new, d?.new_lines ?? 0, false) };
+    return d && !d.pending && !d.plain && file.lang ? { lang: file.lang, version: version! } : undefined;
+  };
+  const blobs = createMemo((was?: { old?: Blob; now?: Blob }) => {
+    const d = lines();
+    // Its colours came: the same lines.
+    if (!d || was?.old || was?.now) return was ?? {};
+    const side = (sha: string | undefined, long: number, old: boolean) => (sha ? createBlob(at, sha, long, d.cut?.filter((c) => (c.old ?? false) === old), as) : undefined);
+    return { old: side(sides.old, d.old_lines, true), now: side(sides.new, d.new_lines, false) };
   });
 
   let pane!: HTMLDivElement;
@@ -310,6 +321,13 @@ export function Page(props: PageProps) {
             </span>
           )}
         </Show>
+        <Show when={lines()?.plain}>
+          {(why) => (
+            <span {...stylex.attrs(s.quiet)} data-perf="file-plain">
+              {why() === "size" ? "No colours: over 4 MB" : "No colours: they took too long"}
+            </span>
+          )}
+        </Show>
         <span {...stylex.attrs(s.grow)} />
         <Show when={(sheet()?.gaps.length ?? 0) > 0}>
           <button type="button" {...stylex.attrs(s.button, sheet()?.closed === 0 && s.on)} aria-pressed={sheet()?.closed === 0 ? "true" : "false"} data-perf="whole-file" onClick={wholeFile}>
@@ -452,18 +470,34 @@ export function Page(props: PageProps) {
     );
   }
 
+  /** What a row reads of the diff's colours: once, unless they're still to come. */
+  function late<T>(read: () => T): () => T {
+    if (untrack(lines)?.pending) return read;
+    const now = untrack(read);
+    return () => now;
+  }
+
   // A row's effects are its own: what a key names never changes, only its place, its marks and,
   // in an opened gap, its text.
   function RowOf(own: { d: Drawn }) {
     const { row, key } = untrack(() => own.d);
     const y = () => `${own.d.i * ROW}px`;
     if (!isLine(row)) {
-      const text = `${many(row.n, "unchanged line")}`;
+      const text = many(row.n, "unchanged line");
+      const name = late(() => (row.kind === "gap" ? sheet()?.name(row.part) : undefined));
       return (
         <div role="row" aria-rowindex={own.d.i + 1} data-key={key} data-perf={row.kind} class={GAP} style={{ "--y": y() }}>
           <span role="cell" class={GAP_CELL}>
             <button type="button" class={GAP_BUTTON} data-part={row.part} aria-expanded={row.kind === "hide" ? "true" : "false"} onClick={(e) => toggleGap(row.part, e.currentTarget)}>
               {row.kind === "gap" ? `▾ ${text}` : `▴ Hide ${row.n === 1 ? "this" : "these"} ${text}`}
+              <Show when={name()}>
+                {(name) => (
+                  <>
+                    {" "}
+                    · <span class={NAME}>{name()}</span>
+                  </>
+                )}
+              </Show>
             </button>
           </span>
         </div>
@@ -476,6 +510,7 @@ export function Page(props: PageProps) {
     const marked = () => line() !== undefined && (line() === l || line() === r);
     const look = () => KIND[row.kind] + (marked() ? 3 : 0) + (here() === key ? 6 : 0);
     const text = () => row.text ?? blob()?.line(n);
+    const word = row.text === undefined ? () => blob()?.word(n) : late(() => sheet()?.word(key));
     const rest = (): Rest | undefined => blob()?.rest(n);
     const of = untrack(lines);
     const bare = (removed ? n === of?.old_lines && of.old_bare : n === of?.new_lines && of.new_bare) ?? false;
@@ -492,7 +527,7 @@ export function Page(props: PageProps) {
         </span>
         <span role="cell" class={TEXT}>
           <span data-text="">
-            {text()}
+            {codeOf(text(), word())}
             {rest()?.text}
           </span>
           <Show when={rest()?.more}>
@@ -796,8 +831,8 @@ const r = stylex.create({
     top: 0,
   },
   same: { backgroundColor: colors.bg },
-  added: { backgroundColor: colors.diffAddBg },
-  removed: { backgroundColor: colors.diffDelBg },
+  added: { backgroundColor: colors.diffAddCode },
+  removed: { backgroundColor: colors.diffDelCode },
   // The numbers and the sign stay as a long line scrolls under them, so they hide it.
   head: {
     backgroundColor: colors.bg,
@@ -843,6 +878,7 @@ const r = stylex.create({
   gapCell: { position: "sticky", left: 0 },
   gapButton: {
     borderWidth: 0,
+    overflow: "hidden",
     paddingBlock: 0,
     backgroundColor: "transparent",
     boxSizing: "border-box",
@@ -853,9 +889,11 @@ const r = stylex.create({
     lineHeight: `${filesView.row}px`,
     paddingInlineStart: `calc(var(--number) * 2 + ${filesView.sign}px)`,
     textAlign: "start",
+    textOverflow: "ellipsis",
     userSelect: "none",
     width: "100cqw",
   },
+  name: { fontFamily: fonts.mono },
 });
 
 /** A line's look by its kind, whether the address names it (+3), and whether `N` went there (+6). */
@@ -870,3 +908,4 @@ const BARE = cx(r.bare);
 const GAP = cx(r.row, r.gap);
 const GAP_CELL = cx(r.gapCell);
 const GAP_BUTTON = cx(r.gapButton);
+const NAME = cx(r.name);
