@@ -36,7 +36,8 @@ function preloads(url: string): string {
   if (/^\/[^/]+\/[^/]+\/pull\/[^/]+\/view$/.test(path)) {
     const tab = tabOf(q);
     const files = tab === "files";
-    const code = ["View", ...(files ? ["files/Files"] : tab === "canvas" ? ["Explorers", "canvas/Canvas"] : ["Explorers"])].map((m) => `<link rel="modulepreload" crossorigin href="/src/pr-view/${m}.tsx">`).join("");
+    const own = { files: "files/Files", canvas: "canvas/Canvas", path: "path/Path", order: "order/Order" }[tab];
+    const code = ["View", ...(files ? [] : ["Explorers"]), own].map((m) => `<link rel="modulepreload" crossorigin href="/src/pr-view/${m}.tsx">`).join("");
     const view = /^\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/(\d+)\/view$/.exec(path);
     const number = view ? BigInt(view[3]!) : undefined;
     if (!view || number! > 2n ** 63n - 1n) return fetches(["/api/me"]) + code;

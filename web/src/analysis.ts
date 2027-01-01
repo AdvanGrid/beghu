@@ -120,7 +120,11 @@ export function preloadView(a: At, intent: "initial" | "native" | "navigate" | "
     void quiet(import("./pr-view/files/Files"));
   } else {
     void quiet(import("./pr-view/Explorers"));
-    if (tabOf(search) === "canvas") void quiet(import("./pr-view/canvas/Canvas"));
+    const tab = tabOf(search);
+    if (tab === "canvas") void quiet(import("./pr-view/canvas/Canvas"));
+    // A page has no Path of its own.
+    if (tab === "path" && !pages()) void quiet(import("./pr-view/path/Path"));
+    if (tab === "order") void quiet(import("./pr-view/order/Order"));
     reads.graph = quiet(getGraph(where));
   }
   if (intent !== "preload") handoff = reads;

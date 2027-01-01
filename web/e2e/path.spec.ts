@@ -115,6 +115,21 @@ test("A link to Path or to Order loads none of the canvas's drawing; it comes th
   }
 });
 
+test("A link to Path or to Order loads its own code beside what it shares with the canvas, not after it", async ({ context }) => {
+  for (const code of ["path/Path", "order/Order"]) {
+    const page = await signIn(context);
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/src/pr-view/Explorers.tsx*", async (route) => (await held, await route.continue()));
+    const own = page.waitForRequest((r) => r.url().includes(`/src/pr-view/${code}.tsx`), { timeout: 15_000 });
+    await page.goto(`${VIEW}?tab=${code.split("/")[0]}`, { waitUntil: "commit" });
+    await own;
+    release();
+    await expect(page.locator(code === "path/Path" ? '[data-perf="path-stage"]' : '[data-perf="order-drawing"]')).toBeVisible({ timeout: 30_000 });
+    await page.close();
+  }
+});
+
 test("Picks add columns beside each other, each starting level with the card it came from; ✓ stays; an earlier pick and the trail cut back", async ({ context }) => {
   const page = await signIn(context);
   await open(page, "?tab=path");

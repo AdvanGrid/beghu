@@ -11,8 +11,8 @@
 mod common;
 
 use common::{
-    Browser, CANVAS_CHUNK, EXPLORERS_CHUNK, FILES_CHUNK, PANEL_CHUNK, SHARED_CHUNK, TREE_CHUNK,
-    VIEW_CHUNK, start,
+    Browser, CANVAS_CHUNK, EXPLORERS_CHUNK, FILES_CHUNK, ORDER_CHUNK, PANEL_CHUNK, PATH_CHUNK,
+    SHARED_CHUNK, TREE_CHUNK, VIEW_CHUNK, start,
 };
 
 #[tokio::test(flavor = "multi_thread")]
@@ -267,8 +267,9 @@ async fn a_pr_view_url_preloads_the_pr_and_its_tabs_read_and_chunks_and_no_list(
     let module = |chunk: &str| format!(r#"<link rel="modulepreload" crossorigin href="/{chunk}">"#);
     let graph = "/api/acme/web/pulls/12/analysis";
     let canvas = (&[CANVAS_CHUNK, EXPLORERS_CHUNK][..], graph);
-    // What Path and Order share with the canvas, and none of its drawing.
-    let shared = (&[EXPLORERS_CHUNK][..], graph);
+    // What they share with the canvas, and none of its drawing.
+    let path = (&[PATH_CHUNK, EXPLORERS_CHUNK][..], graph);
+    let order = (&[ORDER_CHUNK, EXPLORERS_CHUNK][..], graph);
     let files = (&[FILES_CHUNK][..], "/api/acme/web/pulls/12/opening");
     let one = (
         &[FILES_CHUNK][..],
@@ -283,11 +284,11 @@ async fn a_pr_view_url_preloads_the_pr_and_its_tabs_read_and_chunks_and_no_list(
             one,
         ),
         ("/acme/web/pull/12/view?tab=canvas", canvas),
-        ("/acme/web/pull/12/view?tab=path&sel=part:api", shared),
-        ("/acme/web/pull/12/view?tab=order", shared),
+        ("/acme/web/pull/12/view?tab=path&sel=part:api", path),
+        ("/acme/web/pull/12/view?tab=order", order),
         // Links from before Files was there.
         ("/acme/web/pull/12/view?sel=part:api&lens=data", canvas),
-        ("/acme/web/pull/12/view?lens=order&scenario=s1", shared),
+        ("/acme/web/pull/12/view?lens=order&scenario=s1", order),
         ("/acme/web/pull/12/view?at=part:api", canvas),
     ] {
         let page = html(url).await;
@@ -303,7 +304,13 @@ async fn a_pr_view_url_preloads_the_pr_and_its_tabs_read_and_chunks_and_no_list(
         {
             assert_eq!(page.matches(&tag).count(), 1, "{url}: {tag} in {page}");
         }
-        for chunk in [FILES_CHUNK, CANVAS_CHUNK, EXPLORERS_CHUNK] {
+        for chunk in [
+            FILES_CHUNK,
+            CANVAS_CHUNK,
+            PATH_CHUNK,
+            ORDER_CHUNK,
+            EXPLORERS_CHUNK,
+        ] {
             assert_eq!(
                 page.contains(chunk),
                 chunks.contains(&chunk),

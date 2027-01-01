@@ -18,8 +18,7 @@
 //! A PR view's URL (`/:owner/:repo/pull/:number/view`) shows no list or filter bar, so it gets
 //! neither's preload: `/api/me`, the PR's detail and what its tab draws ([`view_tab`]): what Files
 //! opens with (`/api/:owner/:repo/pulls/:number/opening`, with the URL's own `file=`) or the analysis
-//! graph (`…/analysis`), and the chunks of the view and of that tab with the chunks they import
-//! (Path's and Order's own come once what they share with the canvas is there).
+//! graph (`…/analysis`), and the chunks of the view and of that tab with the chunks they import.
 //! A cold open is then shell → (entry ∥ chunks ∥ reads) → draw.
 //!
 //! The shell names the build it belongs to (`<meta name="beghu-build">`, the server's build id),
@@ -43,10 +42,12 @@ const PANEL_MODULE: &str = "src/IssuePanel.tsx";
 const TREE_MODULE: &str = "src/IssueTree.tsx";
 /// The PR view's source module (`web/src/router.tsx` imports it lazily).
 const VIEW_MODULE: &str = "src/pr-view/View.tsx";
-/// The source modules of its tabs Files and Canvas, each in a lazy chunk. The canvas's imports the
-/// chunk it shares with Path and Order, which has no module of its own in the manifest.
+/// The source modules of its tabs, each in a lazy chunk. The canvas's imports the chunk it shares
+/// with Path and Order, which has no module of its own in the manifest.
 const FILES_MODULE: &str = "src/pr-view/files/Files.tsx";
 const CANVAS_MODULE: &str = "src/pr-view/canvas/Canvas.tsx";
+const PATH_MODULE: &str = "src/pr-view/path/Path.tsx";
+const ORDER_MODULE: &str = "src/pr-view/order/Order.tsx";
 
 /// The built web app's shell: the template and what it preloads besides data.
 pub struct Shell {
@@ -60,8 +61,9 @@ pub struct Shell {
     files_chunks: Vec<String>,
     /// The same with the canvas's chunk instead.
     canvas_chunks: Vec<String>,
-    /// And for Path and Order: what the canvas's has but its own.
-    shared_chunks: Vec<String>,
+    /// And for Path and for Order: what the canvas's has but its own, and theirs.
+    path_chunks: Vec<String>,
+    order_chunks: Vec<String>,
 }
 
 impl Shell {
@@ -114,16 +116,24 @@ impl Shell {
         };
         let canvas = chunk(CANVAS_MODULE)?;
         let canvas_chunks = with(CANVAS_MODULE)?;
+        // Order's chunk doesn't import the shared one, so the shared ones are the canvas's.
+        let beside_canvas = |tab: &str| {
+            let shared = canvas_chunks.iter().filter(|c| **c != canvas).cloned();
+            let mut chunks: Vec<String> = shared.collect();
+            for c in with(tab)? {
+                if !chunks.contains(&c) {
+                    chunks.push(c);
+                }
+            }
+            Ok::<_, String>(chunks)
+        };
         Ok(Shell {
             template,
             panel_chunk: chunk(PANEL_MODULE)?,
             tree_chunk: chunk(TREE_MODULE)?,
             files_chunks: with(FILES_MODULE)?,
-            shared_chunks: canvas_chunks
-                .iter()
-                .filter(|c| **c != canvas)
-                .cloned()
-                .collect(),
+            path_chunks: beside_canvas(PATH_MODULE)?,
+            order_chunks: beside_canvas(ORDER_MODULE)?,
             canvas_chunks,
         })
     }
@@ -140,7 +150,8 @@ impl Shell {
             for c in match view_tab(query) {
                 Tab::Files => &self.files_chunks,
                 Tab::Canvas => &self.canvas_chunks,
-                Tab::PathOrOrder => &self.shared_chunks,
+                Tab::Path => &self.path_chunks,
+                Tab::Order => &self.order_chunks,
             } {
                 tags.push_str(&format!(
                     r#"<link rel="modulepreload" crossorigin href="/{}">"#,
@@ -214,7 +225,8 @@ fn view_at(path: &str) -> Option<(&str, &str, &str)> {
 enum Tab {
     Files,
     Canvas,
-    PathOrOrder,
+    Path,
+    Order,
 }
 
 /// The tab a PR view's URL shows, by its query string, as the web app reads it (`tabOf` in
@@ -230,10 +242,11 @@ fn view_tab(query: &str) -> Tab {
     match tab.map(|(_, tab)| tab) {
         Some("files") => Tab::Files,
         Some("canvas") => Tab::Canvas,
-        Some("path" | "order") => Tab::PathOrOrder,
+        Some("path") => Tab::Path,
+        Some("order") => Tab::Order,
         _ if !pairs().any(|(key, _)| OF_THE_CANVAS.contains(&key)) => Tab::Files,
         // The order of actions was a lens before it was a tab.
-        _ if pairs().find(|(key, _)| *key == "lens") == Some(("lens", "order")) => Tab::PathOrOrder,
+        _ if pairs().find(|(key, _)| *key == "lens") == Some(("lens", "order")) => Tab::Order,
         _ => Tab::Canvas,
     }
 }
