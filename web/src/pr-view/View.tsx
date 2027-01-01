@@ -193,7 +193,9 @@ function TopBar(props: { where: string; graph: Accessor<Graph>; detail: Accessor
         </Loading>
       </Errored>
       <Show when={props.tab !== "files"}>
-        <Errored fallback={null}>
+        {/* The view below says why there's no analysis. A fallback that takes the error keeps Solid
+            from logging it: a PR nobody has analysed yet is no error. */}
+        <Errored fallback={(_err) => null}>
           <Loading fallback={null}>
             <Analysed graph={props.graph()} detail={props.detail()} />
           </Loading>
