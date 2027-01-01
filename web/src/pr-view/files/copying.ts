@@ -103,8 +103,9 @@ export function copyRows(e: ClipboardEvent, box: HTMLElement, sheet: Sheet, old:
     return got;
   };
   const got = bring();
-  copy(got.then((c) => c.text)).then(
-    async () => done(await got),
+  // Lines that don't come are said at once: the clipboard needn't say so of a text that fails.
+  Promise.all([got, copy(got.then((c) => c.text))]).then(
+    ([c]) => done(c),
     (x: unknown) => done(x instanceof Error ? x : new Error(String(x))),
   );
 }

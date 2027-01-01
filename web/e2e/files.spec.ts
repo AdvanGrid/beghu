@@ -235,6 +235,19 @@ test("a gap opens whole and is still open when the reader comes back; U opens ev
   await expect.poll(count).toBe(before);
 });
 
+test("a gap opened from the keyboard leaves the focus on the button that hides it again, and back", async ({ page }) => {
+  await go(page, KINDS, "src/settings.ts");
+  const gap = by(page, "gap").first().getByRole("button");
+  const words = (await gap.textContent())!;
+  await gap.focus();
+  await page.keyboard.press("Enter");
+  const hide = by(page, "hide").first().getByRole("button");
+  await expect(hide).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(gap).toHaveText(words);
+  await expect(gap).toBeFocused();
+});
+
 test("a line picked is in the address, and a link to one in a gap opens the gap", async ({ page }) => {
   await go(page, KINDS, "src/settings.ts", "&line=R500");
   await expect(line(page, 500)).toHaveAttribute("data-marked", "");
@@ -344,6 +357,13 @@ test("files without rows say what they are, and a moved one shows itself when as
     await expect(by(page, "file-said")).toHaveText(text);
     await expect(by(page, "file-rows")).toHaveCount(0);
   }
+  // Where GitHub counts no lines, neither the bar nor the list says "+0".
+  for (const file of ["img/logo.png", "scripts/build.sh", "docs/moved/guide.md"]) {
+    await go(page, KINDS, file);
+    await expect(mark(page)).toHaveAttribute("data-path", file);
+    await expect(mark(page)).not.toContainText("+");
+    await expect(by(page, "file-bar")).not.toContainText("+");
+  }
   await go(page, KINDS, "docs/moved/guide.md");
   await expect(by(page, "file-said")).toHaveText("This file moved. Nothing in it changed. Show it");
   const moved = (await filesOf(page, KINDS)).find((f) => f.path === "docs/moved/guide.md")!;
@@ -368,6 +388,30 @@ test("a line over 2,000 characters is cut, and the rest comes when asked for", a
   const rest = Number(/⋯ ([\d,]+)/.exec((await more.textContent())!)![1]!.replaceAll(",", ""));
   await more.click();
   await expect.poll(async () => (await text.textContent())!.length).toBe(before + rest);
+});
+
+test("the way to a cut line's rest is in sight on both sides, and stays while there's more", async ({ page }) => {
+  // The server gives a very long line's rest in pieces: this line's comes in two.
+  const pieces = [{ text: "one", more: 5 }, { text: "piece", more: 0 }];
+  await page.route("**/blobs/*/line/*/*", (route) => route.fulfill({ json: pieces.shift() }));
+  await go(page, KINDS, "src/lib/words.json");
+  for (const kind of ["removed", "added"]) {
+    const more = page.locator(`[data-perf="line"][data-kind="${kind}"]`).filter({ has: by(page, "line-more") }).first().locator('[data-perf="line-more"]');
+    await expect(more).toBeInViewport({ ratio: 1 });
+  }
+  const row = page.locator('[data-perf="line"]').filter({ has: by(page, "line-more") }).first();
+  const line = page.locator(`[data-perf="line"][data-key="${await row.getAttribute("data-key")}"]`);
+  const more = line.locator('[data-perf="line-more"]');
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(more).toHaveText("⋯ 5 more characters");
+  await expect(more).toBeEnabled();
+  await expect(more).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(line.locator("[data-text]")).toHaveText(/onepiece$/);
+  await expect(more).toHaveCount(0);
+  // Nothing takes its place: the keys scroll the diff again.
+  await expect(by(page, "file-pane")).toBeFocused();
 });
 
 test("a selection kept while its rows scroll away is copied whole, from the file and not the page", async ({ page, context }) => {
@@ -417,6 +461,31 @@ test("copying a line whose rest wasn't loaded says how many were cut", async ({ 
   });
   await page.keyboard.press("ControlOrMeta+c");
   await expect(by(page, "copy-note")).toHaveText(/^\d+ copied lines? (is|are) cut: (it's|they're) longer than what's here$/);
+});
+
+test("copying a whole file of a million lines asks for a few pages at once, and for none after one that fails", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await go(page, HUGE, "data/readings/readings.json");
+  await page.keyboard.press("u");
+  await expect(by(page, "gap")).toHaveCount(0);
+  let asked = 0, now = 0, most = 0;
+  await page.route("**/blobs/*/lines/*", async (route) => {
+    asked++;
+    most = Math.max(most, ++now);
+    await new Promise((r) => setTimeout(r, 50));
+    now--;
+    const [from, to] = /(\d+)-(\d+)$/.exec(route.request().url())!.slice(1).map(Number) as [number, number];
+    if (asked > 20) await route.fulfill({ status: 404, json: {} });
+    else await route.fulfill({ json: { lines: Array.from({ length: to - from + 1 }, () => "0") } });
+  });
+  await page.evaluate(() => getSelection()!.selectAllChildren(document.querySelector('[data-perf="file-rows"]')!));
+  await page.keyboard.press("ControlOrMeta+c");
+  await expect(by(page, "copy-note")).toHaveText(/^Couldn't copy/, SHOWS);
+  expect(most).toBe(4);
+  const last = asked;
+  await page.waitForTimeout(500);
+  expect(asked).toBe(last);
+  expect(asked).toBeLessThan(30);
 });
 
 test("the diff is a table that says how many rows it has and what each row is", async ({ page }) => {
@@ -499,7 +568,7 @@ test("a push while a file is read leaves the page as it was and says the file ch
   expect(now.sha).not.toBe(before[0]!.sha);
 });
 
-test("without Contents the list stays and says why there are no diffs, each file leading to its diff on GitHub; an approval brings them back", async ({ page }) => {
+test("without Contents the list stays and says why there are no diffs, each file leading to its diff on GitHub; an approval brings them back, or says GitHub fails", async ({ page }) => {
   const files = await filesOf(page, TYPICAL);
   await page.goto(view(TYPICAL));
   await shows(page, files[0]!.path);
@@ -512,10 +581,18 @@ test("without Contents the list stays and says why there are no diffs, each file
     await expect(open(page)).toHaveAttribute("data-path", files[1]!.path);
     await expect(by(page, "diff-on-github")).toHaveText("See this file's diff on GitHub ↗");
     await expect(by(page, "diff-on-github")).toHaveAttribute("href", (await row.getAttribute("href"))!);
+    // GitHub fails as beghu reads the code again: one error over the list, which stays.
+    devCtl(["fake", "git", "fail", "1000"]);
     permission("grant");
-    await expect(by(page, "missing")).toHaveCount(0, READ);
+    await expect(by(page, "trees-failed")).toHaveText("Couldn't read these files from GitHub · Retry", READ);
+    await expect(by(page, "missing")).toHaveCount(0);
+    await expect(by(page, "files-file").first()).toBeVisible();
+    devCtl(["fake", "clear"]);
+    await by(page, "trees-failed").getByRole("button").click();
     await expect(open(page)).toHaveAttribute("data-state", "rows", READ);
+    await expect(by(page, "trees-failed")).toHaveCount(0);
   } finally {
+    devCtl(["fake", "clear"]);
     permission("grant");
   }
 });
