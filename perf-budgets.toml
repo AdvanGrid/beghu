@@ -748,7 +748,7 @@ reason = "The same push until its new first screen has its colours stored too, l
 max = 4.6
 measured = 4.0
 target = 100
-reason = "A file of 50 to 500 changed lines that beghu hasn't read, asked for by a reader: to the end of its diff's answer, less GitHub's time: 200 ms for each git request chained in it (#245), and all Fake GitHub takes to answer. Median of 5 of PR 191's files. Measured on CI, the slowest of its runs."
+reason = "A file of 50 to 500 changed lines that beghu hasn't read, asked for by a reader: to the end of its diff's answer, less GitHub's time: 200 ms for each git request chained in it (#245), and all Fake GitHub takes to answer. Median of 5 of PR 191's files. Measured on CI, the slowest of its runs. Recalibrated in #264: CI measured 4.0 on code that hadn't changed, and 4.0 + 15% is 4.6."
 
 [gates."sync.file.git"]
 max = 1
@@ -807,6 +807,12 @@ max = 336.2
 measured = 292.33
 target = 512
 reason = "beghu's memory at its most while both sides of a 4 MB SQL file, the largest it parses, are parsed for 2 s each, above what it was just before (#264). Measured on the dev host at load: set it from CI's first run."
+
+[gates."sync.colour-hostile.mb"]
+max = 512
+measured = 300
+target = 512
+reason = "The same while 3 files of 4 MB and 9 of 256 KB, made to fill the memory as they're parsed, are asked for at once: what docs/deploy.md asks a server to have for colouring (#264). To set from CI."
 
 [gates."sync.colour-mb.ms"]
 max = 669.1

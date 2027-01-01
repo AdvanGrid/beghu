@@ -6,7 +6,7 @@
 // PR takes, and what 20 other users wait meanwhile. And what a reader waits for a file's diff that
 // beghu hasn't read (#263): an ordinary file's, and one of 17.6 MB, with the memory that takes.
 // And what colouring code costs (#264): until a push's first screen has its colours, the memory one
-// file at the size limit takes, what the 20 wait while PR 191's files are coloured, and a MB's time.
+// file at the size limit takes and what a dozen made to fill it do, what the 20 wait while PR 191's files are coloured, and a MB's time.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ import { control, ROOT, STATE_PRS, type Stack } from "./stack.ts";
 import { median, sleep } from "./stats.ts";
 import type { Probe, Sample } from "./suite.ts";
 
-const { repo: REPO, large: LARGE, typical: TYPICAL, huge: HUGE, sizes: SIZES, slow: SLOW } = STATE_PRS;
+const { repo: REPO, large: LARGE, typical: TYPICAL, huge: HUGE, sizes: SIZES, slow: SLOW, manySlow: MANY_SLOW } = STATE_PRS;
 
 /** What each of Fake GitHub's git requests takes while a push's first screen, or a file, is timed: GitHub's time (#245). */
 const GIT_MS = 200;
@@ -336,6 +336,24 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
         values: { "sync.colour-largest.mb": resident(stack, "VmHWM") - before },
         evidence: { "sync.colour-largest.mb": [d.plain ? `plain: ${d.plain}` : "coloured"] },
       };
+    }),
+    // And what files made to fill it take, all asked for at once. They're here before that: it's the
+    // parser's memory that counts, not git's (`sync.file-huge.mb`).
+    inFirstRound("sync.colour-hostile", ["sync.colour-hostile.mb"], async () => {
+      const files = [["md", "> "], ["lua", "{"], ["ts", "<a b="]].flatMap(([ext, piece]) =>
+        [4 << 20, 256 << 10, 256 << 10, 256 << 10].map((bytes, k) => ({ path: `hungry/${k}.${ext}`, text: piece!.repeat(bytes / piece!.length) })),
+      );
+      await push(MANY_SLOW, "head", files);
+      const p = (await pullFiles(s, REPO, MANY_SLOW))!;
+      const asked = files.map((f) => p.diff(p.files.find((g) => g.path === f.path)!)!);
+      for (const at of asked) await s.get(at.replace(/\?lang=[^&]*/, ""));
+      await quiet(stack);
+      const before = resident(stack, "VmRSS");
+      forgetPeak(stack);
+      const all = await Promise.all(asked.map(coloured));
+      const why = all.map((d) => d.plain ?? "coloured");
+      if (!why.includes("memory")) throw new Error(`none of the files ran into the memory: ${why.join(", ")}`);
+      return { values: { "sync.colour-hostile.mb": resident(stack, "VmHWM") - before }, evidence: { "sync.colour-hostile.mb": [why.join(", ")] } };
     }),
     // Large files are coloured one at a time, so its two sides take one after the other.
     inFirstRound("sync.colour-mb", ["sync.colour-mb.ms"], async () => {
