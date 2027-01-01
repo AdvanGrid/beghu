@@ -292,3 +292,35 @@ fn a_lines_text_is_cut_and_what_is_not_utf_8_is_replaced() {
     let little: Vec<&str> = little.iter().map(|l| &*l.text).collect();
     assert_eq!(little, ["one", "R\u{12b}ga r", "b", "", "l", "M"]);
 }
+
+/// A line comes in pieces where a reader's buffer ends, in the middle of a character or between a
+/// carriage return and its newline too: the text is the same however small they are.
+#[test]
+fn a_lines_text_is_the_same_in_whatever_pieces_it_comes() {
+    let file = [
+        "R\u{12b}ga \u{1f600}\u{1f600} \r\r\nn\u{101}k\ro\u{161}\u{101}\n\r\n".as_bytes(),
+        b"a\xf0\x9f\x98b\xe0\x80c\xf0\x9f\n\xff\xfe\xc4\r\xc4\n\xf0\x9f\x98\x80\xf0\x9f\x98\r",
+    ]
+    .concat();
+    let read = |size: usize, skip, most| {
+        let r = io::BufReader::with_capacity(size, &file[..]);
+        read_lines(r, &[0..3, 3..6], skip, (most, usize::MAX, 0)).unwrap()
+    };
+    let text = |line: &[u8]| String::from_utf8_lossy(line).into_owned();
+    let mut lines: Vec<String> = file.split(|b| *b == b'\n').map(text).collect();
+    for line in &mut lines {
+        if line.ends_with('\r') {
+            line.pop();
+        }
+    }
+    for (skip, most) in [(0, 100), (0, 3), (2, 1), (4, 0), (5, 2)] {
+        let cut = |line: &String| Line {
+            text: line.chars().skip(skip).take(most).collect(),
+            more: line.chars().count().saturating_sub(skip + most),
+        };
+        let want: Vec<Line> = lines.iter().map(cut).collect();
+        for size in [1, 2, 3, 5, 1_000] {
+            assert_eq!(read(size, skip, most), want, "{size}: {skip}, {most}");
+        }
+    }
+}

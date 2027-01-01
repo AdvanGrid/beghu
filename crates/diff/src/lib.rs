@@ -32,8 +32,10 @@ pub use text::{Line, read_lines};
 /// The version of the three steps. A stored list with another one is worked out again.
 pub const VERSION: i64 = 1;
 
-/// The most lines two files may have together to be compared: a line takes up to 40 bytes.
+/// The most lines two files may have together to be compared.
 pub const MOST_LINES: usize = 3_500_000;
+/// The most memory a line takes, in bytes.
+pub const LINE_BYTES: usize = 40;
 
 /// The unchanged lines shown on each side of a change.
 const AROUND: u32 = 3;
