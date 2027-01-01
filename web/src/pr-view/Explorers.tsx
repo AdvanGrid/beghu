@@ -553,7 +553,8 @@ function Body(props: ExplorersProps) {
           </Show>
           <Show when={!props.phone()}>
           <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-canvas" aria-labelledby="pr-view-tab-canvas" hidden={on() !== "canvas"}>
-            <Show when={canvasShown()}>
+            {/* Once the panel has its width: the canvas places its drawing in the room it finds. */}
+            <Show when={canvasShown() && room() > 0}>
               <Errored fallback={(err, reset) => <ChunkFailure what="the canvas" perf="canvas-failed" error={err()} reset={reset} />}>
                 <Loading fallback={<div {...stylex.attrs(s.loading)} aria-busy="true" data-perf="canvas-loading" />}>
                   <Canvas shown={() => st().tab === "canvas"} />

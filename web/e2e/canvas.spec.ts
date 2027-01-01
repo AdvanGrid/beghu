@@ -68,12 +68,8 @@ async function open(page: Page, search = "", opts: { fit?: boolean } = {}): Prom
   await page.goto(search ? VIEW + search : CANVAS);
   // A first open may wait on Vite compiling the view, or the server reading the analysis.
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
-  if (opts.fit) {
-    const zoom = page.locator('[data-perf="zoom-level"]');
-    const before = await zoom.textContent();
-    await page.locator('[data-perf="zoom-fit"]').click();
-    await expect.poll(() => zoom.textContent()).not.toBe(before);
-  }
+  // It fits within the click. The zoom may be the start view's already.
+  if (opts.fit) await page.locator('[data-perf="zoom-fit"]').click();
 }
 
 /** The ids of the drawn closed blocks (the no-lines grid aside). */
@@ -750,7 +746,7 @@ test("The start view: the content's width fitted, never under 85%, from the chan
 test("The start view keeps a people column left of the changed one in view when the drawing fits", async ({ context }) => {
   const page = await signIn(context);
   // Wide enough for External's whole drawing at 85% or more, the panel open beside it.
-  await page.setViewportSize({ width: 1920, height: 1000 });
+  await page.setViewportSize({ width: 2560, height: 1000 });
   await open(page, "?lens=external");
   const people = item(page, "column:people");
   await expect(people).toBeVisible();
@@ -758,6 +754,9 @@ test("The start view keeps a people column left of the changed one in view when 
   expect(col.x).toBeLessThan(changed.x);
   // The drawing's left edge at the margin, the people column in view; the top still the changed column's.
   expect(col.x).toBeGreaterThanOrEqual(vp.x + 23);
+  // It's placed in the room the panel leaves: the last column is in view too.
+  const right = await page.locator('[data-item^="column:"]:not([hidden] *)').evaluateAll((els) => Math.max(...els.map((e) => e.getBoundingClientRect().right)));
+  expect(right).toBeLessThanOrEqual(vp.x + vp.width);
   expect(Math.abs(changed.y - vp.y - 24)).toBeLessThan(2);
 });
 

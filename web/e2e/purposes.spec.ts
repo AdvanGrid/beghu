@@ -83,12 +83,8 @@ async function signIn(context: BrowserContext, login = "tomsj"): Promise<Page> {
 async function open(page: Page, search = "", opts: { fit?: boolean; view?: string } = {}): Promise<void> {
   await page.goto((opts.view ?? VIEW) + (search || "?tab=canvas"));
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
-  if (opts.fit) {
-    const zoom = page.locator('[data-perf="zoom-level"]');
-    const before = await zoom.textContent();
-    await page.locator('[data-perf="zoom-fit"]').click();
-    await expect.poll(() => zoom.textContent()).not.toBe(before);
-  }
+  // It fits within the click. The zoom may be the start view's already.
+  if (opts.fit) await page.locator('[data-perf="zoom-fit"]').click();
 }
 
 /** Chooses the panel's tab `key` (PanelTabs.tsx): `conflicts`, `changes`, `questions`… */
