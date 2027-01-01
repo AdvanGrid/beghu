@@ -22,7 +22,11 @@ function endOf(box: HTMLElement, node: Node, offset: number): End | "before" | "
   let row: HTMLElement | null | undefined = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>("[data-key]");
   if (!row) {
     // Between rows: at the start of the next.
-    row = [...box.querySelectorAll<HTMLElement>("[data-key]")].find((r) => (range.selectNode(r), range.comparePoint(node, offset) <= 0));
+    row = [...box.querySelectorAll<HTMLElement>("[data-key]")].find((r) => {
+      range.setStartBefore(r);
+      range.collapse(true);
+      return range.comparePoint(node, offset) <= 0;
+    });
     return row ? { key: Number(row.dataset.key), at: 0 } : "after";
   }
   const key = Number(row.dataset.key);
