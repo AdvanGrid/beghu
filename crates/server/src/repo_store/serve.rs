@@ -42,8 +42,10 @@ use ts_rs::TS;
 
 const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 /// The version of [`PullCommits`]'s form: part of the list's address, so one in an older form is
-/// never served from a cache. (A file list's is [`RULES`].)
+/// never served from a cache.
 const COMMITS_FORM: u32 = 2;
+/// The same of [`PullFiles`]; the rules it's grouped by have their own, [`RULES`].
+const FILES_FORM: u32 = 2;
 /// How many commits the Brief shows, and how much of each one's title.
 const LAST_COMMITS: i64 = 3;
 const TITLE_MAX: usize = 200;
@@ -242,11 +244,21 @@ fn files_address(p: &q::PullRow, read: Option<&q::PullCodeRow>) -> String {
     let base = read.filter(|r| sides_known(p, r));
     let base = base.map(|r| format!("-{}", &hex(&r.merge_base)[..12]));
     let digest = format!("{}{}", p.files_digest, base.unwrap_or_default());
-    address(&digest, format_args!("{RULES}.{}", diff::VERSION))
+    address(
+        &digest,
+        format_args!("{RULES}.{FILES_FORM}.{}", diff::VERSION),
+    )
 }
 
 pub(super) fn hex(sha: &[u8]) -> String {
-    sha.iter().map(|b| format!("{b:02x}")).collect()
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    // A list has hundreds of these.
+    let mut out = String::with_capacity(sha.len() * 2);
+    for b in sha {
+        out.push(DIGITS[usize::from(b >> 4)].into());
+        out.push(DIGITS[usize::from(b & 15)].into());
+    }
+    out
 }
 
 /// A list's address: what it holds, and the version of the form it's sent in.

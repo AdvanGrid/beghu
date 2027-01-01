@@ -12,12 +12,12 @@ use super::generated::is_generated;
 use super::serve::hex;
 use repo_db::q::{FilesRow, SidesRow};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 /// The version of these rules and of what's generated: part of a file list's address, so a list
 /// grouped by older rules is never served from a cache.
-pub const RULES: u32 = 2;
+pub const RULES: u32 = 1;
 
 /// A folder of a PR's changed files.
 #[derive(Serialize, TS)]
@@ -69,26 +69,28 @@ fn folder(path: &str, depth: usize) -> &str {
     }
 }
 
+/// A file, and its blobs where they're known.
+type Held<'a> = (&'a FilesRow, Option<&'a SidesRow>);
+
 /// The files by folder, as the module says. `sides` has the blobs of each, or is empty.
 pub fn group(files: Vec<FilesRow>, sides: &[SidesRow]) -> Vec<PullFolder> {
-    let side: HashMap<&str, &SidesRow> = files.iter().map(|f| &*f.path).zip(sides).collect();
     // Two folders deep, to begin with; each group with the depth it's split to.
-    let mut groups: BTreeMap<(String, usize), Vec<&FilesRow>> = BTreeMap::new();
-    for f in &files {
+    let mut groups: BTreeMap<(String, usize), Vec<Held>> = BTreeMap::new();
+    for (i, f) in files.iter().enumerate() {
         let key = (folder(&f.path, 2).to_owned(), 2);
-        groups.entry(key).or_default().push(f);
+        groups.entry(key).or_default().push((f, sides.get(i)));
     }
     // A group too big is taken apart a level at a time; one that stays whole (every file of it
     // directly in the folder) is done.
-    let mut done: BTreeMap<String, Vec<&FilesRow>> = BTreeMap::new();
+    let mut done: BTreeMap<String, Vec<Held>> = BTreeMap::new();
     while let Some(((name, depth), held)) = groups.pop_first() {
         let deeper = |f: &FilesRow| folder(&f.path, depth + 1).len() > name.len();
-        if held.len() * 3 > files.len() && held.iter().any(|f| deeper(f)) {
-            for f in held {
+        if held.len() * 3 > files.len() && held.iter().any(|(f, _)| deeper(f)) {
+            for (f, side) in held {
                 let key = (folder(&f.path, depth + 1).to_owned(), depth + 1);
                 match deeper(f) {
-                    true => groups.entry(key).or_default().push(f),
-                    false => done.entry(name.clone()).or_default().push(f),
+                    true => groups.entry(key).or_default().push((f, side)),
+                    false => done.entry(name.clone()).or_default().push((f, side)),
                 }
             }
         } else {
@@ -100,7 +102,7 @@ pub fn group(files: Vec<FilesRow>, sides: &[SidesRow]) -> Vec<PullFolder> {
         .map(|(path, held)| {
             let mut files: Vec<PullFile> = held
                 .into_iter()
-                .map(|f| PullFile {
+                .map(|(f, side)| PullFile {
                     generated: is_generated(&f.path),
                     path: f.path.clone(),
                     previous: f.previous_path.clone(),
@@ -108,11 +110,8 @@ pub fn group(files: Vec<FilesRow>, sides: &[SidesRow]) -> Vec<PullFolder> {
                     additions: f.additions,
                     deletions: f.deletions,
                     sha: f.blob_sha.clone(),
-                    old: side
-                        .get(&*f.path)
-                        .and_then(|s| s.old_sha.as_deref())
-                        .map(hex),
-                    modes: side.get(&*f.path).and_then(|s| modes(s)),
+                    old: side.and_then(|s| s.old_sha.as_deref()).map(hex),
+                    modes: side.and_then(modes),
                 })
                 .collect();
             files.sort_by(|a, b| a.path.cmp(&b.path));
