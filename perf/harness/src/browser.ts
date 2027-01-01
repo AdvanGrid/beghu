@@ -16,8 +16,8 @@
 //
 // The PR view's canvas (#182), on the tiled analyses (#2627's shape at 1×, and 3×; uploaded on
 // the first sample that needs them, unless the stack has them): a cold navigation to the frame
-// with the top-level drawing, and the round trips chained before it; from the PR panel's link in
-// a warm app to the drawing; a revisit's bytes for the analysis; and a double-click on a block to
+// with the top-level drawing, and the round trips chained before it; from Files to the drawing by
+// the canvas's tab in a warm app; a revisit's bytes for the analysis; and a double-click on a block to
 // the frame its glide starts in, with the long tasks from the click to the glide's end.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,14 +29,17 @@ import { control, STATE_PRS, type Stack } from "./stack.ts";
 import type { Probe, Sample } from "./suite.ts";
 import { sleep } from "./stats.ts";
 
-const VIEWPORT = { width: 1280, height: 800 };
+export const VIEWPORT = { width: 1280, height: 800 };
 /** Where an issue and a PR are pages (web/src/tokens.stylex.ts, `media.pages`). */
 const PHONE = { width: 390, height: 844 };
 /** How long a page goes without an API request before its load or action counts as done. */
 const QUIET_MS = 1000;
 
-/** The PR view's source module, as the Vite manifest keys it (web/src/router.tsx imports it lazily). */
+/** The PR view's shell, as the Vite manifest keys it (web/src/router.tsx imports it lazily). */
 const VIEW_MODULE = "src/pr-view/View.tsx";
+/** The tabs it loads (#263): the canvas with Path and Order, and Files. */
+const CANVAS_MODULE = "src/pr-view/Explorers.tsx";
+const FILES_MODULE = "src/pr-view/files/Files.tsx";
 /** What the panel shows of a PR, its tabs (web/src/pull/) included: loaded for a PR only. */
 const PANEL_MODULE = "src/Pull.tsx";
 
@@ -63,8 +66,22 @@ function chunksOf(web: string, module: string): string[] {
   return out;
 }
 
-/** The PR view's chunks: its module's and those it imports. */
-export const viewChunks = (web: string): string[] => chunksOf(web, VIEW_MODULE);
+const together = (...chunks: string[][]): string[] => [...new Set(chunks.flat())];
+
+/** What opening the PR view's canvas downloads: the shell's chunks and the canvas's (one and the same in a build from before Files). */
+export const viewChunks = (web: string): string[] => together(chunksOf(web, VIEW_MODULE), chunksOf(web, CANVAS_MODULE));
+
+/** What opening Files downloads: the shell's chunks and its own. None in a build from before it. */
+export function filesChunks(web: string): string[] {
+  const own = chunksOf(web, FILES_MODULE);
+  return own.length === 0 ? [] : together(chunksOf(web, VIEW_MODULE), own);
+}
+
+/** What Canvas, Path and Order alone download: nothing opening Files should. */
+export function canvasOnly(web: string): string[] {
+  const files = filesChunks(web);
+  return files.length === 0 ? [] : chunksOf(web, CANVAS_MODULE).filter((chunk) => !files.includes(chunk));
+}
 
 /**
  * The chunks a PR's panel adds to an issue's: its module's own, and those it alone imports. The
@@ -118,7 +135,7 @@ export function launch(): Promise<Browser> {
 
 
 /** The API requests a page makes (the stream aside), with when each began. */
-function watchApi(page: Page): { url: string; at: number }[] {
+export function watchApi(page: Page): { url: string; at: number }[] {
   const seen: { url: string; at: number }[] = [];
   page.on("request", (r) => {
     const u = new URL(r.url());
@@ -127,7 +144,7 @@ function watchApi(page: Page): { url: string; at: number }[] {
   return seen;
 }
 
-async function quiet(seen: { at: number }[], ms = QUIET_MS): Promise<void> {
+export async function quiet(seen: { at: number }[], ms = QUIET_MS): Promise<void> {
   for (;;) {
     const last = seen.at(-1)?.at ?? 0;
     const wait = last + ms - Date.now();
@@ -136,7 +153,7 @@ async function quiet(seen: { at: number }[], ms = QUIET_MS): Promise<void> {
   }
 }
 
-async function outcome(page: Page, timeout = 30_000): Promise<Outcome> {
+export async function outcome(page: Page, timeout = 30_000): Promise<Outcome> {
   try {
     const h = await page.waitForFunction(() => window.__perf.result, null, { timeout, polling: 50 });
     return (await h.jsonValue()) as Outcome;
@@ -155,7 +172,7 @@ async function outcome(page: Page, timeout = 30_000): Promise<Outcome> {
 }
 
 /** Arms `check`, runs `act`, and returns the time from the input event to the frame. */
-async function act(page: Page, check: Check, action: () => Promise<void>): Promise<{ ms: number; at: Outcome }> {
+export async function act(page: Page, check: Check, action: () => Promise<void>): Promise<{ ms: number; at: Outcome }> {
   await page.evaluate((c) => window.__perf.arm(c), check);
   await action();
   const at = await outcome(page);
@@ -174,7 +191,7 @@ interface Req {
 }
 
 /** Records every request of the page CDP is attached to, with what started it. */
-async function network(cdp: CDPSession): Promise<Map<string, Req>> {
+export async function network(cdp: CDPSession): Promise<Map<string, Req>> {
   const reqs = new Map<string, Req>();
   await cdp.send("Network.enable");
   cdp.on("Network.requestWillBeSent", (e) => {
@@ -205,7 +222,7 @@ const strip = (u: string) => u.split("#")[0]!;
  * was ready counts (the stream's reset refetch comes after, from the stream). `only`: the chains
  * to the URLs it picks alone (what a drawing waits on), not every request begun before.
  */
-function depth(reqs: Map<string, Req>, readyAt: number, only?: (url: string) => boolean): { depth: number; chain: string[] } {
+export function depth(reqs: Map<string, Req>, readyAt: number, only?: (url: string) => boolean): { depth: number; chain: string[] } {
   const firsts = new Map<string, Req>();
   for (const r of reqs.values()) {
     const u = strip(r.url);
@@ -305,6 +322,7 @@ export async function browserProbes(c: BrowserCtx): Promise<Probe[]> {
       "browser.first-load.html.kb",
       "browser.cold.pr-view-modules",
       "browser.pr-view.kb",
+      "browser.files.kb",
       "browser.pr-panel.kb",
     ],
     async sample(): Promise<Sample> {
@@ -356,6 +374,7 @@ export async function browserProbes(c: BrowserCtx): Promise<Probe[]> {
           }
           for (const [gate, chunks] of [
             ["browser.pr-view.kb", viewChunks(c.stack.build.web)],
+            ["browser.files.kb", filesChunks(c.stack.build.web)],
             ["browser.pr-panel.kb", panelChunks(c.stack.build.web)],
           ] as const) {
             if (chunks.length === 0) continue;
@@ -639,7 +658,7 @@ function prPanelProbe(c: BrowserCtx): Probe {
         const box = (await row.boundingBox())!;
         const api = watchApi(page);
         const mine = (until: number) =>
-          api.filter((x) => x.at <= until && (x.url.startsWith(`/api/issues/${pr.id}`) || x.url.startsWith(`/api/at/${repo}/${large}`) || (x.url.startsWith(`/api/${repo}/pulls/${large}/`) && !/\/(select$|files\/)/.test(x.url))));
+          api.filter((x) => x.at <= until && (x.url.startsWith(`/api/issues/${pr.id}`) || x.url.startsWith(`/api/at/${repo}/${large}`) || (x.url.startsWith(`/api/${repo}/pulls/${large}/`) && !/\/(select$|files\/|diffs\/)/.test(x.url))));
         const brief = await act(page, { kind: "brief", id: pr.id }, async () => {
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 1 });
           await page.mouse.down();
@@ -804,7 +823,7 @@ function prViewProbes(c: BrowserCtx): Probe[] {
     if (!t) throw new Error(`no ${name} analysis`);
     return t;
   };
-  const viewOf = (t: Tile) => `/${t.repo}/pull/${t.number}/view`;
+  const viewOf = (t: Tile) => `/${t.repo}/pull/${t.number}/view?tab=canvas`;
   const probes: Probe[] = [];
   const view = viewChunks(c.stack.build.web);
   let depthCounted = false;
@@ -848,7 +867,7 @@ function prViewProbes(c: BrowserCtx): Probe[] {
     });
   }
 
-  // The PR panel's link to the view in a warm app, to the drawing; then a revisit's bytes.
+  // The canvas's tab in a warm app, to the drawing; then a revisit's bytes.
   probes.push({
     name: "browser.pr-open",
     gates: ["browser.pr-open.ms", "browser.pr-warm.kb"],
@@ -857,8 +876,18 @@ function prViewProbes(c: BrowserCtx): Probe[] {
       const page = await c.warm.newPage();
       try {
         await page.goto(`/${t.repo}/pull/${t.number}`);
-        const link = page.locator(`[data-perf="analyse-main"][href="${viewOf(t)}"]`);
-        await link.waitFor({ timeout: DRAWING_MS });
+        // The panel's button opens Files, and the canvas is its tab. In a build from before Files
+        // (main, when this tree is compared with it) the Analyse button led to the canvas.
+        const files = page.locator('[data-perf="open-pr-view"]');
+        const before = page.locator(`[data-perf="analyse-main"][href$="/view"]`);
+        await files.or(before).waitFor({ timeout: DRAWING_MS });
+        let link = before;
+        if (await files.count()) {
+          await files.click();
+          link = page.locator('[data-perf="tab-canvas"]');
+          await page.locator('[data-perf="files-tree"]').waitFor({ timeout: DRAWING_MS });
+          await sleep(QUIET_MS);
+        }
         const r = await act(page, { kind: "drawing", analysis: t.analysis }, () => link.click());
         const values: Record<string, number> = { "browser.pr-open.ms": r.ms };
         const evidence: Record<string, string[]> = {};

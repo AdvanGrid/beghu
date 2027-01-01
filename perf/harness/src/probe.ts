@@ -22,6 +22,8 @@ export type Check =
   | { kind: "brief"; id: number }
   /** The PR's panel shows `tab`, with its list's first row. */
   | { kind: "tab"; tab: "brief" | "files" | "commits" }
+  /** The PR view's Files shows the diff of the file at `path`, its rows drawn. */
+  | { kind: "file"; path: string }
   /** The PR view's canvas has drawn the analysis (`data-drawn`), with blocks on it. */
   | { kind: "drawing"; analysis?: string }
   /**
@@ -99,6 +101,10 @@ export function probe(initial: Check | null): void {
     tab(c: { tab: "brief" | "files" | "commits" }) {
       const row = { brief: "last-commit", files: "folder", commits: "commit" }[c.tab];
       return !!document.querySelector(`[data-perf="pull-panel"][data-tab="${c.tab}"] [data-perf="${row}"]`);
+    },
+    file(c: { path: string }) {
+      const page = document.querySelector<HTMLElement>('[data-perf="file-page"]');
+      return page?.dataset.path === c.path && page.dataset.state === "rows" && page.querySelector('[data-perf="line"]') !== null;
     },
     drawing(c: { analysis?: string }) {
       const v = document.querySelector<HTMLElement>('[data-perf="canvas-viewport"][data-drawn]');

@@ -291,15 +291,36 @@ measured = 1.39
 reason = "PR 191's file list (332 files): its answer time, median of 10. Measured on CI, the slower of two runs."
 
 [gates."server.pr-files.kb"]
-max = 13.2
-measured = 12.52
+max = 16.6
+measured = 15.8
 target = 30
-reason = "PR 191's file list (332 files): its answer gzip as sent. Its target is past the 14 KB first flight on purpose (#245): it's one request after the detail, kept by the browser under its digest."
+reason = "Recalibrated +5% for each file's blob before the PR, which names its diff with the one after (#263), from 12.52: 20 bytes a file that nothing compresses. PR 191's file list (332 files): its answer gzip as sent. Its target is past the 14 KB first flight on purpose (#245): it's one request after the detail, kept by the browser under its digest."
 
 [gates."server.pr-files.scan"]
 max = 0
 measured = 0
 reason = "PR 191's file list: rows its statements stepped through with no index to seek on (x-beghu-scan-steps), the repo store's counted too: none."
+
+[gates."server.file-diff.ms"]
+max = 101.5
+measured = 88.2
+reason = "The diff of PR 191's largest file, answered from the repo store: its answer time, median of 10. Set from a dev host at load 22 to 35: to calibrate from CI's first run."
+
+[gates."server.file-diff.kb"]
+max = 237.6
+measured = 226.2
+reason = "That diff, gzip as sent."
+
+[gates."server.file-diff.scan"]
+max = 0
+measured = 0
+reason = "That diff: rows its statements stepped through with no index to seek on (x-beghu-scan-steps), the repo store's counted too: none."
+
+[gates."server.first-diffs.kb"]
+max = 6.2
+measured = 5.88
+target = 14
+reason = "What Files opens a typical PR (7 files) with: the diffs that fill its first screen, each its own answer, gzip as sent, together."
 
 # ---- load: 20 users for 30 s (perf/harness/src/load.ts) ----
 
@@ -387,14 +408,20 @@ max = 98.3
 measured = 93.62
 reason = "Recalibrated +5% from 93.62 KB for the owner's feedback round on the panel (#211): the way back to where a link was followed from (forwarded, the browser's Back past entries that kept the selection, once on the phone), \"N couldn't be determined ›\" with where each claim looked, the open/closed cues and the conflicts' heading levels and source keys, after the round's own trims held its first changes to 93.25 KB under the old 93.3. The PR view's chunks, gzip as served: the view's own (86.7 KB now, 82.4 KB at the last calibration: route, top bar, tabs, the panel with its walkthrough, conflict cards and the \"used by\" stepper, the canvas with our layout engine, its fold plan, the toolbar Path shares, cards and legend, and the order of actions lens's view-side state, its step-following Lines menu and key samples), the Analyse chunk it shares with the PR panel (6.2 KB) and the key names (0.3 KB). Path and its order of actions lens peer are lazy chunks of their own and aren't counted. Before that, 93.3 was +5% from Path (#184) merged with the order of actions lens (#185): each alone stayed under the old 88.3 limit (the view's own chunk grew 2.4 KB with Path, 2.2 KB with the lens, from 84.07 KB at slice 9's review fixes, 77.6 KB of its own), and together they measure 88.85 KB. What's left of the lens in the view's chunk is what the canvas's toolbar and legend draw before its chunk loads (the step Lines menu, 0.55 KB, and the key's four samples, 0.37 KB); moving them behind the kit would put the toolbar inside the lens's loading boundary. Earlier: 82.81 KB at slice 9's first (76.3 KB of its own), 63.14 KB at slice 8's (56.9 KB), 24.7 KB at slice 7's with the placeholder canvas. The view is its own route, never in first-load JS (browser.cold.pr-view-modules)."
 
+[gates."browser.files.kb"]
+max = 27.5
+measured = 26.1
+target = 40
+reason = "What opening Files downloads (#263), gzip as served: the PR view's shell and src/pr-view/files/, with what they import. The canvas, Path and Order aren't in it."
+
 # A PR's panel (#260), at PR 191's real commits (perf/harness/src/browser.ts, `prPanelProbe`).
 # The timings are from CI: the slowest of its runs, +15% (#245).
 
 [gates."browser.pr-panel.kb"]
-max = 15.0
-measured = 14.28
+max = 17.5
+measured = 16.7
 target = 20
-reason = "Recalibrated +5% for the lines that say what's missing of a PR's code and who can change that, and how far it's behind (#262, web/src/pull/Missing.tsx), from 13.73. What a PR's panel adds to an issue's, gzip as served: src/Pull.tsx's chunk, its tabs in src/pull/ included, and later the merge controls (#245). The Analyse chunk and the key names, which the PR view loads too, are counted in browser.pr-view.kb."
+reason = "Recalibrated +5% for what the panel loads ahead for Files, its rows' way there and the diffs' addresses (#263, web/src/pull/diffs.ts), from 14.28, and before that for the lines that say what's missing of a PR's code and who can change that, and how far it's behind (#262, web/src/pull/Missing.tsx), from 13.73. What a PR's panel adds to an issue's, gzip as served: src/Pull.tsx's chunk, its tabs in src/pull/ included, and later the merge controls (#245). The Analyse chunk and the key names, which the PR view loads too, are counted in browser.pr-view.kb."
 
 [gates."browser.pr-brief.ms"]
 max = 41.1
@@ -406,7 +433,7 @@ reason = "A click on PR 191's row (nothing of it preloaded, a warm app) to the f
 max = 1
 measured = 1
 target = 1
-reason = "Reads of the PR sent before its Brief shows, its file list aside (Files' own, which the Brief never waits for): its detail, exact (#245: one request deep)."
+reason = "Reads of the PR sent before its Brief shows, its file list and the diffs of its first screen aside (Files' own, which the Brief never waits for): its detail, exact (#245: one request deep)."
 
 [gates."browser.pr-tab-open.ms"]
 max = 38.8
@@ -440,6 +467,63 @@ max = 0
 measured = 0
 target = 0
 reason = "Long tasks (over 50 ms) while a finger moves across PR 191's tabs, from its Brief to each after it, each drawn for the first time as it comes in; none counted once the finger lifts."
+
+# Files (#263), the PR view's first tab (perf/harness/src/files.ts), on a typical PR (7 files) and on PR 191
+# (332 files).
+
+[gates."browser.files-open.ms"]
+max = 50
+measured = 145.9
+target = 50
+reason = "`P` after a rest on a typical PR in the panel to the frame with its first file's rows, all of it loaded ahead. CI's first run is to set it: a dev host at load 22 to 35 measures 146 ms, and the gates CI has set at 1.3 to 5 times what CI does."
+
+[gates."browser.files-next.ms"]
+max = 40.0
+measured = 34.8
+target = 50
+reason = "`J` to the frame with the next file's rows, its diff loaded ahead. Set from a dev host at load 22 to 35: to calibrate from CI's first run."
+
+[gates."browser.files-far.ms"]
+max = 67.1
+measured = 58.3
+target = 100
+reason = "A click on a file of 50 to 500 changed lines far down PR 191's list to the frame with its rows, its diff read from beghu's store: another file in each sample. Set from a dev host at load 22 to 35: to calibrate from CI's first run."
+
+[gates."browser.files-largest.ms"]
+max = 139.3
+measured = 121.1
+target = 200
+reason = "A click on PR 191's largest file to the frame with its rows, its diff read from beghu's store. Set from a dev host at load 22 to 35: to calibrate from CI's first run."
+
+[gates."browser.files-scroll.long-tasks"]
+max = 0
+measured = 4
+target = 0
+reason = "Long tasks (over 50 ms) while that file is scrolled 54,000 px by the wheel in a second. CI's first run is to set it: a dev host at load 22 to 35 measures 4 to 11, most of them drawing a screen of rows, and the gates CI has set at 1.3 to 5 times what CI does."
+
+[gates."browser.files-held.long-tasks"]
+max = 0
+measured = 0
+target = 0
+reason = "Long tasks (over 50 ms) while `J` is held over 40 files of PR 191, and as the last one is drawn."
+
+[gates."browser.files-cold.ms"]
+max = 200
+measured = 472.9
+target = 200
+reason = "A link to a file of a typical PR, in a browser with nothing of beghu's: navigation start to the frame with its rows. CI's first run is to set it: a dev host at load 22 to 35 measures 473 ms, and the gates CI has set at 1.3 to 5 times what CI does."
+
+[gates."browser.files-cold.depth"]
+max = 2
+measured = 2
+target = 2
+reason = "The longest chain of requests before that frame: the page, then everything it names, exact."
+
+[gates."browser.files-cold.canvas-chunks"]
+max = 0
+measured = 0
+target = 0
+reason = "Chunks only Canvas, Path and Order need that such a load fetches, until it's at rest: none, exact. The build puts both tabs' chunks behind either's import if they share an expression."
 
 # The PR view's canvas (#182), on the tiled analyses (tiled-1x: #2627's shape; tiled-3x), 50k
 # stack. Calibrated on the dev host (32 cores) at a load of 25 to 35 from other work: three runs of
@@ -653,6 +737,34 @@ reason = "A push to a typical PR: from its webhook's arrival to the event that i
 max = 3
 measured = 3
 reason = "The git requests chained in that push, 200 ms each at GitHub: what's new in the history, both sides' trees, and the first screen's files. One more is a round trip a reader waits for."
+
+[gates."sync.file.ms"]
+max = 30.0
+measured = 26.1
+target = 100
+reason = "A file of 50 to 500 changed lines that beghu hasn't read, asked for by a reader: to the end of its diff's answer, less GitHub's time: 200 ms for each git request chained in it (#245), and what git takes to make its answer. Median of 5 of PR 191's files. Set from a dev host at load 22 to 35: to calibrate from CI's first run."
+
+[gates."sync.file.git"]
+max = 1
+measured = 1
+reason = "The git requests chained in that: both of its blobs in one answer, exact."
+
+[gates."sync.file-huge.ms"]
+max = 1000
+measured = 1955
+target = 1000
+reason = "The same for a file of 17.6 MB (PR 9108's readings.json: a million lines, 100 of them changed), asked for once. CI's first run is to set it: a dev host at load 22 to 35 measures 1.1 to 2 s (3.7 s in one run), most of the difference its slow disk, and the gates CI has set at 1.3 to 5 times what CI does."
+
+[gates."sync.file-huge.git"]
+max = 1
+measured = 1
+reason = "The git requests chained in that, exact."
+
+[gates."sync.file-huge.mb"]
+max = 96.4
+measured = 83.8
+target = 512
+reason = "beghu's memory at its most (Linux's VmHWM) while that file is read, above what it was just before. Set from a dev host at load 22 to 35: to calibrate from CI's first run."
 
 [gates."sync.select.requests"]
 max = 1
