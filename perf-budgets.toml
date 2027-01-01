@@ -302,9 +302,9 @@ measured = 0
 reason = "PR 191's file list: rows its statements stepped through with no index to seek on (x-beghu-scan-steps), the repo store's counted too: none."
 
 [gates."server.file-diff.ms"]
-max = 101.5
-measured = 88.2
-reason = "The diff of PR 191's largest file, answered from the repo store: its answer time, median of 10. Set from a dev host at load 22 to 35: to calibrate from CI's first run."
+max = 28.5
+measured = 24.76
+reason = "The diff of PR 191's largest file, answered from the repo store: its answer time, median of 10. Measured on CI, the slowest of its runs."
 
 [gates."server.file-diff.kb"]
 max = 237.6
@@ -406,7 +406,7 @@ reason = "Modules only a PR needs (the PR view's, web/src/pr-view/; the PR panel
 [gates."browser.pr-view.kb"]
 max = 98.3
 measured = 93.62
-reason = "Recalibrated +5% from 93.62 KB for the owner's feedback round on the panel (#211): the way back to where a link was followed from (forwarded, the browser's Back past entries that kept the selection, once on the phone), \"N couldn't be determined ›\" with where each claim looked, the open/closed cues and the conflicts' heading levels and source keys, after the round's own trims held its first changes to 93.25 KB under the old 93.3. The PR view's chunks, gzip as served: the view's own (86.7 KB now, 82.4 KB at the last calibration: route, top bar, tabs, the panel with its walkthrough, conflict cards and the \"used by\" stepper, the canvas with our layout engine, its fold plan, the toolbar Path shares, cards and legend, and the order of actions lens's view-side state, its step-following Lines menu and key samples), the Analyse chunk it shares with the PR panel (6.2 KB) and the key names (0.3 KB). Path and its order of actions lens peer are lazy chunks of their own and aren't counted. Before that, 93.3 was +5% from Path (#184) merged with the order of actions lens (#185): each alone stayed under the old 88.3 limit (the view's own chunk grew 2.4 KB with Path, 2.2 KB with the lens, from 84.07 KB at slice 9's review fixes, 77.6 KB of its own), and together they measure 88.85 KB. What's left of the lens in the view's chunk is what the canvas's toolbar and legend draw before its chunk loads (the step Lines menu, 0.55 KB, and the key's four samples, 0.37 KB); moving them behind the kit would put the toolbar inside the lens's loading boundary. Earlier: 82.81 KB at slice 9's first (76.3 KB of its own), 63.14 KB at slice 8's (56.9 KB), 24.7 KB at slice 7's with the placeholder canvas. The view is its own route, never in first-load JS (browser.cold.pr-view-modules)."
+reason = "Recalibrated +5% from 93.62 KB for the owner's feedback round on the panel (#211): the way back to where a link was followed from (forwarded, the browser's Back past entries that kept the selection, once on the phone), \"N couldn't be determined ›\" with where each claim looked, the open/closed cues and the conflicts' heading levels and source keys, after the round's own trims held its first changes to 93.25 KB under the old 93.3. The PR view's chunks that a link to its Canvas loads, gzip as served. Since #263 (97.81 KB, the limit as it was) they're the shell, the canvas's, and the one the canvas, Path and Order share; before, one: the view's own (86.7 KB then, 82.4 KB at the last calibration: route, top bar, tabs, the panel with its walkthrough, conflict cards and the \"used by\" stepper, the canvas with our layout engine, its fold plan, the toolbar Path shares, cards and legend, and the order of actions lens's view-side state, its step-following Lines menu and key samples), the Analyse chunk it shares with the PR panel (6.2 KB) and the key names (0.3 KB). Path and its order of actions lens peer are lazy chunks of their own and aren't counted. Before that, 93.3 was +5% from Path (#184) merged with the order of actions lens (#185): each alone stayed under the old 88.3 limit (the view's own chunk grew 2.4 KB with Path, 2.2 KB with the lens, from 84.07 KB at slice 9's review fixes, 77.6 KB of its own), and together they measure 88.85 KB. What's left of the lens in the view's chunk is what the canvas's toolbar and legend draw before its chunk loads (the step Lines menu, 0.55 KB, and the key's four samples, 0.37 KB); moving them behind the kit would put the toolbar inside the lens's loading boundary. Earlier: 82.81 KB at slice 9's first (76.3 KB of its own), 63.14 KB at slice 8's (56.9 KB), 24.7 KB at slice 7's with the placeholder canvas. The view is its own route, never in first-load JS (browser.cold.pr-view-modules)."
 
 [gates."browser.files.kb"]
 max = 27.5
@@ -472,34 +472,34 @@ reason = "Long tasks (over 50 ms) while a finger moves across PR 191's tabs, fro
 # (332 files).
 
 [gates."browser.files-open.ms"]
-max = 50
-measured = 145.9
+max = 30.3
+measured = 26.3
 target = 50
-reason = "`P` after a rest on a typical PR in the panel to the frame with its first file's rows, all of it loaded ahead. CI's first run is to set it: a dev host at load 22 to 35 measures 146 ms, and the gates CI has set at 1.3 to 5 times what CI does."
+reason = "`P` after a rest on a typical PR in the panel to the frame with its first file's rows, all of it loaded ahead. Measured on CI, the slowest of its runs."
 
 [gates."browser.files-next.ms"]
-max = 40.0
-measured = 34.8
+max = 14.1
+measured = 12.2
 target = 50
-reason = "`J` to the frame with the next file's rows, its diff loaded ahead. Set from a dev host at load 22 to 35: to calibrate from CI's first run."
+reason = "`J` to the frame with the next file's rows, its diff loaded ahead. Measured on CI, the slowest of its runs."
 
 [gates."browser.files-far.ms"]
-max = 67.1
-measured = 58.3
+max = 32.4
+measured = 28.1
 target = 100
-reason = "A click on a file of 50 to 500 changed lines far down PR 191's list to the frame with its rows, its diff read from beghu's store: another file in each sample. Set from a dev host at load 22 to 35: to calibrate from CI's first run."
+reason = "A click on a file of 50 to 500 changed lines far down PR 191's list to the frame with its rows, its diff read from beghu's store: another file in each sample. Measured on CI, the slowest of its runs."
 
 [gates."browser.files-largest.ms"]
-max = 139.3
-measured = 121.1
+max = 35.2
+measured = 30.6
 target = 200
-reason = "A click on PR 191's largest file to the frame with its rows, its diff read from beghu's store. Set from a dev host at load 22 to 35: to calibrate from CI's first run."
+reason = "A click on PR 191's largest file to the frame with its rows, its diff read from beghu's store. Measured on CI, the slowest of its runs."
 
 [gates."browser.files-scroll.long-tasks"]
 max = 0
-measured = 4
+measured = 0
 target = 0
-reason = "Long tasks (over 50 ms) while that file is scrolled 54,000 px by the wheel in a second. CI's first run is to set it: a dev host at load 22 to 35 measures 4 to 11, most of them drawing a screen of rows, and the gates CI has set at 1.3 to 5 times what CI does."
+reason = "Long tasks (over 50 ms) while that file is scrolled 54,000 px by the wheel in a second. Measured on CI, the slowest of its runs."
 
 [gates."browser.files-held.long-tasks"]
 max = 0
@@ -508,10 +508,10 @@ target = 0
 reason = "Long tasks (over 50 ms) while `J` is held over 40 files of PR 191, and as the last one is drawn."
 
 [gates."browser.files-cold.ms"]
-max = 200
-measured = 472.9
+max = 148.2
+measured = 128.8
 target = 200
-reason = "A link to a file of a typical PR, in a browser with nothing of beghu's: navigation start to the frame with its rows. CI's first run is to set it: a dev host at load 22 to 35 measures 473 ms, and the gates CI has set at 1.3 to 5 times what CI does."
+reason = "A link to a file of a typical PR, in a browser with nothing of beghu's: navigation start to the frame with its rows. Measured on CI, the slowest of its runs."
 
 [gates."browser.files-cold.depth"]
 max = 2
@@ -739,10 +739,10 @@ measured = 3
 reason = "The git requests chained in that push, 200 ms each at GitHub: what's new in the history, both sides' trees, and the first screen's files. One more is a round trip a reader waits for."
 
 [gates."sync.file.ms"]
-max = 30.0
-measured = 26.1
+max = 4.1
+measured = 3.48
 target = 100
-reason = "A file of 50 to 500 changed lines that beghu hasn't read, asked for by a reader: to the end of its diff's answer, less GitHub's time: 200 ms for each git request chained in it (#245), and what git takes to make its answer. Median of 5 of PR 191's files. Set from a dev host at load 22 to 35: to calibrate from CI's first run."
+reason = "A file of 50 to 500 changed lines that beghu hasn't read, asked for by a reader: to the end of its diff's answer, less GitHub's time: 200 ms for each git request chained in it (#245), and all Fake GitHub takes to answer. Median of 5 of PR 191's files. Measured on CI, the slowest of its runs."
 
 [gates."sync.file.git"]
 max = 1
@@ -750,10 +750,10 @@ measured = 1
 reason = "The git requests chained in that: both of its blobs in one answer, exact."
 
 [gates."sync.file-huge.ms"]
-max = 1000
-measured = 1955
+max = 215.3
+measured = 187.17
 target = 1000
-reason = "The same for a file of 17.6 MB (PR 9108's readings.json: a million lines, 100 of them changed), asked for once. CI's first run is to set it: a dev host at load 22 to 35 measures 1.1 to 2 s (3.7 s in one run), most of the difference its slow disk, and the gates CI has set at 1.3 to 5 times what CI does."
+reason = "The same for a file of 17.6 MB (PR 9108's readings.json: a million lines, 100 of them changed), asked for once. Measured on CI, the slowest of its runs."
 
 [gates."sync.file-huge.git"]
 max = 1
@@ -761,10 +761,10 @@ measured = 1
 reason = "The git requests chained in that, exact."
 
 [gates."sync.file-huge.mb"]
-max = 96.4
-measured = 83.8
+max = 114.3
+measured = 82.28
 target = 512
-reason = "beghu's memory at its most (Linux's VmHWM) while that file is read, above what it was just before. Set from a dev host at load 22 to 35: to calibrate from CI's first run."
+reason = "beghu's memory at its most (Linux's VmHWM) while that file is read, above what it was just before. Measured on CI, the slowest of its runs."
 
 [gates."sync.select.requests"]
 max = 1
