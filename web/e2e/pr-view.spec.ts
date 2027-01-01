@@ -130,7 +130,8 @@ test("A cold open reads the graph once, then the claims, and no list; the top ba
   expect(api.filter((u) => u === "/api/AdvanGrid/beghu/pulls/191/analysis")).toHaveLength(1);
   expect(api.filter((u) => u.endsWith("/claims"))).toHaveLength(1);
   expect(api.indexOf("/api/AdvanGrid/beghu/pulls/191/analysis")).toBeLessThan(api.findIndex((u) => u.endsWith("/claims")));
-  expect(api.filter((u) => u.startsWith("/api/issues") || u.startsWith("/api/facets") || u.startsWith("/api/tree"))).toEqual([]);
+  // The PR's detail may be read again, by its id, as the stream opens: that's no list.
+  expect(api.filter((u) => /^\/api\/issues(\?|$)/.test(u) || u.startsWith("/api/facets") || u.startsWith("/api/tree"))).toEqual([]);
 });
 
 test("The PR panel's PR view opens the view, and its ← goes back to the panel with the list's view", async ({ context }) => {

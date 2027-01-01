@@ -1092,6 +1092,8 @@ test("Purpose vs purpose: both rows name a purpose with its dot", async ({ conte
   });
   await open(page);
   await tab(page, "conflicts");
+  // The cards' chunk again, after the reload.
+  await expect(card.locator('[data-perf="conflict-who"]')).toHaveCount(2);
   const shown = await card.locator('[data-perf="conflict-who"] > span').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width > 1));
   expect(shown).toEqual([true, true]);
 });
