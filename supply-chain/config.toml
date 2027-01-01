@@ -49,7 +49,7 @@ version = "0.3.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.ammonia]]
-version = "4.2.8"
+version = "4.2.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.async-compression]]
