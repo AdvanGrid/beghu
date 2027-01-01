@@ -148,7 +148,11 @@ CI runs all of these; run them before you commit:
   (`crates/server/tests/code.rs`), which read the repo store on the disk beside the server (which
   files it keeps, for how long, and what a crash leaves; they never write to a database), the git
   client's own tests (`crates/git-fetch/tests/`), which feed it the packs no honest server sends
-  (wrong sizes, a delta to a missing base, a bad checksum) and compare it with git, the
+  (wrong sizes, a delta to a missing base, a bad checksum) and compare it with git, the diff's
+  tests (`crates/diff/src/tests.rs`), which check that every diff turns the old file into the new
+  one, that its first step is what GitHub shows of real files (`crates/diff/tests/github.json`,
+  recorded by `record-github.mjs`), that the changes its design was judged by keep their cuts, and
+  that no file costs more than its bound (no HTTP answer shows that a diff is right), the
   web's highlight.js output reader under hostile input (`web/src/md/hljs.test.ts`), which only
   ever sees highlight.js's own escaped output through the app, and its `splitLines`, which cuts
   that output into a snippet's numbered lines (a multi-line string, comment or template literal
