@@ -1,0 +1,38 @@
+  # A manifest.
+| ccccccccccccc
+  [package]
+|  ttttttt
+  name = "beghu"
+| aaaa   sssssss
+  version = "1.0"
+| aaaaaaa   sssss
+  edition.workspace = true
+| aaaaaaaaaaaaaaaaa   nnnn
+  
+  [dependencies]
+|  tttttttttttt
+  "quoted-key" = { version = '1', features = ["a", "b"] }
+| aaaaaaaaaaaa     aaaaaaa   sss  aaaaaaaa    sss  sss
+  
+  [[bin]]
+|   ttt
+  path = """
+| aaaa   sss
+  many
+| ssss
+  # not a comment
+| sssssssssssssss
+  lines"""
+| ssssssss
+  size = 1_000
+| aaaa   nnnnn
+  ratio = -0.5
+| aaaaa   nnnn
+  since = 2026-01-02T03:04:05Z
+| aaaaa   nnnnnnnnnnnnnnnnnnnn
+  
+  [profile.release.package."a.b"]
+|  ttttttttttttttttttttttttttttt
+  opt-level = 3
+| aaaaaaaaa   n
+

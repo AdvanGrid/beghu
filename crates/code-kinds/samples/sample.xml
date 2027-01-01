@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/css" href="a.css"?>
+<!DOCTYPE note [
+  <!ENTITY name "beghu">
+]>
+<!-- A comment
+     over two lines -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox='0 0 24 24'>
+  <path d="M0 0h24" fill="none"/>
+  <text x="1">A &amp; B &#169; &name;</text>
+  <style><![CDATA[ a < b ]]></style>
+</svg>

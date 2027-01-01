@@ -1,0 +1,85 @@
+  // Package store keeps things.
+| cccccccccccccccccccccccccccccc
+  package store
+| kkkkkkk yyyyy
+  
+  import (
+| kkkkkk
+  	"context"
+|  sssssssss
+  	"fmt"
+|  sssss
+  	stdlog "log"
+|  yyyyyy sssss
+  )
+  
+  const MaxItems = 1_000
+| kkkkk            nnnnn
+  
+  // Store holds items by name.
+| ccccccccccccccccccccccccccccc
+  type Store[T any] struct {
+| kkkk yyyyy   yyy  kkkkkk
+  	items map[string]T `json:"items"`
+|  aaaaa kkk yyyyyy y ssssssssssssss
+  	done  chan struct{}
+|  aaaa  kkkkkkkkkkk
+  }
+  
+  type Getter interface {
+| kkkk yyyyyy kkkkkkkkk
+  	Get(ctx context.Context, name string) (int, error)
+|  ttt aaa yyyyyyy yyyyyyy  aaaa yyyyyy   yyy  yyyyy
+  }
+  
+  /* New makes one
+| cccccccccccccccc
+     with room. */
+| cccccccccccccccc
+  func New[T any](room int) *Store[T] {
+| kkkk ttt   yyy  aaaa yyy   yyyyy y
+  	return &Store[T]{items: make(map[string]T, room), done: nil}
+|  kkkkkk  yyyyy y  aaaaa  yyyy kkk yyyyyy y         aaaa  nnn
+  }
+  
+  func (s *Store[T]) Get(ctx context.Context, name string) (T, error) {
+| kkkk  a  yyyyy y   ttt aaa yyyyyyy yyyyyyy  aaaa yyyyyy   y  yyyyy
+  	query := `select "x"
+|           sssssssssss
+  		-- func not() {}`
+| sssssssssssssssssss
+  	if v, ok := s.items[name]; ok && len(name) > 0x10 {
+|  kk            aaaaa              yyy         nnnn
+  		return v, nil
+|   kkkkkk    nnn
+  	}
+  	var zero T
+|  kkk      y
+  	defer func() { stdlog.Println(query, 'x', 1.5, true) }()
+|  kkkkkkkkkk            ttttttt        sss  nnn  nnnn
+  	return zero, fmt.Errorf("no %q\n", name)
+|  kkkkkk           tttttt sssssssss
+  }
+  
+  func TestGet(t *testing.T) {
+| kkkk ttttttt a  yyyyyyy y
+  	check := func(name string) {
+|           kkkk aaaa yyyyyy
+  		t.Helper()
+|     tttttt
+  	}
+  	t.Run("an empty store", func(t *testing.T) {
+|    ttt ssssssssssssssss  kkkk a  yyyyyyy y
+  		for i := range 3 {
+|   kkk      kkkkk n
+  			go check(fmt.Sprint(i))
+|    kk ttttt     tttttt
+  		}
+  	})
+  }
+
+function New : 24-24-26
+function Get : 28-28-37
+function TestGet : 39-39-48
+function check : 40-40-42
+function an empty store : 43-43-47

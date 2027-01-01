@@ -1,0 +1,75 @@
+  "use strict";
+| ssssssssssss
+  const fs = require("fs");
+| kkkkk      ttttttt ssss
+  
+  // Counts words.
+| cccccccccccccccc
+  class Counter extends Map {
+| kkkkk yyyyyyy kkkkkkk yyy
+    #total = 0;
+|   aaaaaa   n
+    static of(text) {
+|   kkkkkk tt
+      const counter = new Counter();
+|     kkkkk           kkk yyyyyyy
+      for (const word of text.split(/\s+/u)) counter.add(word);
+|     kkk  kkkkk      kk      ttttt ssssss           ttt
+      return counter;
+|     kkkkkk
+    }
+    add(word) {
+|   ttt
+      this.set(word, (this.get(word) ?? 0) + 1);
+|     kkkk ttt        kkkk ttt          n    n
+      this.#total++;
+|     kkkk aaaaaa
+    }
+  }
+  
+  /* Old
+| cccccc
+     style. */
+| cccccccccccc
+  module.exports.run = function (file) {
+|        aaaaaaa ttt   kkkkkkkk
+    var text = fs.readFileSync(file, 'utf8');
+|   kkk           tttttttttttt       ssssss
+    return `words: ${Counter.of(text).size}
+|   kkkkkk ssssssss  yyyyyyy tt       aaaa
+      and ${1e3} more`;
+| ssssssss  nnn ssssss
+  };
+  
+  const options = {
+| kkkkk
+    depth: 3,
+|   aaaaa  n
+    "quoted key": true,
+|   ssssssssssss  nnnn
+    visit(node) { return node === null || undefined; },
+|   ttttt         kkkkkk          nnnn    nnnnnnnnn
+    leave: (node) => { delete node.parent; },
+|   ttttt              kkkkkk      aaaaaa
+  };
+  
+  const view = <App name="x" on={true}>text</App>;
+| kkkkk         ttt aaaa sss aa  nnnn        ttt
+  
+  suite("Counter", function () {
+| ttttt sssssssss  kkkkkkkk
+    test.only("counts", () => {
+|        tttt ssssssss
+      outer: while (true) break outer;
+|     aaaaa  kkkkk  nnnn  kkkkk aaaaa
+    });
+  });
+
+holder Counter : 5-5-16
+function of : 7-7-11
+function add : 12-12-15
+function module.exports.run : 20-20-24
+function visit : 29-29-29
+function leave : 30-30-30
+holder Counter : 35-35-39
+function counts : 36-36-38

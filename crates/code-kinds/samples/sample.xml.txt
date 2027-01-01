@@ -1,0 +1,24 @@
+  <?xml version="1.0" encoding="UTF-8"?>
+|   kkk aaaaaaa  sss  aaaaaaaa  sssss
+  <?xml-stylesheet type="text/css" href="a.css"?>
+|   kkkkkkkkkkkkkk aaaa ssssssssss aaaa sssssss
+  <!DOCTYPE note [
+|   kkkkkkk yyyy
+    <!ENTITY name "beghu">
+|     kkkkkk tttt sssssss
+  ]>
+  <!-- A comment
+| cccccccccccccc
+       over two lines -->
+| ccccccccccccccccccccccc
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox='0 0 24 24'>
+|  kkk aaaaa ssssssssssssssssssssssssssss aaaaaaa sssssssssss
+    <path d="M0 0h24" fill="none"/>
+|    kkkk a sssssssss aaaa ssssss
+    <text x="1">A &amp; B &#169; &name;</text>
+|    kkkk a sss   nnnnn   nnnnnnnnnnnnn  kkkk
+    <style><![CDATA[ a < b ]]></style>
+|    kkkkk kkkkkkkkk       kkk  kkkkk
+  </svg>
+|   kkk
+

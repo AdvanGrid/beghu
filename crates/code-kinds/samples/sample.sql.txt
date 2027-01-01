@@ -1,0 +1,69 @@
+  -- Accounts and what they own.
+| cccccccccccccccccccccccccccccc
+  CREATE TABLE IF NOT EXISTS accounts (
+| kkkkkkkkkkkkkkkkkkkkkkkkkk yyyyyyyy
+    id BIGSERIAL PRIMARY KEY,
+|   aa yyyyyyyyy kkkkkkkkkkk
+    name VARCHAR(100) NOT NULL DEFAULT 'none',
+|   aaaa yyyyyyy nnn  kkk nnnn kkkkkkk ssssss
+    balance NUMERIC(12, 2) CHECK (balance >= 0.5),
+|   aaaaaaa yyyyyyy nn  n  kkkkk  aaaaaaa    nnn
+    owner_id INT REFERENCES public.users (id) ON DELETE CASCADE
+|   aaaaaaaa yyy kkkkkkkkkk yyyyyy yyyyy      kkkkkkkkkkkkkkkkk
+  );
+  
+  /* The totals,
+| cccccccccccccc
+     a row per owner. */
+| cccccccccccccccccccccc
+  CREATE INDEX accounts_owner ON accounts (owner_id DESC);
+| kkkkkkkkkkkk                kk yyyyyyyy           kkkk
+  
+  WITH totals AS (
+| kkkk yyyyyy kk
+    SELECT a.owner_id, count(*) AS n, sum(a.balance) total
+|   kkkkkk y aaaaaaaa  ttttt    kk a  ttt y aaaaaaa  aaaaa
+    FROM accounts AS a
+|   kkkk yyyyyyyy kk y
+    LEFT JOIN users u ON u.id = a.owner_id
+|   kkkkkkkkk yyyyyyy kk y aa   y aaaaaaaa
+    WHERE a.name LIKE 'x%' AND u.active IS TRUE AND a.id IN (1, 2)
+|   kkkkk y aaaa kkkk ssss kkk y aaaaaa kk nnnn kkk y aa kk  n  n
+    GROUP BY a.owner_id
+|   kkkkkkkk y aaaaaaaa
+    HAVING count(*) > 3
+|   kkkkkk ttttt      n
+  )
+  SELECT t.*, CASE WHEN t.n > 10 THEN 'many
+| kkkkkk y    kkkkkkkkk y a   nn kkkk sssss
+  lines' ELSE NULL END
+| ssssss kkkk nnnn kkk
+  FROM totals t
+| kkkk yyyyyyyy
+  ORDER BY t.total DESC
+| kkkkkkkk y aaaaa kkkk
+  LIMIT 20;
+| kkkkk nn
+  
+  INSERT INTO accounts (name, balance) VALUES ('it''s', -12), ('b', 1.5);
+| kkkkkkkkkkk yyyyyyyy                 kkkkkk  sssssss  nnn    sss  nnn
+  UPDATE accounts SET balance = balance + $1 WHERE id = 7;
+| kkkkkk yyyyyyyy kkk aaaaaaa   aaaaaaa   aa kkkkk aa   n
+  ALTER TABLE accounts ADD COLUMN created_at TIMESTAMPTZ;
+| kkkkkkkkkkk yyyyyyyy kkkkkkkkkk aaaaaaaaaa yyyyyyyyyyy
+  
+  CREATE OR REPLACE FUNCTION add_one(n INTEGER) RETURNS INTEGER AS $$
+| kkkkkkkkkkkkkkkkkkkkkkkkkk ttttttt   yyyyyyy  kkkkkkk yyyyyyy kk
+    SELECT n + 1;
+|   kkkkkk a   n
+  $$ LANGUAGE sql;
+|    kkkkkkkk
+  
+  BEGIN;
+| kkkkk
+  DELETE FROM accounts WHERE id = 1;
+| kkkkkkkkkkk yyyyyyyy kkkkk aa   n
+  COMMIT;
+| kkkkkk
+
+function add_one : 31-31-33

@@ -16,6 +16,7 @@ members = [
   "crates/repo-db",
   "crates/git-fetch",
   "crates/diff",
+  "crates/code-kinds",
   "crates/analysis-fixtures",
   "crates/cli",
   "perf/fixture",
@@ -47,6 +48,7 @@ analysis-db = { path = "crates/analysis-db" }
 repo-db = { path = "crates/repo-db" }
 git-fetch = { path = "crates/git-fetch" }
 diff = { path = "crates/diff" }
+code-kinds = { path = "crates/code-kinds" }
 fixture = { path = "perf/fixture" }
 
 # SQLite's C at -O0 makes debug tests and fixture generation several times slower.
@@ -77,6 +79,13 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.gix-imara-diff]
+opt-level = 3
+
+# Parsing a file for its colours has 2 s, which at -O0 even a middling file wouldn't make.
+[profile.dev.package.code-kinds]
+opt-level = 3
+
+[profile.dev.package.mesquite]
 opt-level = 3
 
 [workspace.lints.clippy]

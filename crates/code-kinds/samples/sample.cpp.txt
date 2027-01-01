@@ -1,0 +1,87 @@
+  #include <string>
+| kkkkkkkk ssssssss
+  #pragma once
+| kkkkkkk
+  
+  namespace app::store {
+| kkkkkkkkk yyy  yyyyy
+  
+  // A cache.
+| ccccccccccc
+  template <typename T, int N = 4>
+| kkkkkkkk  kkkkkkkk y  yyy     n
+  class Cache final : public Base<T> {
+| kkkkk yyyyy kkkkk   kkkkkk yyyy y
+  public:
+| kkkkkk
+      explicit Cache(std::string name) : name_(std::move(name)) {}
+|     kkkkkkkk ttttt yyy  yyyyyy aaaa    aaaaa yyy  tttt
+      virtual ~Cache() { delete[] items_; }
+|     kkkkkkk tttttt     kkkkkk
+  
+      const T &get(size_t at) const override {
+|     kkkkk y  ttt yyyyyy aa  kkkkkkkkkkkkkk
+          if (at >= N) throw std::out_of_range("no such item");
+|         kk           kkkkk yyy  tttttttttttt ssssssssssssss
+          return this->items_[at];
+|         kkkkkkkkkkk  aaaaaa
+      }
+  
+      bool operator==(const Cache &other) const noexcept;
+|     yyyy kkkkkkkktt kkkkk yyyyy         kkkkkkkkkkkkkk
+  
+  private:
+| kkkkkkk
+      std::string name_;
+|     yyy  yyyyyy aaaaa
+      T *items_ = nullptr;
+|     y  aaaaaa   nnnnnnn
+  };
+  
+  template <typename T, int N>
+| kkkkkkkk  kkkkkkkk y  yyy a
+  bool Cache<T, N>::operator==(const Cache &other) const noexcept {
+| yyyyyyyyyy y  y   kkkkkkkktt kkkkk yyyyy         kkkkkkkkkkkkkk
+      return name_ == other.name_;
+|     kkkkkk                aaaaa
+  }
+  
+  struct Point { double x = 1.5; };
+| kkkkkk yyyyy   yyyyyy a   nnn
+  
+  auto Point_far(const Point &p) -> bool {
+| yyyy ttttttttt kkkkk yyyyy        yyyy
+      constexpr auto text = R"(
+|     kkkkkkkkk yyyy        sss
+          int not_code() {}
+| sssssssssssssssssssssssss
+      )";
+| ssssss
+      auto close = [&](double x) { return x < 10'000 && !std::string(text).empty(); };
+|     yyyy             yyyyyy a    kkkkkk     nnnnnn     yyy  tttttt       ttttt
+      return !close(p.x);
+|     kkkkkk  ttttt   a
+  }
+  
+  void Store::open(int flags) { using namespace std; }
+| yyyyyyyyyy  tttt yyy aaaaa    kkkkkkkkkkkkkkk
+  
+  }  // namespace app::store
+|    ccccccccccccccccccccccc
+  
+  TEST(Cache, KeepsItsName) {
+| tttt yyyyy  yyyyyyyyyyyy
+      EXPECT_EQ(app::store::Cache<int>("a").name(), "a");
+|     ttttttttt yyy  yyyyy  ttttt yyy  sss  tttt    sss
+  }
+
+holder app::store : 4-4-42
+holder Cache : 8-8-23
+function Cache : 10-10-10
+function ~Cache : 11-11-11
+function Cache<T, N>::operator== : 26-26-28
+holder Point : 30-30-30
+function Point_far : 32-32-38
+function close : 36-36-36
+function Store::open : 40-40-40
+function Cache, KeepsItsName : 44-44-46

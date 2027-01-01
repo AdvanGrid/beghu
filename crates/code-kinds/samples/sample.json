@@ -1,0 +1,9 @@
+{
+  // JSON with comments, as in tsconfig.json
+  "name": "beghu",
+  "version": 1.5e3,
+  "private": true,
+  "nothing": null,
+  "files": ["dist", "a \"quoted\" é name", -3],
+  "nested": { "deep": { "deeper": [] } }
+}

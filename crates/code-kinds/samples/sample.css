@@ -1,0 +1,26 @@
+@import url("base.css");
+@charset "utf-8";
+
+/* The list's
+   rows. */
+:root {
+  --row-h: 24px;
+  color-scheme: light dark;
+}
+
+.row > a.open:hover,
+#list li::before,
+input[type="text"] {
+  color: #ff8800;
+  height: calc(var(--row-h) * 1.5);
+  background: url(x.png) no-repeat, rgb(0 0 0 / 50%) !important;
+}
+
+@media (min-width: 900px) and (prefers-color-scheme: dark) {
+  * { transition: opacity 0.2s ease-in; }
+}
+
+@keyframes fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
