@@ -16,9 +16,10 @@
 //! chunks' hashed names come from the build's Vite manifest, read once at startup.
 //!
 //! A PR view's URL (`/:owner/:repo/pull/:number/view`) shows no list or filter bar, so it gets
-//! neither's preload: `/api/me`, the PR's detail and what its tab draws ([`shows_files`]): what Files
+//! neither's preload: `/api/me`, the PR's detail and what its tab draws ([`view_tab`]): what Files
 //! opens with (`/api/:owner/:repo/pulls/:number/opening`, with the URL's own `file=`) or the analysis
-//! graph (`…/analysis`), and the chunks of the view and of that tab with the chunks they import.
+//! graph (`…/analysis`), and the chunks of the view and of that tab with the chunks they import
+//! (Path's and Order's own come once what they share with the canvas is there).
 //! A cold open is then shell → (entry ∥ chunks ∥ reads) → draw.
 //!
 //! The shell names the build it belongs to (`<meta name="beghu-build">`, the server's build id),
@@ -42,10 +43,10 @@ const PANEL_MODULE: &str = "src/IssuePanel.tsx";
 const TREE_MODULE: &str = "src/IssueTree.tsx";
 /// The PR view's source module (`web/src/router.tsx` imports it lazily).
 const VIEW_MODULE: &str = "src/pr-view/View.tsx";
-/// The source modules of its tabs: Files', and the one of the three that draw the analysis (the
-/// view imports them lazily).
+/// The source modules of its tabs Files and Canvas, each in a lazy chunk. The canvas's imports the
+/// chunk it shares with Path and Order, which has no module of its own in the manifest.
 const FILES_MODULE: &str = "src/pr-view/files/Files.tsx";
-const EXPLORERS_MODULE: &str = "src/pr-view/Explorers.tsx";
+const CANVAS_MODULE: &str = "src/pr-view/canvas/Canvas.tsx";
 
 /// The built web app's shell: the template and what it preloads besides data.
 pub struct Shell {
@@ -57,8 +58,10 @@ pub struct Shell {
     /// The PR view's chunk, `assets/View-<hash>.js`, and Files', then the chunks they import
     /// statically (code shared with the PR panel's), the entry's aside.
     files_chunks: Vec<String>,
-    /// The same with the chunk of the canvas's tabs instead.
-    explorer_chunks: Vec<String>,
+    /// The same with the canvas's chunk instead.
+    canvas_chunks: Vec<String>,
+    /// And for Path and Order: what the canvas's has but its own.
+    shared_chunks: Vec<String>,
 }
 
 impl Shell {
@@ -109,12 +112,19 @@ impl Shell {
             }
             Ok::<_, String>(chunks)
         };
+        let canvas = chunk(CANVAS_MODULE)?;
+        let canvas_chunks = with(CANVAS_MODULE)?;
         Ok(Shell {
             template,
             panel_chunk: chunk(PANEL_MODULE)?,
             tree_chunk: chunk(TREE_MODULE)?,
             files_chunks: with(FILES_MODULE)?,
-            explorer_chunks: with(EXPLORERS_MODULE)?,
+            shared_chunks: canvas_chunks
+                .iter()
+                .filter(|c| **c != canvas)
+                .cloned()
+                .collect(),
+            canvas_chunks,
         })
     }
 
@@ -127,9 +137,10 @@ impl Shell {
         if view_at(path).is_some() {
             let query = query.unwrap_or("");
             tags.push_str(&view_preloads(path, query));
-            for c in match shows_files(query) {
-                true => &self.files_chunks,
-                false => &self.explorer_chunks,
+            for c in match view_tab(query) {
+                Tab::Files => &self.files_chunks,
+                Tab::Canvas => &self.canvas_chunks,
+                Tab::PathOrOrder => &self.shared_chunks,
             } {
                 tags.push_str(&format!(
                     r#"<link rel="modulepreload" crossorigin href="/{}">"#,
@@ -199,10 +210,17 @@ fn view_at(path: &str) -> Option<(&str, &str, &str)> {
     (whole && kind == "pull" && view == "view").then_some((owner, repo, number))
 }
 
-/// Whether a PR view's URL shows Files, by its query string, as the web app reads it (`tabOf` in
-/// `web/src/viewUrl.ts`): its `tab` says, and without one it does unless it carries anything of the
-/// canvas's.
-fn shows_files(query: &str) -> bool {
+/// A tab of the PR view, as far as its preloads differ.
+enum Tab {
+    Files,
+    Canvas,
+    PathOrOrder,
+}
+
+/// The tab a PR view's URL shows, by its query string, as the web app reads it (`tabOf` in
+/// `web/src/viewUrl.ts`): its `tab` says, and without one it's Files unless it carries anything of
+/// the canvas's.
+fn view_tab(query: &str) -> Tab {
     let pairs = || {
         query
             .split('&')
@@ -210,9 +228,13 @@ fn shows_files(query: &str) -> bool {
     };
     let tab = pairs().find(|(key, _)| *key == "tab");
     match tab.map(|(_, tab)| tab) {
-        Some("files") => true,
-        Some("canvas" | "path" | "order") => false,
-        _ => !pairs().any(|(key, _)| OF_THE_CANVAS.contains(&key)),
+        Some("files") => Tab::Files,
+        Some("canvas") => Tab::Canvas,
+        Some("path" | "order") => Tab::PathOrOrder,
+        _ if !pairs().any(|(key, _)| OF_THE_CANVAS.contains(&key)) => Tab::Files,
+        // The order of actions was a lens before it was a tab.
+        _ if pairs().find(|(key, _)| *key == "lens") == Some(("lens", "order")) => Tab::PathOrOrder,
+        _ => Tab::Canvas,
     }
 }
 
@@ -250,10 +272,10 @@ fn view_preloads(path: &str, query: &str) -> String {
         hrefs.push(format!("/api/at/{owner}/{repo}/{number}"));
         let of = format!("/api/{owner}/{repo}/pulls/{number}");
         let file = query.split('&').find(|p| p.starts_with("file="));
-        hrefs.push(match (shows_files(query), file) {
-            (true, Some(file)) => format!("{of}/opening?{file}"),
-            (true, None) => format!("{of}/opening"),
-            (false, _) => format!("{of}/analysis"),
+        hrefs.push(match (view_tab(query), file) {
+            (Tab::Files, Some(file)) => format!("{of}/opening?{file}"),
+            (Tab::Files, None) => format!("{of}/opening"),
+            _ => format!("{of}/analysis"),
         });
     }
     hrefs.iter().map(|h| preload_tag(h)).collect()

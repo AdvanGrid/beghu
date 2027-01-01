@@ -99,6 +99,22 @@ const subtree = (a: Json, id: string): Set<string> => {
   return out;
 };
 
+test("A link to Path or to Order loads none of the canvas's drawing; it comes the first time its tab is on", async ({ context }) => {
+  for (const tab of ["path", "order"]) {
+    const page = await signIn(context);
+    const drawing: string[] = [];
+    page.on("request", (r) => r.url().includes("/src/pr-view/canvas/Canvas.tsx") && drawing.push(r.url()));
+    await page.goto(`${VIEW}?tab=${tab}`);
+    await expect(page.locator(tab === "path" ? '[data-perf="path-stage"]' : '[data-perf="order-drawing"]')).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(500);
+    expect(drawing).toEqual([]);
+    await page.locator('[data-perf="tab-canvas"]').click();
+    await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+    expect(drawing).not.toEqual([]);
+    await page.close();
+  }
+});
+
 test("Picks add columns beside each other, each starting level with the card it came from; ✓ stays; an earlier pick and the trail cut back", async ({ context }) => {
   const page = await signIn(context);
   await open(page, "?tab=path");

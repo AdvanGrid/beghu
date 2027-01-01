@@ -37,8 +37,10 @@ const QUIET_MS = 1000;
 
 /** The PR view's shell, as the Vite manifest keys it (web/src/router.tsx imports it lazily). */
 const VIEW_MODULE = "src/pr-view/View.tsx";
-/** The tabs it loads (#263): the canvas with Path and Order, and Files. */
-const CANVAS_MODULE = "src/pr-view/Explorers.tsx";
+/** The tabs it loads (#263). The canvas's chunk imports what it shares with Path and Order. */
+const CANVAS_MODULE = "src/pr-view/canvas/Canvas.tsx";
+const PATH_MODULE = "src/pr-view/path/Path.tsx";
+const ORDER_MODULE = "src/pr-view/order/Order.tsx";
 const FILES_MODULE = "src/pr-view/files/Files.tsx";
 /** What the panel shows of a PR, its tabs (web/src/pull/) included: loaded for a PR only. */
 const PANEL_MODULE = "src/Pull.tsx";
@@ -80,7 +82,7 @@ export function filesChunks(web: string): string[] {
 /** What Canvas, Path and Order alone download: nothing opening Files should. */
 export function canvasOnly(web: string): string[] {
   const files = filesChunks(web);
-  return files.length === 0 ? [] : chunksOf(web, CANVAS_MODULE).filter((chunk) => !files.includes(chunk));
+  return files.length === 0 ? [] : together(...[CANVAS_MODULE, PATH_MODULE, ORDER_MODULE].map((m) => chunksOf(web, m))).filter((chunk) => !files.includes(chunk));
 }
 
 /**

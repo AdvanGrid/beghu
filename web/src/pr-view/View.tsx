@@ -25,25 +25,15 @@ import { touch, type Action } from "../keys";
 import { onAnalysis, onPull, onPush } from "../live";
 import { pages } from "../pages";
 import { lastRead } from "../pull/read";
-import { ChunkFailed } from "../router";
 import { colors, fonts } from "../tokens.stylex";
 import { onTab, tabOf, VIEW_TABS, type Tab } from "../viewUrl";
-import { ChunkFailure, names, nextStep, PhoneStub, prHref, type Back } from "./common";
+import { chunk, ChunkFailure, names, nextStep, PhoneStub, prHref, type Back } from "./common";
 import type { Nav } from "./nav";
 
-const explorers = () =>
-  import("./Explorers").catch((e: unknown) => {
-    throw new ChunkFailed(`can't load the canvas: ${String(e)}`);
-  });
+const explorers = chunk("the canvas", () => import("./Explorers"));
 const Explorers = lazy(explorers, { export: "Explorers" });
 const Analysed = lazy(explorers, { export: "Analysed" });
-const Files = lazy(
-  () =>
-    import("./files/Files").catch((e: unknown) => {
-      throw new ChunkFailed(`can't load Files: ${String(e)}`);
-    }),
-  { export: "Files" },
-);
+const Files = lazy(chunk("Files", () => import("./files/Files")), { export: "Files" });
 
 /** The PR's detail, as the panel reads it: by id once the tab knows it, else by where it is. */
 function readDetail(where: string): Promise<IssueDetail> {

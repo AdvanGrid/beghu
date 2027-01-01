@@ -120,6 +120,7 @@ export function preloadView(a: At, intent: "initial" | "native" | "navigate" | "
     void quiet(import("./pr-view/files/Files"));
   } else {
     void quiet(import("./pr-view/Explorers"));
+    if (tabOf(search) === "canvas") void quiet(import("./pr-view/canvas/Canvas"));
     reads.graph = quiet(getGraph(where));
   }
   if (intent !== "preload") handoff = reads;

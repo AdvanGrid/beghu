@@ -34,8 +34,9 @@ function preloads(url: string): string {
   // A PR view (`/acme/web/pull/7/view`): no list or filter bar, so their reads aren't preloaded;
   // the PR's detail and what its tab draws are, with the code of the view and of the tab.
   if (/^\/[^/]+\/[^/]+\/pull\/[^/]+\/view$/.test(path)) {
-    const files = tabOf(q) === "files";
-    const code = ["View", files ? "files/Files" : "Explorers"].map((m) => `<link rel="modulepreload" crossorigin href="/src/pr-view/${m}.tsx">`).join("");
+    const tab = tabOf(q);
+    const files = tab === "files";
+    const code = ["View", ...(files ? ["files/Files"] : tab === "canvas" ? ["Explorers", "canvas/Canvas"] : ["Explorers"])].map((m) => `<link rel="modulepreload" crossorigin href="/src/pr-view/${m}.tsx">`).join("");
     const view = /^\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/(\d+)\/view$/.exec(path);
     const number = view ? BigInt(view[3]!) : undefined;
     if (!view || number! > 2n ** 63n - 1n) return fetches(["/api/me"]) + code;
@@ -255,10 +256,13 @@ function moduleList(): Plugin {
 const firstLoad = firstLoadInEntry();
 
 /**
- * The code of the PR view's three tabs that draw the analysis (src/pr-view/Explorers.tsx) in one
- * chunk: all it imports statically but what the view's shell or the PR panel has too. Left alone,
- * Rolldown takes out of it what its own lazy chunks share with each other, in more files that
- * compress worse and are never loaded without it.
+ * What the PR view's tabs that draw the analysis share, in one chunk: src/pr-view/Explorers.tsx,
+ * with all it imports statically but what the view's shell or the PR panel has too, and what the
+ * canvas and Path both draw with. Each tab's own (canvas/Canvas.tsx, path/Path.tsx,
+ * order/Order.tsx) is a chunk beside it. Left alone, Rolldown takes out of it what those share
+ * with each other, in more files that compress worse and are never loaded without it. It holds
+ * Explorers.tsx itself, so Vite's manifest has no entry of that name: what reads the manifest
+ * (crates/server/src/shell.rs, the perf harness) finds it as what the canvas's chunk imports.
  */
 function explorersInOne(): { plugin: Plugin; test: (id: string) => boolean } {
   const own = new Set<string>();
@@ -283,9 +287,9 @@ function explorersInOne(): { plugin: Plugin; test: (id: string) => boolean } {
         };
         const others = ["/src/pr-view/View.tsx", "/src/Pull.tsx"].map(reached);
         own.clear();
-        // Not the module itself: it's what the view imports, and stays an entry of its own.
-        const [entry, ...rest] = reached("/src/pr-view/Explorers.tsx");
-        for (const id of rest) if (id !== entry && !others.some((o) => o.has(id))) own.add(id);
+        const path = reached("/src/pr-view/path/Path.tsx");
+        const both = [...reached("/src/pr-view/canvas/Canvas.tsx")].filter((id) => path.has(id));
+        for (const id of [...reached("/src/pr-view/Explorers.tsx"), ...both]) if (!others.some((o) => o.has(id))) own.add(id);
       },
     },
   };
@@ -327,6 +331,6 @@ export default defineConfig({
     // Every target supports <link rel="modulepreload">: no polyfill in first-load JS.
     modulePreload: { polyfill: false },
     manifest: true,
-    rolldownOptions: { output: { postBanner: banner, codeSplitting: { groups: [{ name: "index", test: firstLoad.test }, HLJS_CORE, { name: "canvas", test: explorers.test, includeDependenciesRecursively: false }] } } },
+    rolldownOptions: { output: { postBanner: banner, codeSplitting: { groups: [{ name: "index", test: firstLoad.test }, HLJS_CORE, { name: "explorers", test: explorers.test, includeDependenciesRecursively: false }] } } },
   },
 });

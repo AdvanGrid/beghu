@@ -28,11 +28,10 @@
 import * as stylex from "@stylexjs/stylex";
 import { createMemo, createSignal, Errored, For, lazy, Loading, Show, type Element } from "solid-js";
 import type { Conflict, Edge, Node, Purpose, Rule, Walk } from "../bindings/analysis";
-import { ChunkFailed } from "../router";
 import { colors } from "../tokens.stylex";
 import { useLight } from "./canvas/store";
 import { ClaimList, SourceBox } from "./claims";
-import { ChunkFailure } from "./common";
+import { chunk, ChunkFailure } from "./common";
 import type { Model } from "./model";
 import { line, part, useNav } from "./nav";
 import { issueLabel, lineWalk, partWalk, purposesOf, sourcesOf, type Purposes, type Role, type Walked } from "./purposes";
@@ -42,13 +41,7 @@ import { PanelTabs, type PanelTab } from "./PanelTabs";
 import { Cue, Mark, Pick, Reveal, Ticks, ui } from "./ui";
 
 /** The conflicts' cards (Conflicts.tsx): their own chunk, loaded with the first of them shown. */
-const ConflictCards = lazy(
-  () =>
-    import("./Conflicts").catch((e: unknown) => {
-      throw new ChunkFailed(`can't load the conflicts: ${String(e)}`);
-    }),
-  { export: "Conflicts" },
-);
+const ConflictCards = lazy(chunk("the conflicts", () => import("./Conflicts")), { export: "Conflicts" });
 
 function Conflicts(props: { list: readonly Conflict[]; heading?: boolean }) {
   return (

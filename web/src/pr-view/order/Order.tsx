@@ -2,7 +2,7 @@
 // Canvas tab under the canvas's toolbar; since #219 §5 a tab of its own, Order (`tab=order`), with
 // only its own bar above it; on a phone the map's "Order of actions" (the drawer's Map switch)
 // draws it in the map's place. Its own chunk, loaded the first time it's shown
-// (canvas/Canvas.tsx `OrderTab`), and mounted only while it's shown (its keys are the canvas's
+// (canvas/OrderTab.tsx), and mounted only while it's shown (its keys are the canvas's
 // area's, so the canvas's drawing isn't mounted under it, and the two never both take a key).
 //
 // - **The bar:** the scenario picker (each by its title, with its trigger; `scenario` in the
@@ -69,7 +69,7 @@ import { chaptersOf, CHAR, DOWN, ACROSS, LINE, placeOf, sequence, type Row, type
 import type { scenarioOf, scenarioWhen, stepWhen } from "./state";
 
 /**
- * What the lens takes from the view's chunk, handed over by the canvas (canvas/Canvas.tsx). Its
+ * What the lens takes from the view's chunk, handed over by canvas/OrderTab.tsx. Its
  * chunk imports nothing of the view's: any import back into it makes Rolldown wrap the view's
  * exports in a namespace object, whose helper it keeps in highlight.js's chunk, which the view
  * would then load on every open (8 KB of `browser.pr-view.kb`).

@@ -1,7 +1,7 @@
 // The Canvas, Path and Order tabs of the PR view (View.tsx), with what they share: the analysis's
-// graph and its failures, the crumb, the panel, and the state in the URL. Their own chunk, loaded
-// the first time one of them is on; from then on it stays mounted, hidden while Files is on, so
-// the canvas comes back as it was.
+// graph and its failures, the crumb, the panel, and the state in the URL. A chunk loaded the first
+// time one of them is on; from then on it stays mounted, hidden while Files is on, so the canvas
+// comes back as it was.
 //
 // - The graph failing: a boundary of their own replaces the canvas and the panel with the error and
 //   Retry; the top bar and Files stay. No analysis (`NoAnalysis`): a centred empty state with
@@ -14,8 +14,8 @@
 //   as the issue panel is. The canvas's state (its opens and folds, the drawing) belongs to the
 //   body, so the panel reads the same drawing (canvas/store.ts).
 // - Canvas, Path (#184) and Order (#219 §5, the order of actions, once a lens): a switch between
-//   them is a history entry, and the panel never changes on one. Path and Order are chunks of their
-//   own, loaded the first time their tab is on. Canvas and Path stay mounted once shown, hidden
+//   them is a history entry, and the panel never changes on one. Each is a chunk of its
+//   own, loaded the first time its tab is on. Canvas and Path stay mounted once shown, hidden
 //   while another is on, so the canvas keeps its pan and zoom and Path its ✓ marks; Order is
 //   mounted only while it's on, and the canvas's drawing isn't under it (they share the canvas's
 //   keys: canvas/Canvas.tsx), each one's working state in the canvas's store. A step picked from
@@ -51,13 +51,12 @@ import { useLocation, useNavigate } from "@solidjs/router";
 import type { IssueDetail } from "../api";
 import type { Graph } from "../analysis";
 import { onAnalysis } from "../live";
-import { ChunkFailed } from "../router";
 import { colors, fonts, media } from "../tokens.stylex";
 import { Analysed } from "./Analysed";
-import { Canvas, OrderTab } from "./canvas/Canvas";
+import { OrderTab } from "./canvas/OrderTab";
 import { CanvasContext, createCanvasStore, type Snapshot } from "./canvas/store";
 import { ClaimsProvider, createClaims } from "./claims";
-import { ChunkFailure, names, nextStep, PhoneStub, type Back } from "./common";
+import { chunk, ChunkFailure, names, nextStep, PhoneStub, type Back } from "./common";
 import { CrumbRow } from "./Crumb";
 import { forward, forwardScope } from "./forward";
 import { outsideBoxFacet } from "./layout/graph";
@@ -70,13 +69,7 @@ import { parseState, sameScope, sameSel, scopeString, selString, writeState, typ
 export { Analysed };
 
 /** The phone's view (#186): its own chunk, loaded on a page. */
-const Phone = lazy(
-  () =>
-    import("./phone/Phone").catch((e: unknown) => {
-      throw new ChunkFailed(`can't load the phone's view: ${String(e)}`);
-    }),
-  { export: "Phone" },
-);
+const Phone = lazy(chunk("the phone's view", () => import("./phone/Phone")), { export: "Phone" });
 
 /**
  * The phone's steps (#186): each a browser history entry (nav.ts `entry`), keeping what the canvas
@@ -100,23 +93,14 @@ interface Kept {
   map?: unknown;
 }
 
+/** The canvas's drawing: its own chunk, loaded the first time its tab is on. */
+const Canvas = lazy(chunk("the canvas", () => import("./canvas/Canvas")), { export: "Canvas" });
+
 /** Path (#184): its own chunk, loaded the first time its tab is on. */
-const Path = lazy(
-  () =>
-    import("./path/Path").catch((e: unknown) => {
-      throw new ChunkFailed(`can't load Path: ${String(e)}`);
-    }),
-  { export: "Path" },
-);
+const Path = lazy(chunk("Path", () => import("./path/Path")), { export: "Path" });
 
 /** What shows in their place when the graph didn't load, no analysis yet included: its own chunk, as most opens never need it. */
-const GraphFailure = lazy(
-  () =>
-    import("./NoGraph").catch((e: unknown) => {
-      throw new ChunkFailed(`can't load the PR view's failures: ${String(e)}`);
-    }),
-  { export: "GraphFailure" },
-);
+const GraphFailure = lazy(chunk("the PR view's failures", () => import("./NoGraph")), { export: "GraphFailure" });
 
 /** What the shell gives them: its reads of the graph and the PR, and what it hears back. */
 export interface ExplorersProps {
@@ -304,6 +288,8 @@ function Body(props: ExplorersProps) {
     },
   );
 
+  /** The canvas's tab has been on: it stays mounted (hidden under Path), keeping its pan and zoom. */
+  const canvasShown = createMemo((was?: boolean) => was || on() === "canvas");
   /** Path's tab has been on: it stays mounted (hidden under the canvas), keeping its ✓ marks. */
   const [pathShown, setPathShown] = createSignal(false);
 
@@ -567,7 +553,13 @@ function Body(props: ExplorersProps) {
           </Show>
           <Show when={!props.phone()}>
           <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-canvas" aria-labelledby="pr-view-tab-canvas" hidden={on() !== "canvas"}>
-            <Canvas shown={() => st().tab === "canvas"} />
+            <Show when={canvasShown()}>
+              <Errored fallback={(err, reset) => <ChunkFailure what="the canvas" perf="canvas-failed" error={err()} reset={reset} />}>
+                <Loading fallback={<div {...stylex.attrs(s.loading)} aria-busy="true" data-perf="canvas-loading" />}>
+                  <Canvas shown={() => st().tab === "canvas"} />
+                </Loading>
+              </Errored>
+            </Show>
           </div>
           {/* Always there for its tab's `aria-controls`; Order itself only while its tab is on. */}
           <div {...stylex.attrs(s.canvasSlot)} role="tabpanel" id="pr-view-panel-order" aria-labelledby="pr-view-tab-order" hidden={on() !== "order"} data-perf="order-slot">

@@ -49,21 +49,29 @@ export function PhoneStub(props: { where: string }) {
   );
 }
 
+/** Imports a chunk of the view's: one that doesn't load is a `ChunkFailed`, naming `what`. */
+export const chunk =
+  <T,>(what: string, load: () => Promise<T>) =>
+  (): Promise<T> =>
+    load().catch((e: unknown) => {
+      throw new ChunkFailed(`can't load ${what}: ${String(e)}`);
+    });
+
 /**
  * A chunk of the view's (Path's, the phone's) didn't load: the URL reloads once (a deploy that
  * replaced the build is the usual cause), then it says so, with Retry.
  */
 export function ChunkFailure(props: { what: string; perf: string; error: unknown; reset: () => void }) {
   const location = useLocation();
-  const chunk = untrack(() => props.error instanceof ChunkFailed);
-  const reloading = chunk && reloadOnce(location.pathname + location.search + location.hash);
+  const lost = untrack(() => props.error instanceof ChunkFailed);
+  const reloading = lost && reloadOnce(location.pathname + location.search + location.hash);
   return (
     <Failure error={props.error}>
       <Show when={!reloading}>
         <div {...stylex.attrs(s.failed)} role="alert" data-perf={props.perf}>
           <p {...stylex.attrs(s.p)}>
             Couldn't load {props.what}
-            {chunk ? "; beghu may have been updated" : ""} ·{" "}
+            {lost ? "; beghu may have been updated" : ""} ·{" "}
             <button type="button" {...stylex.attrs(s.retry)} onClick={() => props.reset()}>
               Retry
             </button>

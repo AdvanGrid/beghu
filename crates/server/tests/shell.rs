@@ -11,7 +11,8 @@
 mod common;
 
 use common::{
-    Browser, EXPLORERS_CHUNK, FILES_CHUNK, PANEL_CHUNK, SHARED_CHUNK, TREE_CHUNK, VIEW_CHUNK, start,
+    Browser, CANVAS_CHUNK, EXPLORERS_CHUNK, FILES_CHUNK, PANEL_CHUNK, SHARED_CHUNK, TREE_CHUNK,
+    VIEW_CHUNK, start,
 };
 
 #[tokio::test(flavor = "multi_thread")]
@@ -264,13 +265,16 @@ async fn a_pr_view_url_preloads_the_pr_and_its_tabs_read_and_chunks_and_no_list(
     let preload =
         |href: &str| format!(r#"<link rel="preload" href="{href}" as="fetch" crossorigin>"#);
     let module = |chunk: &str| format!(r#"<link rel="modulepreload" crossorigin href="/{chunk}">"#);
-    let analysis = (EXPLORERS_CHUNK, "/api/acme/web/pulls/12/analysis");
-    let files = (FILES_CHUNK, "/api/acme/web/pulls/12/opening");
+    let graph = "/api/acme/web/pulls/12/analysis";
+    let canvas = (&[CANVAS_CHUNK, EXPLORERS_CHUNK][..], graph);
+    // What Path and Order share with the canvas, and none of its drawing.
+    let shared = (&[EXPLORERS_CHUNK][..], graph);
+    let files = (&[FILES_CHUNK][..], "/api/acme/web/pulls/12/opening");
     let one = (
-        FILES_CHUNK,
+        &[FILES_CHUNK][..],
         "/api/acme/web/pulls/12/opening?file=src/a%20b.rs",
     );
-    for (url, (chunk, read)) in [
+    for (url, (chunks, read)) in [
         ("/acme/web/pull/12/view", files),
         ("/acme/web/pull/012/view?tab=files", files),
         // The file as the URL has it.
@@ -278,11 +282,13 @@ async fn a_pr_view_url_preloads_the_pr_and_its_tabs_read_and_chunks_and_no_list(
             "/acme/web/pull/12/view?tab=files&file=src/a%20b.rs&line=R3&sel=part:api",
             one,
         ),
-        ("/acme/web/pull/12/view?tab=canvas", analysis),
-        ("/acme/web/pull/12/view?tab=order", analysis),
+        ("/acme/web/pull/12/view?tab=canvas", canvas),
+        ("/acme/web/pull/12/view?tab=path&sel=part:api", shared),
+        ("/acme/web/pull/12/view?tab=order", shared),
         // Links from before Files was there.
-        ("/acme/web/pull/12/view?sel=part:api&lens=data", analysis),
-        ("/acme/web/pull/12/view?at=part:api", analysis),
+        ("/acme/web/pull/12/view?sel=part:api&lens=data", canvas),
+        ("/acme/web/pull/12/view?lens=order&scenario=s1", shared),
+        ("/acme/web/pull/12/view?at=part:api", canvas),
     ] {
         let page = html(url).await;
         for tag in [
@@ -290,15 +296,25 @@ async fn a_pr_view_url_preloads_the_pr_and_its_tabs_read_and_chunks_and_no_list(
             preload("/api/at/acme/web/12"),
             preload(read),
             module(VIEW_CHUNK),
-            module(chunk),
             module(SHARED_CHUNK),
-        ] {
+        ]
+        .into_iter()
+        .chain(chunks.iter().map(|c| module(c)))
+        {
             assert_eq!(page.matches(&tag).count(), 1, "{url}: {tag} in {page}");
         }
+        for chunk in [FILES_CHUNK, CANVAS_CHUNK, EXPLORERS_CHUNK] {
+            assert_eq!(
+                page.contains(chunk),
+                chunks.contains(&chunk),
+                "{url}: {chunk}"
+            );
+        }
         assert!(page.contains(r#"<meta name="beghu-build""#), "{url}");
-        let (other, unread) = match chunk {
-            FILES_CHUNK => (EXPLORERS_CHUNK, "/analysis"),
-            _ => (FILES_CHUNK, "/opening"),
+        let unread = if read == graph {
+            "/opening"
+        } else {
+            "/analysis"
         };
         for absent in [
             "/api/issues",
@@ -306,7 +322,6 @@ async fn a_pr_view_url_preloads_the_pr_and_its_tabs_read_and_chunks_and_no_list(
             "/api/tree",
             PANEL_CHUNK,
             "assets/index-test.js",
-            other,
             unread,
         ] {
             assert!(!page.contains(absent), "{url}: {absent} in {page}");
