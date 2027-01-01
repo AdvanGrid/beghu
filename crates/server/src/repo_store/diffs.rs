@@ -7,8 +7,9 @@
 //! the file is being stored. It gets five attempts, as every read does, and the accounts with the PR
 //! selected see the waits (`fetch`, with the file's path).
 //!
-//! Working one out takes a processor and up to about 150 MB, so few are at once: [`AHEAD`] of those
-//! nobody waits for yet, and [`READERS`] of the others beside them.
+//! Working one out takes a processor, so few are at once: [`AHEAD`] of those nobody waits for yet, and
+//! [`READERS`] of the others beside them. It takes memory by the file's lines, up to about 150 MB, so
+//! the largest wait for each other ([`ROOM`]).
 
 use super::code::{self, Failed, Job, Priority, blocking};
 use super::read::Target;
@@ -21,10 +22,13 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, ErrorKind, Read as _};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Semaphore, SemaphorePermit, watch};
 
 const AHEAD: usize = 2;
 const READERS: usize = 4;
+/// The memory one may take, in KB: the largest there is. Those nobody waits for share it once, and the
+/// others twice.
+const ROOM: u32 = ((diff::MOST_LINES * diff::LINE_BYTES) >> 10) as u32;
 /// How many files' diffs are worked out and stored together.
 const BATCH: usize = 50;
 
@@ -163,7 +167,7 @@ pub(super) async fn ahead(app: &App, job: &Job, pairs: Vec<Pair>) -> Result<(), 
     make(app, job, pairs, &app.repo_store().diffs.ahead).await
 }
 
-async fn make(app: &App, job: &Job, pairs: Vec<Pair>, turns: &Semaphore) -> Result<(), Failed> {
+async fn make(app: &App, job: &Job, pairs: Vec<Pair>, turns: &Turns) -> Result<(), Failed> {
     let stores = &app.repo_store().stores;
     let repo = job.target.repo;
     for some in pairs.chunks(BATCH) {
@@ -186,7 +190,10 @@ async fn make(app: &App, job: &Job, pairs: Vec<Pair>, turns: &Semaphore) -> Resu
         if found.is_empty() {
             continue;
         }
-        let _turn = turns.acquire().await.expect("never closed");
+        // One after the other, so as much as the largest of them.
+        let bytes = |(old, new): &Files| [old, new].into_iter().flatten().map(|f| f.size).sum();
+        let most = found.iter().map(|(_, files)| bytes(files)).max();
+        let _turn = turns.take(most.unwrap_or(0)).await;
         let worked = blocking(move || {
             let open = |f: &Option<File>| match f {
                 Some(f) => f.open(),
@@ -220,9 +227,34 @@ pub(super) enum Came {
     Not(String),
 }
 
+/// Whose turn it is to work a diff out.
+struct Turns {
+    places: Semaphore,
+    room: Semaphore,
+}
+
+impl Turns {
+    fn new(places: usize, rooms: usize) -> Turns {
+        Turns {
+            places: Semaphore::new(places),
+            room: Semaphore::new(rooms * ROOM as usize),
+        }
+    }
+
+    /// Waits for a place, and for the memory two files of `bytes` bytes may take: no more lines than
+    /// those.
+    async fn take(&self, bytes: i64) -> [SemaphorePermit<'_>; 2] {
+        let most = bytes.max(0) as usize * diff::LINE_BYTES;
+        let room = u32::try_from(most >> 10).unwrap_or(ROOM).min(ROOM);
+        let room = self.room.acquire_many(room).await;
+        let place = self.places.acquire().await;
+        [room, place].map(|p| p.expect("never closed"))
+    }
+}
+
 pub(super) struct Diffs {
-    ahead: Semaphore,
-    readers: Semaphore,
+    ahead: Turns,
+    readers: Turns,
     coming: Mutex<HashMap<(i64, Pair), Coming>>,
 }
 
@@ -231,8 +263,8 @@ type Coming = watch::Receiver<Option<Came>>;
 impl Default for Diffs {
     fn default() -> Diffs {
         Diffs {
-            ahead: Semaphore::new(AHEAD),
-            readers: Semaphore::new(READERS),
+            ahead: Turns::new(AHEAD, 1),
+            readers: Turns::new(READERS, 2),
             coming: Mutex::default(),
         }
     }
@@ -348,7 +380,8 @@ async fn one(app: &App, job: &Job, pair: Pair) -> Result<Came, Failed> {
         // Both are in one answer: the diff is worked out while they're put on the disk.
         match code::files_of(app, job, &missing, Priority::Reader).await {
             Ok((came, _room)) => {
-                let _turn = turns.acquire().await.expect("never closed");
+                let bytes = came.iter().map(|(_, f)| f.len() as i64).sum();
+                let _turn = turns.take(bytes).await;
                 let io = |e| Failed::Db(dbrt::Error::Io(e));
                 let came = Arc::new(came);
                 let files = came.clone();
