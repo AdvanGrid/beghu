@@ -12,7 +12,8 @@
 // `pullTab` is the tab a PR's panel shows, kept from PR to PR for the page's life.
 //
 // `fetchOf` is what beghu last said of a selected PR's read that GitHub is failing (a `fetch`
-// event, live.ts), until the PR's facts arrive (`pull`).
+// event, live.ts), until the PR's facts arrive (`pull`). A read beghu gave up on is said again
+// right after those.
 import { createSignal, untrack } from "solid-js";
 import { accountHeaders } from "./account";
 import { atOfPath, atString, type At } from "./at";
