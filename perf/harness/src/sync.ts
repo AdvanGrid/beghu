@@ -133,6 +133,9 @@ function once(p: Probe): Probe {
   return { ...p, sample: async () => (sample ??= await p.sample()) };
 }
 
+/** How long a file that had to come from GitHub took, less GitHub's time, and the git requests chained in it. */
+type Fetched = { ms: number; git: number; evidence: string };
+
 export async function syncProbes(stack: Stack): Promise<Probe[]> {
   const s = new Session(stack.url);
   await s.signIn("tomsj");
@@ -205,7 +208,7 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
    * chained in it. What Fake GitHub takes to make an answer is GitHub's too: half a second for 17.6 MB,
    * and as much again for a small one while it answers a sweep's GraphQL.
    */
-  const fetched = (path: string) =>
+  const fetched = (path: string): Promise<Fetched> =>
     atGitHubsPace(async () => {
       const before = await git(stack);
       const a = await s.get(path);
@@ -258,16 +261,26 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
       },
     },
     // Before anyone selects PR 191, which has beghu read all of it: its last files, one after another.
-    inFirstRound("sync.file", ["sync.file.ms", "sync.file.git"], async () => {
+    // Half of them without their colours (#263), half with (#264), as a page asks.
+    inFirstRound("sync.file", ["sync.file.ms", "sync.file.git", "sync.file-colours.ms"], async () => {
       const p = await pullFiles(s, REPO, LARGE);
       if (!p) throw new Error(`beghu serves no diffs of PR ${LARGE}`);
       const first = new Set<PullFile>(firstScreen(p));
-      const some = p.files.filter((f) => !first.has(f) && p.diff(f) !== undefined && linesOf(f) >= 50 && linesOf(f) <= 500).slice(-5);
-      const all = [];
-      for (const f of some) all.push(await fetched(p.diff(f)!));
+      const some = p.files.filter((f) => !first.has(f) && f.lang !== undefined && p.diff(f) !== undefined && linesOf(f) >= 50 && linesOf(f) <= 500).slice(-10);
+      const plain: Fetched[] = [];
+      const coloured: Fetched[] = [];
+      for (const [i, f] of some.entries()) {
+        const at = p.diff(f)!;
+        if (i % 2) plain.push(await fetched(at.replace(/\?lang=.*/, "")));
+        else coloured.push(await fetched(at));
+      }
       return {
-        values: { "sync.file.ms": median(all.map((x) => x.ms)), "sync.file.git": Math.max(...all.map((x) => x.git)) },
-        evidence: { "sync.file.ms": all.map((x) => x.evidence) },
+        values: {
+          "sync.file.ms": median(plain.map((x) => x.ms)),
+          "sync.file.git": Math.max(...[...plain, ...coloured].map((x) => x.git)),
+          "sync.file-colours.ms": median(coloured.map((x) => x.ms)),
+        },
+        evidence: { "sync.file.ms": plain.map((x) => x.evidence), "sync.file-colours.ms": coloured.map((x) => x.evidence) },
       };
     }),
     {

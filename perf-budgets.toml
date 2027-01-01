@@ -738,6 +738,12 @@ max = 3
 measured = 3
 reason = "The git requests chained in that push, 200 ms each at GitHub: what's new in the history, both sides' trees, and the first screen's files. One more is a round trip a reader waits for."
 
+[gates."sync.push-colours.ms"]
+max = 544
+measured = 473
+target = 1000
+reason = "The same push until its new first screen has its colours stored too, less the same 200 ms a git request (#264: GitHub's time and 1 s). Measured on the dev host at load: set it from CI's first run."
+
 [gates."sync.file.ms"]
 max = 4.6
 measured = 4.0
@@ -748,6 +754,12 @@ reason = "A file of 50 to 500 changed lines that beghu hasn't read, asked for by
 max = 1
 measured = 1
 reason = "The git requests chained in that: both of its blobs in one answer, exact."
+
+[gates."sync.file-colours.ms"]
+max = 15.5
+measured = 13.5
+target = 100
+reason = "The same for other such files of PR 191, asked for with their colours, as a page does: both sides parsed too. Measured on the dev host at load: set it from CI's first run."
 
 [gates."sync.file-huge.ms"]
 max = 215.3
@@ -773,22 +785,45 @@ target = 3
 reason = "GitHub requests for selecting a PR whose code is ready: the PR itself, to learn whether anything moved. #245 allows 3: later slices' reads use the rest."
 
 [gates."sync.disk.kb"]
-max = 36.2
-measured = 34.45
+max = 50.3
+measured = 47.89
 target = 150
-reason = "What a typical PR (7 files) kept whole takes in its repo's store: its files, commits and code (#245). The repo's history isn't counted. Up from 1.12 KB, before its code was kept (#262)."
+reason = "What a typical PR (7 files) kept whole takes in its repo's store: its files, commits, code and its code's kinds (#245). The repo's history isn't counted. Up from 34.45 KB, before the kinds were kept (#264)."
 
 [gates."sync.disk-large.kb"]
-max = 3306.4
-measured = 3148.88
+max = 4155.9
+measured = 3958.01
 target = 5120
-reason = "What PR 191 (332 files, 289 commits) kept whole takes in its repo's store: its files, commits and code (#245). The repo's history isn't counted. Up from 206.31 KB, before its code was kept (#262)."
+reason = "What PR 191 (332 files, 289 commits) kept whole takes in its repo's store: its files, commits, code and its code's kinds (#245). The repo's history isn't counted. Up from 3148.88 KB, before the kinds were kept (#264), which the target had room for."
 
 [gates."sync.memory.mb"]
-max = 44.4
-measured = 31.1
+max = 68.5
+measured = 59.53
 target = 512
-reason = "beghu's memory at its most (Linux's VmHWM) while pushes to the typical PR and to PR 191 are read, and both are selected and so kept whole, above what it was before the first, with no other user."
+reason = "beghu's memory at its most (Linux's VmHWM) while pushes to the typical PR and to PR 191 are read, and both are selected and so kept whole, above what it was before the first, with no other user. Up from 31.1 MB, before their code was parsed for its kinds (#264). Measured on the dev host at load: set it from CI's first run."
+
+[gates."sync.colour-largest.mb"]
+max = 336.2
+measured = 292.33
+target = 512
+reason = "beghu's memory at its most while both sides of a 4 MB SQL file, the largest it parses, are parsed for 2 s each, above what it was just before (#264). Measured on the dev host at load: set it from CI's first run."
+
+[gates."sync.colour-mb.ms"]
+max = 669.1
+measured = 581.79
+report_only = true
+reason = "How long a MB of code takes to colour: the two sides of a 1.2 MB JSON file, from the request to its coloured answer. #264 asks for the number, with no limit. Measured on the dev host at load: set it from CI's first run."
+
+[gates."sync.others-colours.p95.ms"]
+max = 60
+measured = 219.9
+target = 60
+reason = "P95 of the same 20 users' requests while PR 191 is pushed to, all of its files new each time, and coloured (#264). The dev host measured 220 at load, and 139 for the gate below, which is 27 on CI; alone at the 1k scale, 23 to 42. Set it from CI's first run."
+
+[gates."sync.others-colours.errors"]
+max = 0
+measured = 0
+reason = "Requests that failed for the 20 users while PR 191 was coloured: none."
 
 [gates."sync.others.p95.ms"]
 max = 31.1
