@@ -210,7 +210,7 @@ async fn files_the_parser_gives_up_on_hold_nobody_else_up() {
             let sides = q::sides(c, MANY_SLOW)?;
             let mut slow = 0;
             for sha in sides.iter().filter_map(|f| f.new_sha.as_ref()) {
-                slow += usize::from(q::kinds(c, sha, "typescript")?.is_some_and(|k| k.plain == 2));
+                slow += usize::from(q::kinds(c, sha, "typescript")?.is_some_and(|k| k.plain == 1));
             }
             Ok(slow)
         });
@@ -270,6 +270,8 @@ async fn kinds_are_ready_before_anyone_asks_and_made_again_for_another_version()
         .unwrap();
     let lang = &lang[..];
     let sha: Sha = l.pair(path).1.parse::<git_fetch::Oid>().unwrap().0;
+    // Whether it's on the PR's first screen or not.
+    assert_eq!(select(&s, &b, &l.pr).await, 204);
     let stores = stores(&s);
     let row = async || {
         let lang = lang.to_owned();

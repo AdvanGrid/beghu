@@ -1,7 +1,8 @@
 //! What each piece of PRs' files is, and where their functions are (`crates/code-kinds`): worked out
 //! once per blob and language, as soon as a file is here, and stored beside it for every account that
 //! syncs the repo. What an older beghu worked out is worked out again when its file is next opened. A
-//! file that's too large, or takes too long, is stored as plain, so it isn't tried twice.
+//! file that takes too long is stored as plain, so it isn't tried twice; one that's too large never
+//! gets here.
 //!
 //! The files are anyone's, and one of 100 KB can take all of its [`TIME`]. So a few threads do all of
 //! it ([`THREADS`]), each with the stack the parser needs; what's read ahead gets [`AHEAD`] of them and
@@ -97,9 +98,8 @@ impl Row {
             Kinds::Marked(marks) => (0, marks),
             Kinds::Plain(why) => {
                 let why = match why {
-                    Plain::TooLarge => 1,
-                    Plain::TooSlow => 2,
-                    Plain::Failed => 3,
+                    Plain::TooSlow => 1,
+                    Plain::Failed | Plain::TooLarge => 2,
                 };
                 (why, &Marks::default())
             }
@@ -121,12 +121,16 @@ impl Row {
                         .ok_or_else(|| io::Error::other("stored definitions that aren't any"))?,
                 }));
             }
-            1 => Plain::TooLarge,
-            2 => Plain::TooSlow,
+            1 => Plain::TooSlow,
             _ => Plain::Failed,
         };
         Ok(Kinds::Plain(plain))
     }
+}
+
+/// Whether a file of `size` bytes is past the limit, and so stays plain: nothing is stored to say so.
+pub(super) fn too_large(size: i64) -> bool {
+    size > MOST_BYTES as i64
 }
 
 /// What the store has of the blob's kinds, if it's of this version.
@@ -175,8 +179,7 @@ impl Work {
         Running {
             pull: (self.key.0, self.job.target.number),
             ahead: !self.reader,
-            // One that's too large isn't read at all.
-            large: (LARGE + 1..=MOST_BYTES as i64).contains(&self.size),
+            large: self.size > LARGE,
         }
     }
 }
@@ -339,9 +342,6 @@ fn work_out(
         (None, Some(file)) => file,
         (None, None) => return Err(None),
     };
-    if file.size > MOST_BYTES as i64 {
-        return found(Kinds::Plain(Plain::TooLarge));
-    }
     let mut bytes = Vec::with_capacity(file.size.max(0) as usize);
     match file.open().and_then(|mut f| f.read_to_end(&mut bytes)) {
         Ok(_) => found(marked(lang, &bytes)),
@@ -431,7 +431,7 @@ pub(super) async fn ahead(
         let mut missing = Vec::new();
         for (sha, lang) in wants {
             let held = q::kinds_of(c, &sha, lang.name())?;
-            if let Some(f) = held.filter(|f| f.version != Some(VERSION)) {
+            if let Some(f) = held.filter(|f| f.version != Some(VERSION) && !too_large(f.size)) {
                 missing.push((sha, lang, f.size));
             }
         }
@@ -467,7 +467,7 @@ pub(super) fn in_hand(
     let (gate, opens) = watch::channel(false);
     let work = |(sha, lang)| {
         let (_, bytes) = files.iter().find(|f| f.0 == sha)?;
-        Some(Work {
+        (!too_large(bytes.len() as i64)).then(|| Work {
             key: (job.target.repo, sha, lang),
             job: job.clone(),
             size: bytes.len() as i64,
@@ -482,7 +482,7 @@ pub(super) fn in_hand(
 /// The kinds of blobs, each `None` if beghu couldn't read the file.
 type Came = Vec<Option<Arc<Kinds>>>;
 
-/// Waits for the kinds of `files`, blobs the store holds, each with its size; no longer than `until`:
+/// Waits for the kinds of `files`, blobs the store holds, each with its size, none too large; no longer than `until`:
 /// `None` then, and they're ready later.
 pub(super) async fn wait(
     app: &App,

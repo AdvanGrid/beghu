@@ -268,6 +268,8 @@ struct Here {
     new: Option<File>,
     /// Each side's kinds as the store has them, if it does; `Some(None)` for a side that has none.
     kinds: [Option<Option<kinds::Row>>; 2],
+    /// A side is too large to have any, so the file is plain.
+    too_large: bool,
 }
 
 /// What's drawn with them: each side's kinds, if it has any.
@@ -296,8 +298,13 @@ impl Here {
             }
             _ => Ok(Some(None)),
         };
+        let too_large = |lang: Option<Lang>, file: &Option<File>| {
+            lang.is_some() && file.as_ref().is_some_and(|f| kinds::too_large(f.size))
+        };
+        let too_large = too_large(langs.old, &old) || too_large(langs.new, &new);
         Ok(Some(Here {
             what,
+            too_large: too_large && what == What::Lines,
             changes: d.changes,
             kinds: [kinds(pair.old, langs.old)?, kinds(pair.new, langs.new)?],
             old,
@@ -305,9 +312,13 @@ impl Here {
         }))
     }
 
-    /// The kinds that are stored, if all are.
+    /// The kinds that are stored, if all are, or why the file is plain.
     fn coloured(&self) -> io::Result<Option<Coloured>> {
         let mut out: Coloured = [None, None];
+        if self.too_large {
+            out[1] = Some(Arc::new(Kinds::Plain(Plain::TooLarge)));
+            return Ok(Some(out));
+        }
         for (kinds, out) in self.kinds.iter().zip(&mut out) {
             match kinds {
                 Some(Some(row)) => *out = Some(Arc::new(row.open()?)),
@@ -837,7 +848,7 @@ pub async fn lines(
     let repo = readable(&app, &s, &owner, &name).await?;
     let (file, stored) = file(&app, &s, (&repo, number), (blob, lang)).await?;
     let came = match lang {
-        Some(lang) if stored.is_none() => {
+        Some(lang) if stored.is_none() && !kinds::too_large(file.size) => {
             let t = target(&app, &s, &repo, number).await?;
             let wants = vec![(blob, lang, file.size)];
             let came = kinds::wait(&app, &Job::of(&app, t, 0, true), wants, None).await;
