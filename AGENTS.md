@@ -152,7 +152,11 @@ CI runs all of these; run them before you commit:
   tests (`crates/diff/src/tests.rs`), which check that every diff turns the old file into the new
   one, that its first step is what GitHub shows of real files (`crates/diff/tests/github.json`,
   recorded by `record-github.mjs`), that the changes its design was judged by keep their cuts, and
-  that no file costs more than its bound (no HTTP answer shows that a diff is right), the
+  that no file costs more than its bound (no HTTP answer shows that a diff is right), the kinds' own
+  tests (`crates/code-kinds/tests/`), which hold each language's sample to its committed kinds and
+  definitions, and have files made to hurt the parser end in their time (no HTTP answer shows that a
+  query is right, or which limit a file ran into), and the one write a server test makes to a store
+  (`crates/server/tests/kinds.rs`), a row as an older version would have left it, the
   web's highlight.js output reader under hostile input (`web/src/md/hljs.test.ts`), which only
   ever sees highlight.js's own escaped output through the app, and its `splitLines`, which cuts
   that output into a snippet's numbered lines (a multi-line string, comment or template literal
@@ -187,6 +191,18 @@ CI runs all of these; run them before you commit:
   stores are synced from a new fixture once, through the real server, and kept in `perf/data/`.
 - **Only `repo_store` reads a repo store**, through the function that checks the account's access
   first (`RepoStore::read`): the store is shared by accounts that may see different repos.
+- **Code's kinds come from `crates/code-kinds`**: which pieces of a file are keywords, strings and so
+  on, and where its functions are, from a parse by Mesquite (tree-sitter in safe Rust: no C, no build
+  scripts). It has no I/O, and runs on threads with its `STACK` and nowhere else
+  (`crates/server/src/repo_store/kinds.rs`). To add a language: its `mesquite_*` crate in the crate's
+  `Cargo.toml`, pinned like the others, with an exemption in `supply-chain/config.toml`; its line and
+  its file names in `src/languages.rs`; a query, `queries/<name>.scm`, started from its grammar's own
+  MIT `highlights.scm` (never Helix's, which are MPL-2.0), that also captures its definitions; and a
+  sample, `samples/sample.<ext>`, whose expected kinds `UPDATE_SAMPLES=1 cargo test -p code-kinds`
+  writes beside it, for you to read through. `cargo run -p code-kinds --example show -- --tree <file>`
+  shows what the parser and the query make of a file. Fixture PR #9109 (`perf/fixture/src/colours.rs`)
+  changes every sample. After any change to what a file's kinds come out as, raise `VERSION`: stored
+  kinds of another version are worked out again when they're next needed.
 - **Fake GitHub models GitHub, it doesn't invent.** Response shapes follow GitHub's; when the fake
   learns an endpoint, match GitHub's documented or recorded shape and status codes.
   Exception: `crates/fake-github/src/web_hosts.rs` (`/ext/…`) stands in for the arbitrary web
