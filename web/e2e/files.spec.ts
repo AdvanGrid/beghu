@@ -299,6 +299,73 @@ test("links from before Files open the canvas; a tab is an entry of its own, and
   await expect(by(page, "tab-canvas")).toHaveAttribute("aria-selected", "true");
 });
 
+test("Canvas, Path and Order are where the reader left them when Files was on in between", async ({ page }) => {
+  const canvas = by(page, "canvas-viewport");
+  /** Where a part of the drawing is, in whole pixels, once it has stopped moving. */
+  const placeOf = async (item: string) => {
+    const el = canvas.locator(`[data-item="${item}"]`);
+    let was = "";
+    const now = async () => {
+      const b = (await el.boundingBox())!;
+      return JSON.stringify({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width) });
+    };
+    await expect.poll(async () => was === (was = await now())).toBe(true);
+    return JSON.parse(was) as { x: number; y: number; width: number };
+  };
+  const pan = async (x: number, y: number) => {
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(x, y);
+    await page.mouse.move(2, 2);
+  };
+  const thereAndBack = async (key: string) => {
+    await page.keyboard.press("1");
+    await expect(open(page)).toBeVisible(SHOWS);
+    await page.keyboard.press(key);
+    await expect(open(page)).toBeHidden();
+  };
+
+  await page.goto(`/${REPO}/pull/191/view?tab=canvas`);
+  await expect(canvas).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+  const start = await placeOf("column:changed");
+  await pan(300, 80);
+  await expect.poll(async () => (await placeOf("column:changed")).x).toBeLessThan(start.x - 200);
+  const panned = await placeOf("column:changed");
+  await thereAndBack("2");
+  await expect(canvas).toBeVisible();
+  expect(await placeOf("column:changed")).toEqual(panned);
+  // With a part selected and panned half out of sight: not brought back into it either.
+  await canvas.locator('[data-perf="block"][data-id="crates-server.src"]').click();
+  await expect.poll(() => at(page).get("sel")).toBe("part:crates-server.src");
+  const [part, room] = [await placeOf("crates-server.src"), (await canvas.boundingBox())!];
+  await pan(part.x + part.width / 2 - room.x, 0);
+  await expect.poll(async () => (await placeOf("crates-server.src")).x).toBeLessThan(room.x);
+  const half = await placeOf("crates-server.src");
+  await thereAndBack("2");
+  await expect(canvas).toBeVisible();
+  expect(await placeOf("crates-server.src")).toEqual(half);
+
+  for (const [key, search, scroller] of [
+    ["3", "tab=path&sel=part:crates-analysis-db.src&path=pr,purpose:analysis-run,part:crates-analysis-db.src", "path-scroller"],
+    ["4", "tab=order", "order-drawing"],
+  ] as const) {
+    await page.goto(`/${REPO}/pull/191/view?${search}`);
+    const box = by(page, scroller);
+    await expect(box).toBeVisible({ timeout: 30_000 });
+    const scroll = () => box.evaluate((el) => [el.scrollLeft, el.scrollTop]);
+    // Path brings its last column into view first.
+    let was = "";
+    await expect.poll(async () => was === (was = String(await scroll())), { intervals: [300] }).toBe(true);
+    await box.evaluate((el) => el.scrollTo({ left: 60, top: 90, behavior: "instant" }));
+    const left = await scroll();
+    expect(Math.max(...left), scroller).toBeGreaterThan(0);
+    await thereAndBack(key);
+    await expect(box).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(await scroll(), scroller).toEqual(left);
+  }
+});
+
 test("the filter narrows the list by path and what J goes through; no match says so; Escape clears it", async ({ page }) => {
   const files = await filesOf(page, LARGE);
   await page.goto(view(LARGE));
@@ -574,8 +641,15 @@ test("without Contents the list stays and says why there are no diffs, each file
   await page.goto(view(TYPICAL));
   await shows(page, files[0]!.path);
   try {
+    // The list comes again, without the old files' names.
+    const again = page.waitForResponse((r) => new RegExp(`/pulls/${TYPICAL}/files/`).test(r.url()) && r.ok(), NOTICED);
     permission("withhold");
     await expect(by(page, "missing")).toHaveText("beghu can't read this repo's code yet. An owner of AdvanGrid approves it on GitHub ↗", NOTICED);
+    expect(JSON.stringify(await (await again).json())).not.toContain('"old":');
+    // The open file is as it was, and nothing says it changed.
+    await page.waitForTimeout(500);
+    await expect(by(page, "file-rows")).toBeVisible();
+    await expect(by(page, "file-changed")).toHaveCount(0);
     const row = by(page, "files-file").nth(1);
     await expect(row).toHaveAttribute("href", new RegExp(`^https://github.com/${REPO}/pull/${TYPICAL}/files#diff-[0-9a-f]{64}$`));
     await page.keyboard.press("j");

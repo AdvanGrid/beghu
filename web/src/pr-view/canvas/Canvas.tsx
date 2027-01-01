@@ -187,8 +187,8 @@ interface Looks {
 }
 
 /**
- * The Canvas tab's drawing. `shown`: whether its tab is on (Path's hides it, keeping its pan, zoom
- * and drawing). Under the Order tab it isn't mounted; on a phone (`map`) Order draws in its place.
+ * The Canvas tab's drawing. `shown`: whether its tab is on, or was when Files came on (Path's hides
+ * it, keeping its pan, zoom and drawing). Under the Order tab it isn't mounted; on a phone (`map`) Order draws in its place.
  */
 export function Canvas(props: { shown?: () => boolean; map?: MapHooks }) {
   const nav = useNav();
@@ -816,12 +816,13 @@ function Drawing(props: { shown?: () => boolean; map?: MapHooks }) {
   // A selection made elsewhere (the panel, back and forward, a link) opens down to it if it's
   // inside a folded block, as part of the entry that made it, and comes into view if it's off
   // screen. While Path's tab is on, the canvas waits: back on it, it opens down to the selection
-  // then (in the tab's entry) and brings it into view, once its viewport has its size again.
+  // then (in the tab's entry) and brings it into view, once its viewport has its size again. Files
+  // leaves the canvas as it is, its selection out of sight too: only one made meanwhile waits.
   let waiting = false;
   /** Back from Path: the selection comes wholly into view once its open-down lands, not only when off screen. */
   let wholly = false;
   createEffect(nav.sel, (s) => {
-    if (!untrack(shown)) {
+    if (!untrack(shown) || (placed && untrack(size).w === 0)) {
       waiting = true;
       return;
     }

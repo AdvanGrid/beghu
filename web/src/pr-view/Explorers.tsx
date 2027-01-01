@@ -472,6 +472,10 @@ function Body(props: ExplorersProps) {
   // The panel's width, kept on this device, and the divider that sets it.
   const [preferred, setPreferred] = createSignal(readWidth());
   const [room, setRoom] = createSignal(0);
+  /** The room there is. Under Files there's none, and the last one there was stands. */
+  const measure = () => {
+    if (row.clientWidth > 0) setRoom(row.clientWidth);
+  };
   const width = () => {
     const total = room() - DIVIDER;
     const want = preferred() ?? Math.max(MIN_SIDE, total * 0.4);
@@ -479,9 +483,9 @@ function Body(props: ExplorersProps) {
   };
   let row!: HTMLDivElement;
   onSettled(() => {
-    const ro = new ResizeObserver(() => setRoom(row.clientWidth));
+    const ro = new ResizeObserver(measure);
     ro.observe(row);
-    setRoom(row.clientWidth);
+    measure();
     const onStorage = (e: StorageEvent) => {
       if (e.key === WIDTH_KEY) setPreferred(readWidth());
     };
@@ -557,7 +561,7 @@ function Body(props: ExplorersProps) {
             <Show when={canvasShown() && room() > 0}>
               <Errored fallback={(err, reset) => <ChunkFailure what="the canvas" perf="canvas-failed" error={err()} reset={reset} />}>
                 <Loading fallback={<div {...stylex.attrs(s.loading)} aria-busy="true" data-perf="canvas-loading" />}>
-                  <Canvas shown={() => st().tab === "canvas"} />
+                  <Canvas shown={() => on() === "canvas"} />
                 </Loading>
               </Errored>
             </Show>

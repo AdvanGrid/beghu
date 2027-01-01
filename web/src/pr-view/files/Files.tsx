@@ -252,7 +252,8 @@ export function Files(props: FilesProps) {
       const p = page();
       if (!p) return undefined;
       const is = byPath().get(p.file.path)?.file;
-      return !is ? ("gone" as const) : same(is, p.file) ? undefined : ("changed" as const);
+      // Without the PR's code the list doesn't name the old files: nothing to compare, or to reload.
+      return !is ? ("gone" as const) : own.files.diffs === undefined || same(is, p.file) ? undefined : ("changed" as const);
     });
     createEffect(
       () => own.files,
