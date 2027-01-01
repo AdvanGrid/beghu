@@ -171,8 +171,10 @@ export function filesProbes(c: BrowserCtx): Probe[] {
           const values: Record<string, number> = { "browser.files-cold.ms": done.t };
           const evidence: Record<string, string[]> = {};
           if (!coldCounted) {
-            // Not the word to beghu that the PR is open: nothing drawn waits on it.
-            const d = depth(reqs, done.date, (u) => !u.endsWith("/select"));
+            // Nothing drawn waits on the word to beghu that the PR is open, nor on the stream's
+            // reset, which reads the PR's detail again: by its id, which only the first read
+            // (`/api/at/…`) could tell.
+            const d = depth(reqs, done.date, (u) => !u.endsWith("/select") && !/\/api\/issues\/\d+$/.test(u));
             values["browser.files-cold.depth"] = d.depth;
             evidence["browser.files-cold.depth"] = [d.chain.join(" → ")];
             await quiet(api, RESTED_MS);
