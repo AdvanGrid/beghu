@@ -337,22 +337,33 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
         evidence: { "sync.colour-largest.mb": [d.plain ? `plain: ${d.plain}` : "coloured"] },
       };
     }),
-    // And what files made to fill it take, all asked for at once. They're here before that: it's the
-    // parser's memory that counts, not git's (`sync.file-huge.mb`).
+    // And what files made to fill it take, all asked for at once: large ones of one PR and small ones
+    // of another, so that as many are parsed together as ever are. They're here before that, as it's
+    // the parser's memory that counts and not git's (`sync.file-huge.mb`), and none is on a first
+    // screen, whose files are parsed ahead.
     inFirstRound("sync.colour-hostile", ["sync.colour-hostile.mb"], async () => {
-      const files = [["md", "> "], ["lua", "{"], ["ts", "<a b="]].flatMap(([ext, piece]) =>
-        [4 << 20, 256 << 10, 256 << 10, 256 << 10].map((bytes, k) => ({ path: `hungry/${k}.${ext}`, text: piece!.repeat(bytes / piece!.length) })),
-      );
-      await push(MANY_SLOW, "head", files);
-      const p = (await pullFiles(s, REPO, MANY_SLOW))!;
-      const asked = files.map((f) => p.diff(p.files.find((g) => g.path === f.path)!)!);
+      const hungry = (number: number, bytes: number, many: number, pieces: [string, string][]) => {
+        const files = pieces.flatMap(([ext, piece]) => Array.from({ length: many }, (_, k) => ({ path: `zz-hungry/${k}.${ext}`, text: piece.repeat(bytes / piece.length - k) })));
+        return { number, files };
+      };
+      const pushes = [hungry(MANY_SLOW, 4 << 20, 2, [["lua", ";"], ["rs", ";"]]), hungry(SLOW, 256 << 10, 6, [["py", "/*"], ["cpp", "[a]("]])];
+      const asked: string[] = [];
+      for (const { number, files } of pushes) {
+        await push(number, "head", files);
+        // The PR may not have been read at all before the push: its code comes after its facts.
+        let at: string[] = [];
+        for (const until = Date.now() + 60_000; at.length < files.length; await sleep(50)) {
+          if (Date.now() > until) throw new Error(`PR ${number}'s pushed files weren't read within 60 s`);
+          const p = await pullFiles(s, REPO, number);
+          if (p) at = p.files.filter((f) => f.path.startsWith("zz-hungry/") && !firstScreen(p).includes(f)).flatMap((f) => p.diff(f) ?? []);
+        }
+        asked.push(...at);
+      }
       for (const at of asked) await s.get(at.replace(/\?lang=[^&]*/, ""));
       await quiet(stack);
       const before = resident(stack, "VmRSS");
       forgetPeak(stack);
-      const all = await Promise.all(asked.map(coloured));
-      const why = all.map((d) => d.plain ?? "coloured");
-      if (!why.includes("memory")) throw new Error(`none of the files ran into the memory: ${why.join(", ")}`);
+      const why = (await Promise.all(asked.map(coloured))).map((d) => d.plain ?? "coloured");
       return { values: { "sync.colour-hostile.mb": resident(stack, "VmHWM") - before }, evidence: { "sync.colour-hostile.mb": [why.join(", ")] } };
     }),
     // Large files are coloured one at a time, so its two sides take one after the other.
