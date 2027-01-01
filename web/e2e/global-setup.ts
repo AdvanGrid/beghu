@@ -5,7 +5,7 @@
 // machine, the panel's code later still), so the first tests to run failed on budgets meant for
 // the app, not for the compiler. Loading the list, an issue and every lazily loaded module here
 // leaves only warm loads for the tests.
-import { chromium } from "@playwright/test";
+import { chromium, type Page } from "@playwright/test";
 import { resetClaims } from "./claims";
 import { APP, status } from "./stack";
 
@@ -27,13 +27,29 @@ async function ready(): Promise<void> {
   }
 }
 
+/** Follows `page`, to say where it stopped: its address, what it's still waiting for, and what it said. */
+function follow(page: Page): () => string {
+  const waiting = new Map<object, string>();
+  const said: string[] = [];
+  page.on("request", (r) => waiting.set(r, `${r.method()} ${r.url()} (${r.resourceType()}, sent ${new Date().toISOString()})`));
+  page.on("requestfinished", (r) => waiting.delete(r));
+  page.on("requestfailed", (r) => {
+    waiting.delete(r);
+    said.push(`failed: ${r.method()} ${r.url()}: ${r.failure()?.errorText}`);
+  });
+  page.on("console", (m) => said.push(`${m.type()}: ${m.text()}`));
+  page.on("pageerror", (e) => said.push(`thrown: ${e.stack ?? e.message}`));
+  return () => [`the page is at ${page.url()}`, "waiting for:", ...waiting.values(), "it said:", ...said.slice(-50)].join("\n  ");
+}
+
 export default async function globalSetup(): Promise<void> {
   // No test is running yet: last run's claims and locks are gone with it.
   resetClaims();
   await ready();
   const browser = await chromium.launch({ channel: "chromium" });
+  const page = await browser.newPage({ baseURL: APP });
+  const stopped = follow(page);
   try {
-    const page = await browser.newPage({ baseURL: APP });
     page.setDefaultTimeout(READY_WITHIN_MS);
     await page.goto("/auth/login?login=tomsj");
     await page.waitForURL((u) => u.pathname === "/issues");
@@ -48,6 +64,9 @@ export default async function globalSetup(): Promise<void> {
     await page.evaluate(() =>
       Promise.all(["/src/ListCard.tsx", "/src/Suggestions.tsx", "/src/RepoPicker.tsx", "/src/Importing.tsx", "/src/Pickers.tsx", "/src/Prefs.tsx"].map((m) => import(m))),
     );
+  } catch (e) {
+    console.error(`the setup stopped: ${stopped()}`);
+    throw e;
   } finally {
     await browser.close();
   }

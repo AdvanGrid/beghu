@@ -160,7 +160,7 @@ test("a canvas key rebound on the setup page works on the PR view's canvas, and 
 
   const view = await context.newPage();
   await view.setViewportSize({ width: 1400, height: 900 });
-  await view.goto("/AdvanGrid/beghu/pull/191/view");
+  await view.goto("/AdvanGrid/beghu/pull/191/view?tab=canvas");
   const canvas = view.locator('[data-perf="canvas-viewport"]');
   await expect(canvas).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   const zoom = view.locator('[data-perf="zoom-level"]');
@@ -197,7 +197,7 @@ test("the canvas keeps its arrow keys, and Open or fold the selection rebinds fr
 
   const view = await context.newPage();
   await view.setViewportSize({ width: 1400, height: 900 });
-  await view.goto("/AdvanGrid/beghu/pull/191/view");
+  await view.goto("/AdvanGrid/beghu/pull/191/view?tab=canvas");
   const canvas = view.locator('[data-perf="canvas-viewport"]');
   await expect(canvas).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   // A block the PR's fold (#183) draws closed, with parts inside, by its ID: v2's plan opens the

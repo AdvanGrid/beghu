@@ -184,6 +184,47 @@ SELECT min(unused_since) AS "since?: i64" FROM blobs WHERE unused_since IS NOT N
 -- param: sha &[u8]
 DELETE FROM blobs WHERE sha = :sha;
 
+-- name: diff :opt
+-- param: old_sha &[u8]
+-- param: new_sha &[u8]
+SELECT version, kind, changes FROM diffs WHERE old_sha = :old_sha AND new_sha = :new_sha;
+
+-- Nothing, if either file has gone.
+-- name: put_diff :exec
+-- param: old_sha &[u8]
+-- param: new_sha &[u8]
+-- param: version i64
+-- param: kind i64
+-- param: changes &[u8]
+INSERT OR REPLACE INTO diffs (old_sha, new_sha, version, kind, changes)
+SELECT :old_sha, :new_sha, :version, :kind, :changes
+WHERE (:old_sha = x'' OR EXISTS (SELECT 1 FROM blobs WHERE sha = :old_sha))
+  AND (:new_sha = x'' OR EXISTS (SELECT 1 FROM blobs WHERE sha = :new_sha));
+
+-- The diffs the blob is a side of.
+-- name: drop_diffs_of :exec
+-- param: sha &[u8]
+DELETE FROM diffs WHERE old_sha = :sha OR new_sha = :sha;
+
+-- The file of PR `:number` whose sides are these two blobs, empty for none. Of several, any.
+-- name: side_of :opt
+-- param: number i64
+-- param: old_sha &[u8]
+-- param: new_sha &[u8]
+SELECT f.path, f.additions, f.deletions, s.old_sha, s.new_sha, s.old_mode, s.new_mode,
+  s.old_size, s.new_size, s.kept
+FROM pull_sides s JOIN pull_files f ON f.number = s.number AND f.position = s.position
+WHERE s.number = :number AND coalesce(s.old_sha, x'') = :old_sha AND coalesce(s.new_sha, x'') = :new_sha
+LIMIT 1;
+
+-- A file of PR `:number` that has the blob on either side.
+-- name: side_with :opt
+-- param: number i64
+-- param: sha &[u8]
+SELECT f.path, s.old_sha, s.new_sha
+FROM pull_sides s JOIN pull_files f ON f.number = s.number AND f.position = s.position
+WHERE s.number = :number AND (s.old_sha = :sha OR s.new_sha = :sha) LIMIT 1;
+
 -- The blobs in files of their own.
 -- name: blobs_outside :many
 SELECT sha FROM blobs WHERE data IS NULL;
@@ -196,6 +237,8 @@ SELECT coalesce(sum(packed), 0) AS "bytes!: i64" FROM blobs WHERE data IS NULL;
 -- commits' own lists are cut down apart.
 -- name: forget_blobs :exec
 DELETE FROM blobs;
+-- name: forget_diffs :exec
+DELETE FROM diffs;
 -- name: forget_sides :exec
 DELETE FROM pull_sides;
 -- name: forget_code :exec

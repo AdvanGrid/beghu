@@ -3,14 +3,17 @@
 //! fetches start alongside the JS. An issue's URL also modulepreloads the issue panel's chunk, so
 //! it loads alongside the entry instead of after it; a Tree mode URL (`mode=tree`) preloads the
 //! tree's first fetch and its chunk instead of the list page, as a Focus view URL on an issue
-//! (`mode=focus&focus=`) does. A PR view's URL preloads `/api/me`, the PR's detail and its
-//! analysis graph, and modulepreloads the view's chunk and the chunks it imports, with no list or
+//! (`mode=focus&focus=`) does. A PR view's URL preloads `/api/me`, the PR's detail and what its tab
+//! draws, and modulepreloads the view's chunk, the tab's and the chunks they import, with no list or
 //! facets. It names its build, so the tab running it can tell when the server has moved on to
 //! another (a deploy).
 
 mod common;
 
-use common::{Browser, PANEL_CHUNK, SHARED_CHUNK, TREE_CHUNK, VIEW_CHUNK, start};
+use common::{
+    Browser, CANVAS_CHUNK, EXPLORERS_CHUNK, FILES_CHUNK, ORDER_CHUNK, PANEL_CHUNK, PATH_CHUNK,
+    SHARED_CHUNK, TREE_CHUNK, VIEW_CHUNK, start,
+};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_shell_preloads_api_me_the_facets_the_urls_list_page_and_its_issue_and_caches_for_five_minutes()
@@ -244,11 +247,11 @@ async fn a_tree_mode_url_preloads_the_tree_and_its_chunk_in_place_of_the_list_pa
 }
 
 /// The PR view's path (`/:owner/:repo/pull/:number/view`, web/src/router.tsx) gets the shell,
-/// with its own preloads: `/api/me`, the PR's detail and its analysis graph (as
-/// web/src/analysis.ts fetches them), and the view's chunk with the chunk it imports; no list
-/// page or facets, which the view doesn't show, and not the issue panel's chunk.
+/// with its own preloads: `/api/me`, the PR's detail and what the tab draws (as
+/// web/src/analysis.ts fetches them), and the chunks of the view and the tab with what they import;
+/// no list page or facets, which the view doesn't show, and not the issue panel's chunk.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pr_view_url_preloads_the_pr_its_graph_and_the_views_chunks_and_no_list() {
+async fn a_pr_view_url_preloads_the_pr_and_its_tabs_read_and_chunks_and_no_list() {
     let s = start().await;
     let html = |url: &'static str| {
         let s = &s;
@@ -262,27 +265,71 @@ async fn a_pr_view_url_preloads_the_pr_its_graph_and_the_views_chunks_and_no_lis
     let preload =
         |href: &str| format!(r#"<link rel="preload" href="{href}" as="fetch" crossorigin>"#);
     let module = |chunk: &str| format!(r#"<link rel="modulepreload" crossorigin href="/{chunk}">"#);
-    for url in [
-        "/acme/web/pull/12/view",
-        "/acme/web/pull/012/view?sel=part:api&lens=data",
+    let graph = "/api/acme/web/pulls/12/analysis";
+    let canvas = (&[CANVAS_CHUNK, EXPLORERS_CHUNK][..], graph);
+    // What they share with the canvas, and none of its drawing.
+    let path = (&[PATH_CHUNK, EXPLORERS_CHUNK][..], graph);
+    let order = (&[ORDER_CHUNK, EXPLORERS_CHUNK][..], graph);
+    let files = (&[FILES_CHUNK][..], "/api/acme/web/pulls/12/opening");
+    let one = (
+        &[FILES_CHUNK][..],
+        "/api/acme/web/pulls/12/opening?file=src/a%20b.rs",
+    );
+    for (url, (chunks, read)) in [
+        ("/acme/web/pull/12/view", files),
+        ("/acme/web/pull/012/view?tab=files", files),
+        // The file as the URL has it.
+        (
+            "/acme/web/pull/12/view?tab=files&file=src/a%20b.rs&line=R3&sel=part:api",
+            one,
+        ),
+        ("/acme/web/pull/12/view?tab=canvas", canvas),
+        ("/acme/web/pull/12/view?tab=path&sel=part:api", path),
+        ("/acme/web/pull/12/view?tab=order", order),
+        // Links from before Files was there.
+        ("/acme/web/pull/12/view?sel=part:api&lens=data", canvas),
+        ("/acme/web/pull/12/view?lens=order&scenario=s1", order),
+        ("/acme/web/pull/12/view?at=part:api", canvas),
     ] {
         let page = html(url).await;
         for tag in [
             preload("/api/me"),
             preload("/api/at/acme/web/12"),
-            preload("/api/acme/web/pulls/12/analysis"),
+            preload(read),
             module(VIEW_CHUNK),
             module(SHARED_CHUNK),
+        ]
+        .into_iter()
+        .chain(chunks.iter().map(|c| module(c)))
+        {
+            assert_eq!(page.matches(&tag).count(), 1, "{url}: {tag} in {page}");
+        }
+        for chunk in [
+            FILES_CHUNK,
+            CANVAS_CHUNK,
+            PATH_CHUNK,
+            ORDER_CHUNK,
+            EXPLORERS_CHUNK,
         ] {
-            assert!(page.contains(&tag), "{url}: {tag} in {page}");
+            assert_eq!(
+                page.contains(chunk),
+                chunks.contains(&chunk),
+                "{url}: {chunk}"
+            );
         }
         assert!(page.contains(r#"<meta name="beghu-build""#), "{url}");
+        let unread = if read == graph {
+            "/opening"
+        } else {
+            "/analysis"
+        };
         for absent in [
             "/api/issues",
             "/api/facets",
             "/api/tree",
             PANEL_CHUNK,
             "assets/index-test.js",
+            unread,
         ] {
             assert!(!page.contains(absent), "{url}: {absent} in {page}");
         }
@@ -294,6 +341,6 @@ async fn a_pr_view_url_preloads_the_pr_its_graph_and_the_views_chunks_and_no_lis
         assert!(page.contains(&module(VIEW_CHUNK)), "{url}");
         assert!(page.contains(&preload("/api/me")), "{url}");
         assert!(!page.contains("/api/at/"), "{url}: {page}");
-        assert!(!page.contains("/analysis"), "{url}: {page}");
+        assert!(!page.contains("/opening"), "{url}: {page}");
     }
 }

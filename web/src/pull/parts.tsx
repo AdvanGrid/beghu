@@ -1,14 +1,12 @@
-// What the tabs of a PR's panel share: changed lines, a key's cap, a folder's bar, and a tab's
+// What the tabs of a PR's panel share: changed lines, a folder's bar, and a tab's
 // failure in its place.
 import * as stylex from "@stylexjs/stylex";
 import { Show } from "solid-js";
-import { Gone, NoAccess, ServerError, SessionEnded, signIn, Unavailable, Unreachable } from "../api";
+import { GitHubDown, Gone, NoAccess, ServerError, SessionEnded, signIn, Unavailable, Unreachable } from "../api";
 import type { PullBusyFolder } from "../bindings/PullBusyFolder";
 import type { PullCommit } from "../bindings/PullCommit";
 import type { PullSection } from "../bindings/PullSection";
 import type { ShownDetail } from "../overlay";
-import { keymap, type Action } from "../keys";
-import { showBinding } from "../keyNames";
 import { resetOnChange } from "../Root";
 import { colors, fonts, media } from "../tokens.stylex";
 
@@ -20,11 +18,11 @@ export type Pull = Pick<ShownDetail, "id" | "owner" | "repo" | "number" | "pull"
 /** The PR on GitHub. */
 export const onGitHub = (d: Pick<Pull, "owner" | "repo" | "number">, rest = "") => `https://github.com/${d.owner}/${d.repo}/pull/${d.number}${rest}`;
 
-/** "+340 −58". */
+/** "+340 −58". Nothing where no lines are counted: a binary, a file that moved, a new mode. */
 export function Lines(props: { of: Pick<PullSection, "additions" | "deletions"> }) {
   return (
     <span {...stylex.attrs(s.lines)}>
-      <Show when={props.of.additions > 0 || props.of.deletions === 0}>
+      <Show when={props.of.additions > 0}>
         <span {...stylex.attrs(s.added)}>+{props.of.additions.toLocaleString("en")}</span>
       </Show>{" "}
       <Show when={props.of.deletions > 0}>
@@ -41,25 +39,6 @@ export function CommitLines(props: { of: Pick<PullCommit, "additions" | "deletio
     return additions === undefined || deletions === undefined ? undefined : { additions, deletions };
   };
   return <Show when={lines()}>{(of) => <Lines of={of()} />}</Show>;
-}
-
-/** The key that runs `action` now, as a cap; nothing while it has none. */
-export function Cap(props: { action: Action }) {
-  const shown = () => {
-    const k = keymap()[props.action][0];
-    if (k === undefined) return undefined;
-    const word = showBinding(k).replace("Shift+", "⇧");
-    return word.length === 1 ? word.toUpperCase() : word;
-  };
-  return (
-    <Show when={shown()}>
-      {(k) => (
-        <kbd aria-hidden="true" {...stylex.attrs(s.cap)}>
-          {k()}
-        </kbd>
-      )}
-    </Show>
-  );
 }
 
 /** A folder's name for people: the root has none of its own. */
@@ -96,12 +75,13 @@ export function FolderParts(props: { f: PullBusyFolder; top: number }) {
   );
 }
 
-/** Why a tab's list didn't load. */
-function whyFailed(e: unknown): string {
+/** Why a tab's list, or a file's diff, didn't load. */
+export function whyFailed(e: unknown): string {
   if (e instanceof Unreachable) return "beghu can't be reached";
   if (e instanceof Unavailable) return "beghu is busy";
   if (e instanceof NoAccess) return "you can't see this any more";
   if (e instanceof Gone) return "it isn't there any more";
+  if (e instanceof GitHubDown) return "GitHub didn't send it";
   if (e instanceof SessionEnded) return "you're signed out";
   if (e instanceof ServerError) return "beghu failed";
   return "something went wrong";
@@ -165,22 +145,6 @@ const s = stylex.create({
   },
   deleted: {
     color: colors.danger,
-  },
-  cap: {
-    borderColor: colors.line,
-    borderRadius: 4,
-    borderStyle: "solid",
-    borderWidth: 1,
-    paddingInline: 4,
-    color: colors.muted,
-    display: { default: "none", [media.keys]: "inline-block" },
-    fontFamily: fonts.mono,
-    fontSize: 10.5,
-    fontWeight: 500,
-    lineHeight: "15px",
-    textAlign: "center",
-    whiteSpace: "nowrap",
-    minWidth: 8,
   },
   folder: {
     overflow: "hidden",

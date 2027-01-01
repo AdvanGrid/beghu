@@ -406,15 +406,18 @@ pub async fn read(app: &App) -> bool {
     };
     asks(app, own).await;
     let p = app.permissions();
-    p.with(|k| k.listed = true);
     let known: Vec<i64> = p.with(|k| k.installations.keys().copied().collect());
-    for id in known {
-        if !installed.iter().any(|i| i.id == id) {
-            uninstalled(app, id).await;
-        }
-    }
+    let gone = known
+        .into_iter()
+        .filter(|id| !installed.iter().any(|i| i.id == *id));
+    let gone: Vec<i64> = gone.collect();
     for now in installed {
         heard(app, now).await;
+    }
+    // Only now: until it's heard of, an installation isn't known to grant nothing.
+    p.with(|k| k.listed = true);
+    for id in gone {
+        uninstalled(app, id).await;
     }
     true
 }

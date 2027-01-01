@@ -94,6 +94,16 @@
 // `allFolders` (Shift+E) opens or closes them all. The tree's own Enter, arrows, Home and End are
 // ARIA's, and only on a row that has the focus.
 //
+// `prView` (`p`) goes from a PR's panel to its PR view and back (pull/Pull.tsx's button and
+// pr-view/View.tsx's), from wherever in either the focus is. The PR view offers its four tabs on
+// `prTab1` to `prTab4`, a digit the nth tab there too.
+//
+// The PR view's Files (pr-view/files/) is an area of its own, `files`, which nowhere in particular
+// is in while it's shown (`setFilesOn`). It offers `nextFile` and `previousFile` (`j` `k`),
+// `nextChange` and `previousChange` (into the next or previous file at an end), `wholeFile` (`u`:
+// every gap opened, and closed again), `focusFilter` (the list's), `foldGroup` (`c`: the folder of the open file),
+// `allFolders` (Shift+E) and `openOnGitHub` (Shift+O: the file's diff).
+//
 // On a page the PR view (pr-view/phone/Phone.tsx) offers `prTab2` (the map as blocks), `prTab3` (the
 // drawer's Elements) and `prTab4` (the map as the order of actions), from its canvas too.
 //
@@ -177,6 +187,11 @@ export const GITHUB: Readonly<Record<Action, readonly string[]>> = {
   openOnGitHub: ["Shift+o"],
   openFolder: ["o"],
   allFolders: ["Shift+e"],
+  prView: ["p"],
+  nextFile: ["j"],
+  previousFile: ["k"],
+  wholeFile: ["u"],
+  foldGroup: ["c"],
 };
 
 /** Every action, in the preset's order. */
@@ -185,15 +200,17 @@ export const ACTIONS = Object.keys(GITHUB) as Action[];
 /**
  * Where the focus is: nowhere in particular (`page`), the list, the issue panel, the comment box,
  * a title or body editor, a picker, the filter box, the `?` overlay, the lightbox, another text
- * field, or the PR view's canvas. Views mark their region with `data-keys`.
+ * field, or the PR view's canvas or its Files. Views mark their region with `data-keys`.
  */
-export type Area = "page" | "list" | "panel" | "composer" | "editor" | "picker" | "filter" | "help" | "lightbox" | "text" | "canvas";
+export type Area = "page" | "list" | "panel" | "composer" | "editor" | "picker" | "filter" | "help" | "lightbox" | "text" | "canvas" | "files";
 
 /** The areas where text is typed: there only Ctrl or Cmd chords fire, and plain keys go to the widget. */
 export const TYPING: readonly Area[] = ["composer", "editor", "picker", "filter", "text"];
 
 const BROWSE: readonly Area[] = ["page", "list", "panel"];
-const ANYWHERE: readonly Area[] = ["page", "list", "panel", "canvas", ...TYPING];
+const ANYWHERE: readonly Area[] = ["page", "list", "panel", "canvas", "files", ...TYPING];
+/** A PR's panel and its PR view. */
+const PR: readonly Area[] = [...BROWSE, "canvas", "files"];
 
 /** The areas each touchpoint works in. An issue's write keys need the focus in its panel. */
 export const WHERE: Readonly<Record<Action, readonly Area[]>> = {
@@ -246,20 +263,25 @@ export const WHERE: Readonly<Record<Action, readonly Area[]>> = {
   fromNewer: ["panel"],
   toOlder: ["panel"],
   toNewer: ["panel"],
-  nextChange: ["panel"],
-  previousChange: ["panel"],
-  prTab1: BROWSE,
-  prTab2: [...BROWSE, "canvas"],
-  prTab3: [...BROWSE, "canvas"],
-  prTab4: [...BROWSE, "canvas"],
+  nextChange: ["panel", "files"],
+  previousChange: ["panel", "files"],
+  prTab1: PR,
+  prTab2: PR,
+  prTab3: PR,
+  prTab4: PR,
   prTab5: BROWSE,
   filesTab: BROWSE,
   checksTab: BROWSE,
   commitsTab: BROWSE,
   wholeDescription: BROWSE,
-  openOnGitHub: BROWSE,
+  openOnGitHub: [...BROWSE, "files"],
   openFolder: ["panel"],
-  allFolders: BROWSE,
+  allFolders: [...BROWSE, "files"],
+  prView: PR,
+  nextFile: ["files"],
+  previousFile: ["files"],
+  wholeFile: ["files"],
+  foldGroup: ["files"],
 };
 
 /**
@@ -661,8 +683,12 @@ function areaOf(el: Element | null): Area {
 const [covered, setCovered] = createSignal(false);
 export { covered, setCovered };
 
-/** With a page over the list, nowhere in particular is in the page. */
-const inPage = (a: Area): Area => (a === "page" && covered() ? "panel" : a);
+/** Whether the PR view shows Files (pr-view/files/Files.tsx): it says. Reactive. */
+const [filesOn, setFilesOn] = createSignal(false);
+export { setFilesOn };
+
+/** With a page over the list, nowhere in particular is in the page; with Files shown, in Files. */
+const inPage = (a: Area): Area => (a !== "page" ? a : covered() ? "panel" : filesOn() ? "files" : a);
 /** Where the focus is this moment, for a key. */
 const whereNow = () => inPage(areaOf(document.activeElement));
 const [focusIn, setArea] = createSignal<Area>("page");

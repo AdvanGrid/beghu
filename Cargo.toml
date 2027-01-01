@@ -15,6 +15,7 @@ members = [
   "crates/analysis-db",
   "crates/repo-db",
   "crates/git-fetch",
+  "crates/diff",
   "crates/analysis-fixtures",
   "crates/cli",
   "perf/fixture",
@@ -45,6 +46,7 @@ fake-db = { path = "crates/fake-db" }
 analysis-db = { path = "crates/analysis-db" }
 repo-db = { path = "crates/repo-db" }
 git-fetch = { path = "crates/git-fetch" }
+diff = { path = "crates/diff" }
 fixture = { path = "perf/fixture" }
 
 # SQLite's C at -O0 makes debug tests and fixture generation several times slower.
@@ -68,6 +70,13 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.markup5ever]
+opt-level = 3
+
+# Diffs of large files, as above: a million lines take a second optimised.
+[profile.dev.package.diff]
+opt-level = 3
+
+[profile.dev.package.gix-imara-diff]
 opt-level = 3
 
 [workspace.lints.clippy]

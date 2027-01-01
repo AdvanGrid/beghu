@@ -8,6 +8,8 @@
 //! - **And its code** (`code.rs`, `history.rs`, `lane.rs`), over git, where the installation grants
 //!   Contents (`permissions.rs`): the repo's history, and so each PR's commits; both sides' blobs
 //!   of every file it changes; the files of its first screen, or all of them once it's selected.
+//! - **And the diffs of its files** (`diffs.rs`): worked out as soon as a file is here, and stored
+//!   with it. A file nobody fetched yet is brought when someone opens it, who waits for it.
 //!   When Contents is withdrawn, or a repo leaves its installation, all of that goes at once and
 //!   for good ([`contents_changed`], [`taken`]).
 //! - **How it's read** (`queue.rs`): a line per installation, a selected PR's reads first; the
@@ -20,7 +22,8 @@
 //!   ([`changed`]), after the PR's own read-back (`pulls.rs`).
 //! - **Who sees it** ([`RepoStore::read`], the only way out of a store): an account that syncs the
 //!   repo and has at least Read on it, as its mirror says. A PR's detail carries its totals
-//!   ([`section`]); the file list and the commits have addresses of their own (`serve.rs`).
+//!   ([`section`]); the file list and the commits have addresses of their own (`serve.rs`), and so
+//!   does each file's diff (`file.rs`).
 //! - **How long it lives**: a store goes once no active account syncs its repo ([`delete_unused`],
 //!   as an account lets go of one, at startup and daily). A closed PR goes a day after it closed, or
 //!   after it was last selected ([`tend`], hourly and after a close). A file no PR here needs any
@@ -28,6 +31,8 @@
 //!   stores together stay under a ceiling ([`keep_under`]).
 
 mod code;
+mod diffs;
+mod file;
 mod folders;
 mod generated;
 mod graph;
@@ -40,6 +45,7 @@ mod read;
 mod serve;
 
 pub(crate) use code::{LINES_QUERY, SIZES_QUERY};
+pub use file::{diff, line, lines, opening};
 pub use serve::{PullSection, commits, files, section, select};
 
 use crate::App;
@@ -66,6 +72,7 @@ pub struct RepoStore {
     queue: queue::Queue,
     pace: pace::Pace,
     code: code::Code,
+    diffs: diffs::Diffs,
     /// The PRs each account last selected, newest last: who hears of a PR's `fetch`.
     selected: Mutex<Selected>,
     /// The reads GitHub is failing, by PR, as `fetch` last told of them: for a tab that opens, or
@@ -137,6 +144,7 @@ impl RepoStore {
         Ok(RepoStore {
             stores: RepoStores::new(config.repos_dir(), cfg.files.clone()),
             code: code::Code::new(config)?,
+            diffs: diffs::Diffs::default(),
             pace: pace::Pace::new(cfg.ahead_per_minute),
             cfg,
             queue: queue::Queue::default(),
@@ -604,6 +612,9 @@ async fn erase_code(app: &App, repo: i64, why: &str, still: impl Fn() -> bool) -
 /// its owner took them out of it. Their code goes now. The rest of each store follows once the
 /// accounts have stopped syncing the repo ([`delete_unused`]).
 pub(crate) fn taken(app: &App, repos: Vec<i64>) {
+    for repo in &repos {
+        app.repo_store().code.leave(*repo);
+    }
     app.spawn(move |app| async move {
         let held = app.repo_store().held().await.unwrap_or_default();
         for repo in repos.into_iter().filter(|r| held.contains(r)) {

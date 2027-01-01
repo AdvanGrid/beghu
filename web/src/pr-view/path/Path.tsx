@@ -9,7 +9,7 @@
 //   Columns stay where they are; each new one starts level with the card it came from, so the
 //   path reads as a staircase of short lines. Cards picked before keep a ✓ (while Path is
 //   mounted; the trail's own picks always do).
-// - A card is the canvas's part face (canvas/Canvas.tsx `Block`: kind, change, name, bottom line,
+// - A card is the canvas's part face (canvas/blocks.tsx `Block`: kind, change, name, bottom line,
 //   purpose dots), in the canvas's block classes; a picked part's card lists its
 //   responsibilities, and picking one gives a column of the parts that use it. A line between
 //   columns has the canvas's line style and count: strong when changed, dashed across a boundary,
@@ -40,7 +40,7 @@ import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 import { cx, cxTable } from "../../cx";
 import { colors, fonts, graph } from "../../tokens.stylex";
-import { Block, countStyles, foldHeadStyles, foldLineStyles, headStyles, itemBits, itemStyles, ITEMS, lineStyles, lineWidth, TONE_COUNT } from "../canvas/Canvas";
+import { Block, countStyles, foldHeadStyles, foldLineStyles, headStyles, itemBits, itemStyles, ITEMS, lineStyles, lineWidth, TONE_COUNT } from "../canvas/blocks";
 import { Toolbar } from "../canvas/Bars";
 import { Legend } from "../canvas/Legend";
 import { changeKey, faceOf, CHANGE_WORD, type Face } from "../canvas/look";
@@ -972,7 +972,7 @@ const COLUMN = cx(parts.column);
 const FACE_ALL = cx(parts.face, parts.all);
 const FACE_TOP = cx(parts.face, parts.top);
 const HIT_LINE = cx(parts.hit);
-// The canvas's block and line classes, the same tables as its own (canvas/Canvas.tsx).
+// The canvas's block and line classes, the same tables as its own (canvas/blocks.tsx).
 const ITEM = cxTable(ITEMS, itemStyles);
 const LINE = cxTable(32, lineStyles);
 const HEAD = cxTable(8, headStyles);

@@ -75,6 +75,11 @@ export const LABEL: Record<Action, string> = {
   openOnGitHub: "Open on GitHub",
   openFolder: "Open the folder or file",
   allFolders: "All folders",
+  prView: "PR view",
+  nextFile: "Next file",
+  previousFile: "Previous file",
+  wholeFile: "Whole file",
+  foldGroup: "Fold or open the folder",
 };
 
 /** The keys that write: dimmed while writes are paused (a banner shows), as their buttons are. */
@@ -92,31 +97,38 @@ function off(action: Action): string | undefined {
 
 /** The quick keys the hint bar offers in each area, those on offer and working there. */
 const LIST_QUICK: Action[] = ["next", "previous", "scrollDown", "scrollUp", "collapse", "expand", "openIssue", "focusFilter", "create", "toggleMode", "focusIssue", "help"];
-const QUICK: Record<"page" | "list" | "panel" | "composer" | "editor" | "lightbox" | "text" | "canvas", Action[]> = {
+const QUICK: Record<"page" | "list" | "panel" | "composer" | "editor" | "lightbox" | "text" | "canvas" | "files", Action[]> = {
   page: LIST_QUICK,
   list: LIST_QUICK,
   // Diff mode's change keys are on offer only while it's on.
   panel: ["next", "previous", "scrollDown", "scrollUp", "labels", "assignees", "milestone", "comment", "editTitle", "closeReopen", "diff", "nextChange", "previousChange", "imageOpen", "focusIssue", "toList", "help"],
   lightbox: ["imageClose"],
+  files: ["nextFile", "previousFile", "nextChange", "foldGroup", "focusFilter", "help"],
   // The PR view's page has its tabs' keys (none of them the first).
-  canvas: ["nextStep", "previousStep", "openFold", "nextLine", "outLevel", "zoomIn", "zoomOut", "zoomFit", "canvasEscape", "prTab2", "prTab3", "prTab4", "help"],
+  canvas: ["nextStep", "previousStep", "openFold", "nextLine", "outLevel", "zoomIn", "zoomOut", "zoomFit", "canvasEscape", "prTab1", "prTab2", "prTab3", "prTab4", "prView", "help"],
   // Only bindings with Ctrl or Cmd work while typing.
   composer: ["send", "openIssue", "focusFilter", "help"],
   editor: ["saveEdit", "cancelEdit", "help"],
   text: ["focusFilter", "help"],
 };
 
-/** A PR's tabs by place: one hint for them all. */
+/** A PR's tabs by place, or the PR view's four: one hint for them all. */
 const TABS: Action[] = ["prTab1", "prTab2", "prTab3", "prTab4", "prTab5"];
 
 /** The panel's quick keys while it shows a PR, by its tab. */
 const PULL_QUICK: Record<PullTab, Action[]> = {
-  brief: ["next", "previous", "scrollDown", "scrollUp", "prTab1", "wholeDescription", "help"],
-  files: ["next", "previous", "scrollDown", "scrollUp", "openFolder", "allFolders", "help"],
-  checks: ["next", "previous", "scrollDown", "scrollUp", "help"],
-  commits: ["next", "previous", "scrollDown", "scrollUp", "help"],
-  discussion: QUICK.panel,
+  brief: ["next", "previous", "scrollDown", "scrollUp", "prTab1", "prView", "wholeDescription", "help"],
+  files: ["next", "previous", "scrollDown", "scrollUp", "openFolder", "allFolders", "prView", "help"],
+  checks: ["next", "previous", "scrollDown", "scrollUp", "prView", "help"],
+  commits: ["next", "previous", "scrollDown", "scrollUp", "prView", "help"],
+  discussion: [...QUICK.panel.slice(0, -1), "prView", "help"],
 };
+/** Whether the panel shows a PR: it alone has a fifth tab. */
+const onPull = () => available("prTab5");
+
+/** The PR view with the focus nowhere in particular, but on Files. */
+const VIEW: Action[] = ["prTab1", "prView", "help"];
+const onView = () => available("prTab1") && !onPull();
 
 /** The PR view's page (pr-view/phone/Phone.tsx) with the focus nowhere in particular: it offers a PR's tab keys but the first. */
 const VIEW_PAGE: Action[] = ["prTab2", "prTab3", "prTab4", "help"];
@@ -145,13 +157,13 @@ const PICKER: Syntax[] = [
 /**
  * The overlay's sections: the actions in each, or a widget's own keys, with the areas each is
  * about (the first decides which keys show). The one for where the focus was comes first, a PR's
- * (`pull`) before an issue's while the panel shows a PR. `only`: the keys are the section's only while its
+ * (`pull`) before an issue's while the panel shows a PR, and the PR view's (`view`) only there. `only`: the keys are the section's only while its
  * `action` is on offer, and what they do then.
  */
-const SECTIONS: { name: string; areas: Area[]; actions: Action[]; own?: Syntax[]; pull?: true; viewPage?: true; only?: { action: Action; does: Partial<Record<Action, string>> } }[] = [
+const SECTIONS: { name: string; areas: Area[]; actions: Action[]; own?: Syntax[]; pull?: true; view?: true; viewPage?: true; only?: { action: Action; does: Partial<Record<Action, string>> } }[] = [
   { name: "List", areas: ["list", "page"], actions: ["next", "previous", "scrollDown", "scrollUp", "first", "last", "collapse", "expand", "openIssue", "create", "toggleMode", "focusIssue"] },
   { name: "Issue", areas: ["panel"], actions: ["scrollDown", "scrollUp", "labels", "assignees", "milestone", "blockedBy", "blocking", "relatesTo", "comment", "editTitle", "closeReopen", "imageOpen", "toList"] },
-  { name: "PR", pull: true, areas: ["panel"], actions: [...TABS, "filesTab", "checksTab", "commitsTab", "wholeDescription", "openOnGitHub"] },
+  { name: "PR", pull: true, areas: ["panel"], actions: [...TABS, "filesTab", "checksTab", "commitsTab", "wholeDescription", "prView", "openOnGitHub"] },
   {
     name: "PR's files",
     pull: true,
@@ -161,6 +173,8 @@ const SECTIONS: { name: string; areas: Area[]; actions: Action[]; own?: Syntax[]
   },
   { name: "Diff", areas: ["panel"], actions: ["diff", "fromOlder", "fromNewer", "toOlder", "toNewer", "nextChange", "previousChange"] },
   { name: "Image", areas: ["lightbox"], actions: ["imageClose"] },
+  { name: "PR view", view: true, areas: ["page", "canvas", "files"], actions: [...TABS.slice(0, 4), "prView"] },
+  { name: "PR view's Files", view: true, areas: ["files"], actions: ["nextFile", "previousFile", "nextChange", "previousChange", "wholeFile", "focusFilter", "foldGroup", "allFolders", "openOnGitHub"] },
   { name: "PR view's canvas", areas: ["canvas"], actions: ["partLeft", "partRight", "partUp", "partDown", "nextLine", "previousLine", "nextStep", "previousStep", "openFold", "outLevel", "zoomIn", "zoomOut", "zoomReset", "zoomFit", "canvasEscape"] },
   { name: "PR view's page", areas: ["page", "canvas"], actions: VIEW_PAGE.slice(0, 3), viewPage: true },
   { name: "Comment box", areas: ["composer"], actions: ["send", "openIssue"] },
@@ -174,9 +188,9 @@ function keysOf(action: Action, where: Area): string[] {
   return keysIn(action, where).map(showBinding);
 }
 
-/** A PR's tab keys in one: "1–5", or each tab's while they aren't digits in a row. */
+/** The tab keys on offer in one: "1–5", or each tab's while they aren't digits in a row. */
 function tabKeys(where: Area): string {
-  const keys = TABS.map((a) => keysOf(a, where)[0] ?? "");
+  const keys = TABS.filter(available).map((a) => keysOf(a, where)[0] ?? "");
   const row = keys.every((k, i) => /^\d$/.test(k) && Number(k) === Number(keys[0]) + i);
   return row ? `${keys[0]}–${keys.at(-1)}` : keys.filter(Boolean).join(" ");
 }
@@ -189,15 +203,15 @@ function tabKeys(where: Area): string {
 export function Hints() {
   const offered = (where: Area, actions: Action[]): Syntax[] =>
     actions
-      .filter((x) => available(x) && keysOf(x, where).length > 0)
+      .filter((x) => available(x) && keysOf(x, where).length > 0 && !(x !== "prTab1" && TABS.includes(x) && available("prTab1")))
       .map((x) => (x === "prTab1" ? { syntax: tabKeys(where), does: "Tabs" } : { syntax: keysOf(x, where).join(" "), does: doesNow(x) ?? LABEL[x], off: off(x) }));
   const quick = (): Syntax[] => {
     const a = area();
     if (a === "filter") return SEARCH;
     if (a === "picker") return [...PICKER, ...offered(a, ["help"])];
     if (a === "help") return [{ syntax: "Esc", does: "Close" }];
-    if (a === "panel" && available("prTab1")) return offered(a, PULL_QUICK[pullTab()]);
-    return offered(a, onViewPage() && a === "page" ? VIEW_PAGE : QUICK[a]);
+    if (a === "panel" && onPull()) return offered(a, PULL_QUICK[pullTab()]);
+    return offered(a, a !== "page" ? QUICK[a] : onViewPage() ? VIEW_PAGE : onView() ? VIEW : QUICK[a]);
   };
   return (
     <>
@@ -223,8 +237,8 @@ function Help() {
   let dialog!: HTMLDialogElement;
   let from: Area = "page";
   let back: HTMLElement | null = null;
-  const rank = (sec: (typeof SECTIONS)[number]) => (sec.areas.includes(from) ? 2 : 0) + ((sec.pull && available("prTab1")) || (sec.viewPage && from === "page") ? 1 : 0);
-  const order = () => SECTIONS.filter((sec) => !sec.viewPage || onViewPage()).sort((a, b) => rank(b) - rank(a));
+  const rank = (sec: (typeof SECTIONS)[number]) => (sec.areas.includes(from) ? 2 : 0) + ((sec.pull && onPull()) || (sec.viewPage && from === "page") ? 1 : 0);
+  const order = () => SECTIONS.filter((sec) => (!sec.viewPage || onViewPage()) && (!sec.view || onView()) && !(sec.pull && onView())).sort((a, b) => rank(b) - rank(a));
   /** A section's keys, but those another's have taken over for now, for the same area (`only`). */
   const actionsOf = (sec: (typeof SECTIONS)[number]) =>
     sec.actions.filter((a) => sec.only || !SECTIONS.some((o) => o.only && available(o.only.action) && o.only.does[a] !== undefined && o.areas[0] === sec.areas[0]));

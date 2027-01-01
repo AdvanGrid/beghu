@@ -1068,6 +1068,7 @@ fn rewrite(
     let there = git.paths(tip)?;
     let (mut old, mut edits) = (Vec::new(), Vec::new());
     let bytes = |path: &str, a: String, b: String| Edit::Bytes {
+        mode: "100644",
         path: path.to_owned(),
         bytes: (a + &b).into_bytes(),
     };
@@ -1122,6 +1123,7 @@ fn name_edits(git: &git::Repo, named: &[NamedChange], head: &str) -> Result<Vec<
         let path = n.to.as_ref().unwrap_or(&n.path).clone();
         match (&n.text, &n.to) {
             (Some(text), _) => edits.push(Edit::Bytes {
+                mode: "100644",
                 path,
                 bytes: text.clone().into_bytes(),
             }),
@@ -1159,7 +1161,11 @@ fn a_line_more(path: String, mut bytes: Vec<u8>) -> Edit {
     }
     let n = bytes.iter().filter(|b| **b == b'\n').count() + 1;
     bytes.extend(format!("// line {n}, pushed\n").bytes());
-    Edit::Bytes { path, bytes }
+    Edit::Bytes {
+        path,
+        mode: "100644",
+        bytes,
+    }
 }
 
 /// Reads the PR's commits and files from git, now that its head is `sha` and its base branch's tip

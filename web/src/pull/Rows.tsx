@@ -1,5 +1,6 @@
 // A long list in the panel, of rows of known heights: only those near the view are built, so 3,000
-// files scroll as ten do. The panel scrolls, not the list: it's one part of what's in it.
+// files scroll as ten do. The panel scrolls, not the list: it's one part of what's in it. The PR
+// view's file list is one too, in a scroller of its own.
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, flush, For, onSettled, untrack, type Accessor, type Element } from "solid-js";
 import { barsOver } from "../pages";
@@ -33,14 +34,14 @@ export function placeOf(was: readonly Row[], i: number, index: ReadonlyMap<strin
 
 /** How far past the view rows are built, and how much is before the first measure. */
 const AHEAD = 400;
-/** The panel's bars over the top of the view: the title's and the tabs'. */
-const bars = () => untrack(() => barsOver(true));
 
 export function Rows<R extends Row>(props: {
   rows: readonly R[];
   scroller: HTMLElement;
   /** A row that's always built, as the one with the focus is: the selected one. */
   keep?: string;
+  /** What's stuck over the scroller's top: the panel's bars, its title's and its tabs', unless it says. */
+  over?: number;
   /** Scrolls the panel, as the app's own scroll (not the user's). */
   scrollTo: (top: number) => void;
   api: (api: RowsApi) => void;
@@ -51,6 +52,7 @@ export function Rows<R extends Row>(props: {
   children: (at: Accessor<Placed<R>>) => Element;
 }) {
   let box!: HTMLDivElement;
+  const bars = () => untrack(() => props.over ?? barsOver(true));
   /** Each row's start, and the end of the last. */
   const starts = createMemo(() => {
     const out = [0];

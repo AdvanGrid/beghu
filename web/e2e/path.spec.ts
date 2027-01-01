@@ -30,6 +30,8 @@ import { committed, GRAPH, serve, serveNewer } from "./analyses";
 type Json = Record<string, any>;
 const V2 = committed("v2");
 const VIEW = "/AdvanGrid/beghu/pull/191/view";
+/** The view on its canvas: a bare link opens Files. */
+const CANVAS = `${VIEW}?tab=canvas`;
 
 const tops = V2.purposes.filter((p: Json) => !p.parent);
 const nodeOf = (a: Json, id: string): Json => a.nodes.find((n: Json) => n.id === id);
@@ -81,7 +83,7 @@ async function signIn(context: BrowserContext, login = "tomsj"): Promise<Page> {
 
 /** Opens the view at `search`, once Path (or the canvas) has drawn. */
 async function open(page: Page, search: string): Promise<void> {
-  await page.goto(VIEW + search);
+  await page.goto(search ? VIEW + search : CANVAS);
   if (new URLSearchParams(search).get("tab") === "path") await expect(stage(page)).toBeVisible({ timeout: 30_000 });
   else await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
 }
@@ -96,6 +98,37 @@ const subtree = (a: Json, id: string): Set<string> => {
   }
   return out;
 };
+
+test("A link to Path or to Order loads none of the canvas's drawing; it comes the first time its tab is on", async ({ context }) => {
+  for (const tab of ["path", "order"]) {
+    const page = await signIn(context);
+    const drawing: string[] = [];
+    page.on("request", (r) => r.url().includes("/src/pr-view/canvas/Canvas.tsx") && drawing.push(r.url()));
+    await page.goto(`${VIEW}?tab=${tab}`);
+    await expect(page.locator(tab === "path" ? '[data-perf="path-stage"]' : '[data-perf="order-drawing"]')).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(500);
+    expect(drawing).toEqual([]);
+    await page.locator('[data-perf="tab-canvas"]').click();
+    await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
+    expect(drawing).not.toEqual([]);
+    await page.close();
+  }
+});
+
+test("A link to Path or to Order loads its own code beside what it shares with the canvas, not after it", async ({ context }) => {
+  for (const code of ["path/Path", "order/Order"]) {
+    const page = await signIn(context);
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/src/pr-view/Explorers.tsx*", async (route) => (await held, await route.continue()));
+    const own = page.waitForRequest((r) => r.url().includes(`/src/pr-view/${code}.tsx`), { timeout: 15_000 });
+    await page.goto(`${VIEW}?tab=${code.split("/")[0]}`, { waitUntil: "commit" });
+    await own;
+    release();
+    await expect(page.locator(code === "path/Path" ? '[data-perf="path-stage"]' : '[data-perf="order-drawing"]')).toBeVisible({ timeout: 30_000 });
+    await page.close();
+  }
+});
 
 test("Picks add columns beside each other, each starting level with the card it came from; ✓ stays; an earlier pick and the trail cut back", async ({ context }) => {
   const page = await signIn(context);
@@ -271,7 +304,7 @@ test("Tab switches keep the selection: Path starts at it with no trail, keeps a 
   await expect.poll(() => param(page, "sel")).toBe("part:crates-mirror-db.queries");
   const trail = param(page, "path");
   await page.locator('[data-perf="tab-canvas"]').click();
-  await expect.poll(() => param(page, "tab")).toBeNull();
+  await expect.poll(() => param(page, "tab")).toBe("canvas");
   await expect(viewport(page)).toBeVisible();
   const it = viewport(page).locator(`[data-item="crates-mirror-db.queries"]:not([hidden] *)`);
   await expect(it).toBeVisible();
@@ -292,7 +325,7 @@ test("Tab switches keep the selection: Path starts at it with no trail, keeps a 
   expect(await columns(page)).toBe(4);
   // Browser back: the canvas again, then Path's earlier pick.
   await page.goBack();
-  await expect.poll(() => param(page, "tab")).toBeNull();
+  await expect.poll(() => param(page, "tab")).toBe("canvas");
   await page.goBack();
   await expect.poll(() => param(page, "tab")).toBe("path");
   await expect.poll(() => param(page, "sel")).toBe("part:crates-mirror-db.queries");
@@ -330,7 +363,7 @@ test("A focus set outside Path that its trail doesn't show keeps the trail: the 
   await expect(off).toHaveText(`${parent.name} isn't on this path · Start Path here`);
   // The same from the canvas's tab: back on Path, the trail and the bar are as they were.
   await page.locator('[data-perf="tab-canvas"]').click();
-  await expect.poll(() => param(page, "tab")).toBeNull();
+  await expect.poll(() => param(page, "tab")).toBe("canvas");
   await page.locator('[data-perf="tab-path"]').click();
   await expect.poll(() => param(page, "tab")).toBe("path");
   expect(param(page, "path")).toBe("part:crates-analysis-db.src");
@@ -880,7 +913,7 @@ test("path= rides into the canvas's entries only when it's worth restoring; the 
   await expect(stage(page)).toBeVisible();
   // Started at the selection: no trail to keep, so back on the canvas, no `path`.
   await page.keyboard.press("ArrowLeft");
-  await expect.poll(() => param(page, "tab")).toBeNull();
+  await expect.poll(() => param(page, "tab")).toBe("canvas");
   await expect(page.locator('[data-perf="tab-canvas"]')).toBeFocused();
   expect(param(page, "path")).toBeNull();
   // End: the last tab, Order; ← from it, Path.
@@ -894,8 +927,12 @@ test("path= rides into the canvas's entries only when it's worth restoring; the 
   await face(card(page, 0, "crates-analysis-db.src")).click();
   await expect.poll(() => param(page, "path")).toBe("part:crates-analysis-db.src,part:crates-analysis-db.src");
   await page.locator('[data-perf="tab-path"]').focus();
+  // Home: the first tab, Files; → from it, the canvas.
   await page.keyboard.press("Home");
-  await expect.poll(() => param(page, "tab")).toBeNull();
+  await expect.poll(() => param(page, "tab")).toBe("files");
+  await expect(page.locator('[data-perf="tab-files"]')).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => param(page, "tab")).toBe("canvas");
   expect(param(page, "path")).toBe("part:crates-analysis-db.src,part:crates-analysis-db.src");
 });
 

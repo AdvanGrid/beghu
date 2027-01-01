@@ -3,11 +3,12 @@
 import * as stylex from "@stylexjs/stylex";
 import { createSignal, For, onSettled, Show, type Element } from "solid-js";
 import { Avatar } from "../bits";
+import { Cap } from "../Cap";
 import type { Unit } from "../HeldDetail";
 import { ago, fullDate } from "../time";
 import { pages } from "../pages";
 import { colors, media } from "../tokens.stylex";
-import { Cap, CommitLines, FolderParts, folderName, many, onGitHub, row, type Pull } from "./parts";
+import { CommitLines, FolderParts, folderName, many, onGitHub, row, type Pull } from "./parts";
 
 /** How many lines of the description show at first, beside the list and on a page; one more isn't worth a cut. */
 const LINES = 15;

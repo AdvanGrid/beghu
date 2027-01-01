@@ -1,6 +1,7 @@
 // The suites CI runs in parallel, each with its probes and how many samples a timing takes. The
 // layout suite needs no stack: it runs our layout in this process (layout.ts).
 import { browserProbes, launch, prepare } from "./browser.ts";
+import { filesProbes } from "./files.ts";
 import { layoutProbes } from "./layout.ts";
 import { loadProbe } from "./load.ts";
 import { serverProbes } from "./server.ts";
@@ -43,7 +44,7 @@ export async function suiteProbes(suite: SuiteName, stack: Stack | null): Promis
     case "browser": {
       const browser = await launch();
       const ctx = await prepare(browser, stack);
-      return { probes: await browserProbes(ctx), iterations: ITERATIONS.browser, close: () => browser.close() };
+      return { probes: [...(await browserProbes(ctx)), ...filesProbes(ctx)], iterations: ITERATIONS.browser, close: () => browser.close() };
     }
   }
 }

@@ -21,7 +21,7 @@ import { SampleView } from "./Legend";
 import { changeKey, CHANGE_WORD, colourOf, kindWord, restLine, serveLine, sizeLine, valueLabel, valuesOf } from "./look";
 import { purposesOf } from "../purposes";
 import { PurposeDot } from "../PurposeDot";
-import { FACET_FILL } from "./Canvas";
+import { FACET_FILL } from "./blocks";
 import type { DLine, Item, Scene } from "./scene";
 import { useCanvas } from "./store";
 

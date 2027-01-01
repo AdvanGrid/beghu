@@ -8,6 +8,7 @@
 //!   and renamed by the store's one writer just before the row. What a crash leaves between the two
 //!   is a file with no row, which [`RepoStores::tidy`] deletes. A row whose file is gone holds nothing
 //!   ([`RepoStores::file`], [`RepoStores::held_files`]).
+//! - **The diff between two** (`diffs`) goes with either ([`drop_blob`]).
 //! - **What deleting leaves.** [`RepoStores::forget_code`] (Contents was withdrawn) leaves no byte of
 //!   it: it writes the store's file anew from what stays and empties its log, and goes on with that
 //!   after a crash. [`RepoStores::tidy`] and [`RepoStores::prune`] delete all the time, so they do
@@ -17,8 +18,9 @@
 use crate::{Caller, Connection, Error, QueryResult, RepoId, RepoStores, Transaction, q};
 use rusqlite::TransactionBehavior;
 use std::collections::HashSet;
-use std::io::Write as _;
+use std::io::{BufRead, BufReader, Cursor, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 /// A git object's name.
@@ -55,9 +57,64 @@ pub fn pack<B: AsRef<[u8]>>(
     blobs.into_iter().map(pack).collect()
 }
 
-fn unpack(data: &[u8], size: i64) -> std::io::Result<Vec<u8>> {
-    // It never makes more than the size the row gives.
-    zstd::bulk::decompress(data, usize::try_from(size).unwrap_or(0))
+/// A file larger than this is unpacked as it's read.
+const AS_READ: i64 = 1 << 20;
+/// How much of it at a time.
+const PART: usize = 64 << 10;
+
+/// A file the store holds, packed still.
+#[derive(Clone)]
+pub struct File {
+    /// Its bytes, unpacked.
+    pub size: i64,
+    at: At,
+}
+
+#[derive(Clone)]
+enum At {
+    Row(Arc<Vec<u8>>),
+    Beside(PathBuf),
+}
+
+impl File {
+    /// The file from its start; [`std::io::ErrorKind::NotFound`] if it was deleted since. A large one is never
+    /// in memory whole.
+    pub fn open(&self) -> std::io::Result<Box<dyn BufRead + Send>> {
+        use zstd::stream::read::Decoder;
+        if self.size <= AS_READ {
+            let read;
+            let data = match &self.at {
+                At::Row(data) => data,
+                At::Beside(path) => {
+                    read = std::fs::read(path)?;
+                    &read
+                }
+            };
+            // It never makes more than the size the row gives.
+            let size = usize::try_from(self.size).unwrap_or(0);
+            let bytes = zstd::bulk::decompress(data, size)?;
+            return Ok(Box::new(Cursor::new(bytes)));
+        }
+        Ok(match &self.at {
+            At::Row(data) => {
+                let data = Cursor::new(Shared(data.clone()));
+                Box::new(BufReader::with_capacity(PART, Decoder::with_buffer(data)?))
+            }
+            At::Beside(path) => {
+                let file = std::fs::File::open(path)?;
+                Box::new(BufReader::with_capacity(PART, Decoder::new(file)?))
+            }
+        })
+    }
+}
+
+/// Bytes whoever reads them holds a part in.
+struct Shared(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Shared {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
 }
 
 /// A changed file's two sides, and why the store holds them (`pull_sides`).
@@ -129,6 +186,13 @@ pub(crate) fn drop_pull(c: &Connection, number: i64, now: i64) -> QueryResult<()
     mark(c, &blobs, now)
 }
 
+/// Deletes a blob's row, and the diffs made from it.
+pub(crate) fn drop_blob(c: &Connection, sha: &[u8]) -> QueryResult<()> {
+    q::drop_diffs_of(c, sha)?;
+    q::drop_blob(c, sha)?;
+    Ok(())
+}
+
 fn hex(sha: &[u8]) -> String {
     sha.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -140,6 +204,9 @@ fn file_name(sha: &[u8]) -> String {
 /// A large file under its temporary name, which goes with this unless it was renamed: whatever stops
 /// the write, none of it stays behind.
 struct Beside(PathBuf);
+
+/// Files whose large ones are on the disk ([`RepoStores::place`]).
+pub struct Placed(Vec<(Packed, Option<Beside>)>);
 
 impl Drop for Beside {
     fn drop(&mut self) {
@@ -171,12 +238,30 @@ impl RepoStores {
         self.dir.join(repo.to_string()).join("blobs")
     }
 
-    /// Stores `files` and whatever else `with` writes, all at once: nothing needs a file until
+    /// Puts the large ones of `files` on the disk, for [`RepoStores::put_files`], which is all that's
+    /// left to do then. They go again with the answer.
+    pub async fn place(&self, repo: RepoId, files: Vec<Packed>) -> Result<Placed, Error> {
+        let dir = self.blobs_dir(repo);
+        let files = tokio::task::spawn_blocking(move || {
+            let place = |f: Packed| {
+                let beside = match f.data.len() >= OUTSIDE {
+                    true => Some(write_beside(&dir, &f.sha, &f.data)?),
+                    false => None,
+                };
+                Ok((f, beside))
+            };
+            files.into_iter().map(place).collect::<std::io::Result<_>>()
+        });
+        let files = files.await.map_err(|_| Error::Panicked)?;
+        Ok(Placed(files.map_err(Error::Io)?))
+    }
+
+    /// Stores `files` and then whatever else `with` writes, all at once: nothing needs a file until
     /// `with` says what does. Nothing is written if it answers `None`.
     pub async fn put_files<T, F>(
         &self,
         repo: RepoId,
-        files: Vec<Packed>,
+        files: Placed,
         now: i64,
         with: F,
     ) -> Result<Option<T>, Error>
@@ -185,37 +270,22 @@ impl RepoStores {
         F: FnOnce(&Transaction) -> QueryResult<Option<T>> + Send + 'static,
     {
         let dir = self.blobs_dir(repo);
-        let at = dir.clone();
-        let files = tokio::task::spawn_blocking(move || {
-            let beside = |f: Packed| {
-                let beside = match f.data.len() >= OUTSIDE {
-                    true => Some(write_beside(&at, &f.sha, &f.data)?),
-                    false => None,
-                };
-                Ok((f, beside))
-            };
-            files
-                .into_iter()
-                .map(beside)
-                .collect::<std::io::Result<Vec<_>>>()
-        })
-        .await
-        .map_err(|_| Error::Panicked)?
-        .map_err(Error::Io)?;
         self.files
             .write(repo, Caller::Sweep, move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                let Some(out) = with(&tx)? else {
-                    return Ok(None);
-                };
                 let mut blobs = HashSet::new();
-                for (f, beside) in &files {
-                    if let Some(Beside(path)) = beside {
-                        std::fs::rename(path, dir.join(file_name(&f.sha))).map_err(io)?;
-                    }
+                for (f, beside) in &files.0 {
                     let data = beside.is_none().then_some(&f.data[..]);
                     q::put_blob(&tx, &f.sha, f.size, f.data.len() as i64, Some(now), data)?;
                     blobs.insert(f.sha);
+                }
+                let Some(out) = with(&tx)? else {
+                    return Ok(None);
+                };
+                for (f, beside) in &files.0 {
+                    if let Some(Beside(path)) = beside {
+                        std::fs::rename(path, dir.join(file_name(&f.sha))).map_err(io)?;
+                    }
                 }
                 mark(&tx, &blobs, now)?;
                 tx.commit()?;
@@ -224,25 +294,23 @@ impl RepoStores {
             .await
     }
 
-    /// The file whose blob is `sha`; `None` if the store doesn't hold it. Whoever reads it for an
-    /// account has checked first that it may.
-    pub async fn file(&self, repo: RepoId, sha: Sha) -> Result<Option<Vec<u8>>, Error> {
-        let path = self.blobs_dir(repo).join(file_name(&sha));
-        self.read(repo, Caller::Request, move |c| {
-            let Some(b) = q::blob(c, &sha)? else {
-                return Ok(None);
-            };
-            let data = match b.data {
-                Some(data) => data,
-                None => match std::fs::read(path) {
-                    Ok(data) => data,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                    Err(e) => return Err(io(e)),
-                },
-            };
-            unpack(&data, b.size).map(Some).map_err(io)
-        })
-        .await
+    /// The file whose blob is `sha`, by the store's connection `c`; `None` if it doesn't hold it.
+    /// Whoever reads it for an account has checked first that it may.
+    pub fn file(&self, c: &Connection, repo: RepoId, sha: &Sha) -> QueryResult<Option<File>> {
+        let Some(b) = q::blob(c, sha)? else {
+            return Ok(None);
+        };
+        let at = match b.data {
+            Some(data) => At::Row(Arc::new(data)),
+            None => {
+                let path = self.blobs_dir(repo).join(file_name(sha));
+                if !path.exists() {
+                    return Ok(None);
+                }
+                At::Beside(path)
+            }
+        };
+        Ok(Some(File { size: b.size, at }))
     }
 
     /// Which of `blobs` the store holds, whole.
@@ -275,7 +343,7 @@ impl RepoStores {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let gone = q::blobs_unused(&tx, before)?;
                 for b in &gone {
-                    q::drop_blob(&tx, &b.sha)?;
+                    drop_blob(&tx, &b.sha)?;
                 }
                 tx.commit()?;
                 if !gone.is_empty() {
@@ -328,6 +396,7 @@ impl RepoStores {
                     q::set_commits_list(&tx, p.number, head, &digest(&list), None)?;
                 }
                 q::forget_blobs(&tx)?;
+                q::forget_diffs(&tx)?;
                 q::forget_sides(&tx)?;
                 q::forget_code(&tx)?;
                 q::forget_commits(&tx)?;

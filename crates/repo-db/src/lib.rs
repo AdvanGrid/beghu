@@ -15,7 +15,7 @@ include!(concat!(env!("OUT_DIR"), "/db.rs"));
 
 mod code;
 
-pub use code::{Packed, Sha, Side, keep_less, pack, put_sides};
+pub use code::{File, Packed, Placed, Sha, Side, keep_less, pack, put_sides};
 pub use dbrt::mirrors::{CatchUp, Config, Decision, Notice};
 pub use dbrt::{Caller, Error};
 /// The connection and result types `q`'s functions take and return.
@@ -185,7 +185,7 @@ pub fn pull_disk(path: &Path, number: i64, scratch: &Path) -> rusqlite::Result<(
         let mut outside = 0;
         for b in q::blobs_unused(&c, 0)? {
             outside += if b.outside { b.packed } else { 0 };
-            q::drop_blob(&c, &b.sha)?;
+            code::drop_blob(&c, &b.sha)?;
         }
         c.execute_batch("VACUUM")?;
         Ok(((with - used(&c)?).max(0) as u64 + outside as u64, whole))

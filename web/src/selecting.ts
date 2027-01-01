@@ -36,23 +36,30 @@ export type Fetching = {
 
 const [fetching, setFetching] = createSignal<ReadonlyMap<string, Fetching>>(new Map());
 
-const keyOf = (repo: string, number: number) => `${repo}/${number}`.toLowerCase();
+/** A PR, or a file of it. */
+const keyOf = (repo: string, number: number, path?: string) => `${repo}/${number}`.toLowerCase() + (path === undefined ? "" : `:${path}`);
 
-/** The failing read of the PR at `a`, if beghu says there's one. */
-export function fetchOf(a: At): Fetching | undefined {
-  return fetching().get(atString(a).toLowerCase());
+/** The failing read of the PR at `a`, or of one file of it, if beghu says there's one. */
+export function fetchOf(a: At, path?: string): Fetching | undefined {
+  return fetching().get(keyOf(`${a.owner}/${a.repo}`, a.number, path));
 }
 
 /** A `fetch` event. */
 export function noteFetch(f: StreamFetch): void {
   const next = new Map(untrack(fetching));
-  next.set(keyOf(f.repo, f.number), {
+  next.set(keyOf(f.repo, f.number, f.path), {
     attempt: f.attempt,
     of: f.of,
     wait: f.wait ?? 0,
     at: f.wait === null ? undefined : performance.now() + f.wait * 1000,
   });
   setFetching(next);
+}
+
+/** The file arrived, or failed: nothing of it is retried now. */
+export function forgetFileFetch(a: At, path: string): void {
+  const next = new Map(untrack(fetching));
+  if (next.delete(keyOf(`${a.owner}/${a.repo}`, a.number, path))) setFetching(next);
 }
 
 /** The PR's facts arrived, or (with no PR named) the stream missed whatever came. */

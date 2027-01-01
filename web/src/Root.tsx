@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettl
 import { revalidate, useLocation, useNavigate } from "@solidjs/router";
 import { Dynamic } from "@solidjs/web";
 import { SessionEnded, forgetRemembered, getIssues, getMe, getTree, signIn, signInUrl } from "./api";
-import { isViewPath } from "./analysis";
+import { isViewPath } from "./viewUrl";
 import { atOfPath, atString, idAt } from "./at";
 import { FilterBar } from "./FilterBar";
 import { IssueList } from "./IssueList";

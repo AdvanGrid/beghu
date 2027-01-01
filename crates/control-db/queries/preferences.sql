@@ -82,6 +82,11 @@ UPDATE preferences SET
   key_open_on_github = CASE :action WHEN 'openOnGitHub' THEN :binding ELSE key_open_on_github END,
   key_open_folder = CASE :action WHEN 'openFolder' THEN :binding ELSE key_open_folder END,
   key_all_folders = CASE :action WHEN 'allFolders' THEN :binding ELSE key_all_folders END,
+  key_pr_view = CASE :action WHEN 'prView' THEN :binding ELSE key_pr_view END,
+  key_next_file = CASE :action WHEN 'nextFile' THEN :binding ELSE key_next_file END,
+  key_previous_file = CASE :action WHEN 'previousFile' THEN :binding ELSE key_previous_file END,
+  key_whole_file = CASE :action WHEN 'wholeFile' THEN :binding ELSE key_whole_file END,
+  key_fold_group = CASE :action WHEN 'foldGroup' THEN :binding ELSE key_fold_group END,
   key_help = CASE :action WHEN 'help' THEN :binding ELSE key_help END
 WHERE github_user_id = :github_user_id AND :action IN ('next', 'previous', 'first', 'last',
   'openIssue', 'toList', 'focusFilter', 'create', 'toggleMode', 'focusIssue', 'collapse', 'expand', 'labels', 'assignees',
@@ -90,7 +95,8 @@ WHERE github_user_id = :github_user_id AND :action IN ('next', 'previous', 'firs
   'canvasEscape', 'openFold', 'partLeft', 'partRight', 'partUp', 'partDown', 'nextLine', 'previousLine',
   'nextStep', 'previousStep', 'help', 'diff', 'fromOlder', 'fromNewer', 'toOlder', 'toNewer', 'nextChange',
   'previousChange', 'prTab1', 'prTab2', 'prTab3', 'prTab4', 'prTab5', 'filesTab', 'checksTab',
-  'commitsTab', 'wholeDescription', 'openOnGitHub', 'openFolder', 'allFolders');
+  'commitsTab', 'wholeDescription', 'openOnGitHub', 'openFolder', 'allFolders', 'prView',
+  'nextFile', 'previousFile', 'wholeFile', 'foldGroup');
 
 -- The account's own bindings, by action (as the web app names it): only those it set, '' for
 -- one it left unbound. An action not listed has the preset's.
@@ -158,7 +164,12 @@ UNION ALL SELECT 'commitsTab' AS "action!: String", key_commits_tab AS "binding!
 UNION ALL SELECT 'wholeDescription' AS "action!: String", key_whole_description AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_whole_description IS NOT NULL
 UNION ALL SELECT 'openOnGitHub' AS "action!: String", key_open_on_github AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_open_on_github IS NOT NULL
 UNION ALL SELECT 'openFolder' AS "action!: String", key_open_folder AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_open_folder IS NOT NULL
-UNION ALL SELECT 'allFolders' AS "action!: String", key_all_folders AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_all_folders IS NOT NULL;
+UNION ALL SELECT 'allFolders' AS "action!: String", key_all_folders AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_all_folders IS NOT NULL
+UNION ALL SELECT 'prView' AS "action!: String", key_pr_view AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_pr_view IS NOT NULL
+UNION ALL SELECT 'nextFile' AS "action!: String", key_next_file AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_next_file IS NOT NULL
+UNION ALL SELECT 'previousFile' AS "action!: String", key_previous_file AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_previous_file IS NOT NULL
+UNION ALL SELECT 'wholeFile' AS "action!: String", key_whole_file AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_whole_file IS NOT NULL
+UNION ALL SELECT 'foldGroup' AS "action!: String", key_fold_group AS "binding!" FROM preferences WHERE github_user_id = :github_user_id AND key_fold_group IS NOT NULL;
 
 -- Disconnect: the account's preferences go.
 -- name: delete_preferences :exec

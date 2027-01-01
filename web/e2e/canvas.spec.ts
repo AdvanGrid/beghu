@@ -23,6 +23,8 @@ import { bare, serve } from "./analyses";
 type Json = Record<string, any>;
 const V2 = JSON.parse(readFileSync(fileURLToPath(new URL("../../fixtures/pr-view/beghu-191/analysis-v2.json", import.meta.url)), "utf8")) as Json;
 const VIEW = "/AdvanGrid/beghu/pull/191/view";
+/** The view on its canvas: a bare link opens Files. */
+const CANVAS = `${VIEW}?tab=canvas`;
 const GRAPH = "**/api/AdvanGrid/beghu/pulls/191/analysis";
 
 const nodeOf = (id: string): Json => V2.nodes.find((n: Json) => n.id === id);
@@ -63,15 +65,11 @@ async function signIn(context: BrowserContext, login = "tomsj"): Promise<Page> {
  * drawing into view (the start view shows its top left at 85% or more, and the canvas clips).
  */
 async function open(page: Page, search = "", opts: { fit?: boolean } = {}): Promise<void> {
-  await page.goto(VIEW + search);
+  await page.goto(search ? VIEW + search : CANVAS);
   // A first open may wait on Vite compiling the view, or the server reading the analysis.
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
-  if (opts.fit) {
-    const zoom = page.locator('[data-perf="zoom-level"]');
-    const before = await zoom.textContent();
-    await page.locator('[data-perf="zoom-fit"]').click();
-    await expect.poll(() => zoom.textContent()).not.toBe(before);
-  }
+  // It fits within the click. The zoom may be the start view's already.
+  if (opts.fit) await page.locator('[data-perf="zoom-fit"]').click();
 }
 
 /** The ids of the drawn closed blocks (the no-lines grid aside). */
@@ -748,7 +746,7 @@ test("The start view: the content's width fitted, never under 85%, from the chan
 test("The start view keeps a people column left of the changed one in view when the drawing fits", async ({ context }) => {
   const page = await signIn(context);
   // Wide enough for External's whole drawing at 85% or more, the panel open beside it.
-  await page.setViewportSize({ width: 1920, height: 1000 });
+  await page.setViewportSize({ width: 2560, height: 1000 });
   await open(page, "?lens=external");
   const people = item(page, "column:people");
   await expect(people).toBeVisible();
@@ -756,6 +754,9 @@ test("The start view keeps a people column left of the changed one in view when 
   expect(col.x).toBeLessThan(changed.x);
   // The drawing's left edge at the margin, the people column in view; the top still the changed column's.
   expect(col.x).toBeGreaterThanOrEqual(vp.x + 23);
+  // It's placed in the room the panel leaves: the last column is in view too.
+  const right = await page.locator('[data-item^="column:"]:not([hidden] *)').evaluateAll((els) => Math.max(...els.map((e) => e.getBoundingClientRect().right)));
+  expect(right).toBeLessThanOrEqual(vp.x + vp.width);
   expect(Math.abs(changed.y - vp.y - 24)).toBeLessThan(2);
 });
 
@@ -1128,7 +1129,7 @@ test("The crumb (#219 §3) for a part, a line, a group, a conflict and several p
   const sel2 = () => new URL(p2.url()).searchParams.get("sel");
   const at2 = () => new URL(p2.url()).searchParams.get("at");
   const go2 = async (search: string) => {
-    await p2.goto(VIEW + search);
+    await p2.goto(search ? VIEW + search : CANVAS);
     await expect(p2.locator('[data-perf="canvas-viewport"]')).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   };
   const sub = v1.purposes.find((x: Json) => x.parent);

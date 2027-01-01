@@ -1,0 +1,17 @@
+[package]
+name = "diff"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "beghu's line diff of two files: Myers as git runs it, with changes cut where a block became another. It reads untrusted bytes through a reader, so time and memory are bounded. No I/O of its own."
+
+[dependencies]
+gix-imara-diff = "=0.3.4"
+memchr = "2"
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

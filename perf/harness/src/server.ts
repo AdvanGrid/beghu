@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { uploadTiles } from "./analyses.ts";
 import { Session, settle } from "./http.ts";
+import { firstScreen, largestOf, pullFiles } from "./pullFiles.ts";
 import { scanEvidence, STATE_PRS, type Stack } from "./stack.ts";
 import type { Probe, Sample } from "./suite.ts";
 
@@ -67,6 +68,10 @@ export async function serverProbes(stack: Stack, opts: { quick?: boolean } = {})
     const d = JSON.parse(a.body.toString()) as { id: number; pull: { digest: string } | null };
     if (!d.pull) throw new Error(`the repo store doesn't hold PR ${LARGE}`);
     endpoints.push(["pr-detail", `/api/issues/${d.id}`], ["pr-files", `${path}/files/${d.pull.digest}`]);
+    // Files (#263): the diff of its largest file. The first ask may wait on Fake GitHub's git.
+    const files = await pullFiles(s, repo, LARGE);
+    if (!files) throw new Error(`beghu serves no diffs of PR ${LARGE}`);
+    endpoints.push(["file-diff", files.diff(largestOf(files))!]);
   }
   const probes: Probe[] = endpoints.map(([name, path]) => ({
     name: `server.${name}`,
@@ -82,6 +87,29 @@ export async function serverProbes(stack: Stack, opts: { quick?: boolean } = {})
       return out;
     },
   }));
+
+  // What Files opens a typical PR with: the diffs of its first screen, each its own answer.
+  if (!opts.quick) {
+    const files = await pullFiles(s, STATE_PRS.repo, STATE_PRS.typical);
+    if (!files) throw new Error(`beghu serves no diffs of PR ${STATE_PRS.typical}`);
+    probes.push({
+      name: "server.first-diffs",
+      gates: ["server.first-diffs.kb"],
+      async sample(): Promise<Sample> {
+        let bytes = 0;
+        const each: string[] = [];
+        for (const f of firstScreen(files)) {
+          const path = files.diff(f);
+          if (path === undefined) continue;
+          const a = await s.get(path);
+          if (a.status !== 200) throw new Error(`${path}: ${a.status} ${a.body.toString().slice(0, 200)}`);
+          bytes += a.wire.length;
+          each.push(`${f.path} ${(a.wire.length / 1024).toFixed(1)}`);
+        }
+        return { values: { "server.first-diffs.kb": bytes / 1024 }, evidence: { "server.first-diffs.kb": each } };
+      },
+    });
+  }
 
   // The PR view's analysis (#178): the graph answer and the claims answer of the tile shaped as
   // #2627, as the view asks for them (brotli: the bytes as sent). Both tiles are uploaded first,

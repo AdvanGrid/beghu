@@ -5,6 +5,7 @@
 
 pub mod code;
 pub mod git;
+pub mod kinds;
 pub mod recorded;
 pub mod state;
 pub mod tile;

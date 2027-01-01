@@ -34,6 +34,8 @@
 // | stepping through users, j/k and Previous/Next through     | `stepping`  | the first step   |
 // | steps                                                     |             | a new entry,     |
 // |                                                           |             | then replaces    |
+// | going through files, and picking a line (Files writes      | (none)      | replaces it      |
+// | these itself: files/Files.tsx)                            |             |                  |
 // | the panel's tab; hovering, lighting, pinning a legend row | (none)      | none             |
 //
 // The order of actions is a tab (#219 §5, `tab=order`): a step picked from outside it switches to
@@ -65,6 +67,8 @@ export const HISTORY = {
 export interface Nav {
   /** The view's state, from its URL. */
   state: () => ViewState;
+  /** The tab of the canvas's three that's on, or was when Files was opened: what's drawn. */
+  on: () => Tab;
   /** The focus the view shows: the URL's, forwarded to this analysis. */
   sel: () => Sel | undefined;
   /** The scope the view stands in: the URL's `at` (or its default), forwarded, as the analysis can fold it. */

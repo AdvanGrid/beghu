@@ -2,6 +2,7 @@
 // and whether the whole description shows. Another PR starts with none of it. Coming back to a tab
 // finds it as it was.
 import { createSignal } from "solid-js";
+import { setLastRead } from "./read";
 
 interface State {
   pr: number;
@@ -39,4 +40,10 @@ export const rowKey = { folder: (path: string) => `d:${path}`, file: (path: stri
 /** Opens folder `path` in Files and selects it, for Files to open at. */
 export function openIn(pr: number, path: string): void {
   change(pr, { open: new Set([...(now.pr === pr ? now.open : []), path]), row: rowKey.folder(path), show: true });
+}
+
+/** The PR view's Files shows `path`: in the panel its row is the selected one, its folder open. */
+export function noteRead(where: string, pr: number, path: string, folder: string): void {
+  setLastRead(where, path);
+  change(pr, { open: new Set([...(now.pr === pr ? now.open : []), folder]), row: rowKey.file(path), show: true });
 }

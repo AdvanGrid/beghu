@@ -1,26 +1,39 @@
 // The Files tab: the folders a PR changes, as the server grouped them (repo_store/folders.rs),
 // closed at first, each with its files under it: a tree with one tab stop, its selected row. The
 // keys move the selection from the list too (Shift+J, Shift+K); in the panel `o`, and Enter on
-// the row, open a folder in place and a file's diff on GitHub.
+// the row, open a folder in place, and a file's diff in the PR view (pr-view/files/): on GitHub on
+// a page, which doesn't have it yet, and while beghu may not read the PR's code.
+//
+// A file's diff loads as the pointer or the selection rests on its row, and a folder's first files'
+// on its own, so opening either finds them here.
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createSignal, onSettled, Show, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, onCleanup, onSettled, Show, untrack, type Accessor } from "solid-js";
+import { useLocation } from "@solidjs/router";
 import type { PullBusyFolder } from "../bindings/PullBusyFolder";
 import type { PullFile } from "../bindings/PullFile";
 import type { PullFiles } from "../bindings/PullFiles";
 import type { PullFolder } from "../bindings/PullFolder";
+import { Cap } from "../Cap";
 import { CueLine, cueStyles } from "../cue";
 import type { DetailIntent } from "../HeldDetail";
 import { area, touch } from "../keys";
+import { pages } from "../pages";
 import { colors, fonts, media } from "../tokens.stylex";
+import { onTab, viewPath } from "../viewUrl";
+import { firstOf, preloadDiffs } from "./diffs";
+import { diffAt, FileMark } from "./file";
 import { createHeldList, END } from "./held";
 import { filesOf, followed } from "./lists";
-import { Behind, Cap, FolderParts, Lines, ListedOnly, many, Nothing, onGitHub, row as rowLook, type Pull } from "./parts";
+import { Behind, FolderParts, Lines, ListedOnly, many, Nothing, onGitHub, row as rowLook, type Pull } from "./parts";
 import { placeOf, Rows, type Placed, type RowsApi } from "./Rows";
 import { change, rowKey, stateOf } from "./state";
 
 /** The rows' heights, in px. */
 const FOLDER_H = 28;
 const FILE_H = 24;
+/** How long the pointer, or the selection, rests on a row before its diffs load: as the list's do. */
+const HOVER_MS = 65;
+const REST_MS = 150;
 
 /** `pos` of `of`: its place among the folders, or among its folder's files. */
 type Place = { key: string; h: number; pos: number; of: number };
@@ -130,6 +143,25 @@ function Tree(props: { pr: number; d: Pull; files: PullFiles; scroller: HTMLElem
     setFolder(r.folder.path, !r.open);
     select(r.key);
   };
+  let resting: ReturnType<typeof setTimeout> | undefined;
+  /** Loads what `r` opens once it has been rested on for `ms`; undefined: it was left. */
+  const rest = (r: TreeRow | undefined, ms: number) => {
+    clearTimeout(resting);
+    if (!r || untrack(pages)) return;
+    resting = setTimeout(() => {
+      const { files } = untrack(() => props);
+      const of = "file" in r ? [r.file] : firstOf(files.folders.find((f) => f.path === r.folder.path)?.files ?? []);
+      preloadDiffs(untrack(() => props.d), of, files.diffs);
+    }, ms);
+  };
+  onCleanup(() => clearTimeout(resting));
+  // Once the reader has picked a row: the first is only where the tree starts.
+  createEffect(
+    () => (state().row === undefined ? undefined : selected()?.key),
+    (key) => {
+      if (key !== undefined) rest(untrack(selected), REST_MS);
+    },
+  );
   const all = () => {
     const open = untrack(state).open.size === 0 ? new Set(untrack(held.shown).map((f) => f.path)) : new Set<string>();
     const r = untrack(selected);
@@ -214,7 +246,7 @@ function Tree(props: { pr: number; d: Pull; files: PullFiles; scroller: HTMLElem
         onKeyDown={onKey}
         after={<Show when={held.opening(END)}>{(n) => <CueLine label={many(n(), "new row")} />}</Show>}
       >
-        {(p) => <TreeItem p={p} d={props.d} top={top()} selected={p().i === at()} held={held} act={act} focused={(key) => change(pr, { row: key })} />}
+        {(p) => <TreeItem p={p} d={props.d} top={top()} selected={p().i === at()} held={held} act={act} rest={(r) => rest(r, HOVER_MS)} focused={(key) => change(pr, { row: key })} />}
       </Rows>
       <Show when={total() > listed()}>
         <ListedOnly href={onGitHub(props.d, "/files")}>{`GitHub lists only ${listed().toLocaleString("en")} of the ${many(total(), "file")}`}</ListedOnly>
@@ -223,14 +255,6 @@ function Tree(props: { pr: number; d: Pull; files: PullFiles; scroller: HTMLElem
   );
 }
 
-/** What a file's change is called, its mark, and the mark's colour. */
-const STATUS: Record<string, readonly [mark: string, look: "added" | "removed" | "changed" | "moved"]> = {
-  added: ["+", "added"],
-  removed: ["−", "removed"],
-  renamed: ["→", "moved"],
-  copied: ["+", "added"],
-};
-
 function TreeItem(props: {
   p: Accessor<Placed<TreeRow>>;
   d: Pull;
@@ -238,6 +262,8 @@ function TreeItem(props: {
   selected: boolean;
   held: { opening: (key: string) => number | undefined; leaving: (key: string) => boolean; arrived: (key: string) => boolean };
   act: (row: TreeRow) => void;
+  /** The pointer is on this row, or on it no more. */
+  rest: (row: TreeRow | undefined) => void;
   focused: (key: string) => void;
 }) {
   const r = () => props.p().row;
@@ -264,31 +290,33 @@ function TreeItem(props: {
   });
   if (file) {
     const f = () => (r() as FileRow).file;
-    const mark = () => STATUS[f().status] ?? (["~", "changed"] as const);
     const cut = () => f().path.lastIndexOf("/") + 1;
     const under = () => (r() as FileRow).folder;
-    const href = diffAt(
+    const location = useLocation();
+    const github = diffAt(
       () => props.d,
       () => f().path,
     );
+    const away = () => pages() || props.d.pull?.missing !== undefined;
     return (
       <a
         {...common()}
         aria-level={2}
-        href={href()}
-        target="_blank"
-        rel="noreferrer external"
+        href={away() ? github() : viewPath(props.d) + onTab("", "files", { file: f().path })}
+        state={away() ? undefined : JSON.stringify({ back: location.pathname + location.search })}
+        target={away() ? "_blank" : undefined}
+        rel={away() ? "noreferrer external" : undefined}
         data-perf="file"
         data-path={f().path}
         title={f().previous === undefined ? f().path : `${f().previous} → ${f().path}`}
         style={{ "--y": `${props.p().y}px`, "--h": `${r().h}px` }}
         {...look()}
         onClick={() => props.focused(r().key)}
+        onPointerEnter={() => props.rest(r())}
+        onPointerLeave={() => props.rest(undefined)}
       >
         {line}
-        <span role="img" aria-label={f().status} {...stylex.attrs(s.mark, s[mark()[1]])}>
-          {mark()[0]}
-        </span>
+        <FileMark status={f().status} />
         <span {...stylex.attrs(s.path)}>
           <span {...stylex.attrs(s.dir)}>{f().path.slice(under() === "" ? 0 : under().length + 1, cut())}</span>
           <span {...stylex.attrs(s.name)}>{f().path.slice(cut())}</span>
@@ -299,7 +327,7 @@ function TreeItem(props: {
   }
   const f = () => r() as FolderRow;
   return (
-    <div {...common()} aria-level={1} aria-expanded={f().open ? "true" : "false"} data-perf="folder" data-path={f().folder.path} style={{ "--y": `${props.p().y}px`, "--h": `${r().h}px` }} {...look()} onClick={() => props.act(r())}>
+    <div {...common()} aria-level={1} aria-expanded={f().open ? "true" : "false"} data-perf="folder" data-path={f().folder.path} style={{ "--y": `${props.p().y}px`, "--h": `${r().h}px` }} {...look()} onClick={() => props.act(r())} onPointerEnter={() => props.rest(r())} onPointerLeave={() => props.rest(undefined)}>
       {line}
       <span aria-hidden="true" {...stylex.attrs(s.chevron)}>
         {f().open ? "▾" : "▸"}
@@ -307,22 +335,6 @@ function TreeItem(props: {
       <FolderParts f={f().folder} top={props.top} />
     </div>
   );
-}
-
-/**
- * Where a file's diff is on GitHub: its place on the PR's page is the SHA-256 of its path, which
- * takes the browser a moment, and only a secure page may ask for. Until then, the page.
- */
-function diffAt(d: Accessor<Pull>, path: Accessor<string>): Accessor<string> {
-  const [hash, setHash] = createSignal("");
-  createEffect(path, (p) => {
-    let on = true;
-    void crypto.subtle?.digest("SHA-256", new TextEncoder().encode(p)).then((h) => {
-      if (on) setHash([...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join(""));
-    });
-    return () => (on = false);
-  });
-  return () => onGitHub(d(), `/files${hash() && `#diff-${hash()}`}`);
 }
 
 const s = stylex.create({
@@ -393,24 +405,6 @@ const s = stylex.create({
     flexShrink: 0,
     fontSize: 9,
     width: 10,
-  },
-  mark: {
-    flexShrink: 0,
-    fontWeight: 700,
-    textAlign: "center",
-    width: 10,
-  },
-  added: {
-    color: colors.open,
-  },
-  removed: {
-    color: colors.danger,
-  },
-  changed: {
-    color: colors.warn,
-  },
-  moved: {
-    color: colors.muted,
   },
   // Too long for the row, a path loses its folders' end before its name.
   path: {

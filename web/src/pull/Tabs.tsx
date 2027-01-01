@@ -11,6 +11,7 @@
 import * as stylex from "@stylexjs/stylex";
 import { createEffect, createMemo, createSignal, Errored, flush, For, Loading, onCleanup, Show, untrack, type Element } from "solid-js";
 import type { DetailIntent, Unit } from "../HeldDetail";
+import { Cap } from "../Cap";
 import { touch, type Action } from "../keys";
 import { detailBars } from "../layout.stylex";
 import { pages } from "../pages";
@@ -22,7 +23,7 @@ import { PullFacts } from "./Facts";
 import { Files } from "./Files";
 import { hidesPull, showsPull } from "./lists";
 import { CodeState } from "./Missing";
-import { Cap, Nothing, onGitHub, TabFailure, type Pull } from "./parts";
+import { Nothing, onGitHub, TabFailure, type Pull } from "./parts";
 import { change, enter, openIn, stateOf } from "./state";
 import { createSwipe, type Places } from "./swipe";
 

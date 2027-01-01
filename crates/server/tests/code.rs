@@ -16,6 +16,7 @@ use repo_db::{Caller, Connection, QueryResult, RepoStores, Sha, q};
 use rusqlite::OpenFlags;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::io::Read as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -152,7 +153,15 @@ impl Store {
 
     /// The blob's content, if the store holds it.
     async fn blob(&self, sha: Sha) -> Option<Vec<u8>> {
-        self.stores().await.file(self.id, sha).await.unwrap()
+        let (stores, id) = (self.stores().await.clone(), self.id);
+        let file = self.read(move |c| stores.file(c, id, &sha)).await?;
+        let mut bytes = Vec::new();
+        match file.open() {
+            Ok(mut f) => f.read_to_end(&mut bytes).unwrap(),
+            // It went since.
+            Err(_) => return None,
+        };
+        Some(bytes)
     }
 
     async fn until_gone(&self, sha: Sha) {
@@ -698,12 +707,20 @@ async fn a_large_file_is_beside_the_store_and_a_crash_halfway_is_put_right() {
             .await
         }
     };
+    // The state PRs have some of their own.
+    store.until_whole().await;
+    let others = store.beside();
+    let beside = || -> Vec<String> {
+        let mut all = store.beside();
+        all.retain(|f| !others.contains(f));
+        all
+    };
     let (one, two) = (noise(20_000, 1), noise(20_000, 2));
     push(&s, &pr, with(&one)).await;
     let sha = at(one.clone()).await;
     let size = std::fs::metadata(store.outside(sha)).unwrap().len();
     assert!((100 << 10..one.len() as u64).contains(&size), "{size}");
-    assert_eq!(store.beside(), [format!("{}.zst", hex(&sha))]);
+    assert_eq!(beside(), [format!("{}.zst", hex(&sha))]);
 
     // A crash after the next one's file was in place and before its row was: the row that's read
     // is the file's. And what a crash before that left, under its temporary name.
@@ -732,7 +749,7 @@ async fn a_large_file_is_beside_the_store_and_a_crash_halfway_is_put_right() {
     assert_eq!(at(two.clone()).await, next);
     store.until_gone(sha).await;
     until(WAIT, "nothing else beside the store", || async {
-        (store.beside() == [format!("{}.zst", hex(&next))]).then_some(())
+        (beside() == [format!("{}.zst", hex(&next))]).then_some(())
     })
     .await;
 
@@ -950,9 +967,15 @@ async fn an_app_that_does_not_ask_is_said_to_be_the_servers_own() {
     .await;
     s.restart_with(ahead).await;
     let b = tomsj(&s).await;
-    let p = until_missing(&s, &b, &pr).await;
-    assert_eq!(p["missing"]["cause"]["who"], "installation");
-    assert_eq!(waiting(&s, &b).await, [OWNER]);
+    // Until GitHub has said so, it's as it was before the start.
+    until_section(&s, &b, &pr, "the owner to ask", |p| {
+        p["missing"]["cause"]["who"] == "installation"
+    })
+    .await;
+    until(WAIT, "the owner who has to approve", || async {
+        (waiting(&s, &b).await == [OWNER]).then_some(())
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1098,6 +1121,47 @@ async fn an_uninstall_or_a_suspension_deletes_the_code_at_once() {
     for id in others {
         Store::of(&s, id).until_deleted().await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repo_taken_out_of_the_installation_keeps_nothing_of_a_fetch_under_way() {
+    let s = start_with(ahead).await;
+    let b = tomsj(&s).await;
+    let pr = state_pr(&s, &b, ONE_COMMIT).await;
+    let store = Store::of(&s, REPO_ID);
+    store.until_whole().await;
+    quiet(&s).await;
+    // The accounts can't be asked what they still see, so they go on syncing the repo.
+    fail(
+        &s,
+        json!({ "endpoint": "GET /user/installations", "status": 502, "count": 1_000 }),
+    )
+    .await;
+    let slow = json!({ "endpoint": "/*/*/git-upload-pack", "ms": 1_500, "count": 1_000 });
+    s.fake("POST", "/faults/latency", slow).await;
+    let before = calls(&s).await["GIT fetch"];
+    push(&s, &pr, json!({})).await;
+    until(WAIT, "a fetch under way", || async {
+        (calls(&s).await["GIT fetch"] > before).then_some(())
+    })
+    .await;
+
+    // The installation still grants Contents, for the repos it has left.
+    let removed = json!({
+        "action": "removed",
+        "installation": { "id": 41_000_001 },
+        "repositories_removed": [{ "id": REPO_ID, "full_name": REPO }],
+        "sender": { "id": 1, "login": "someone" },
+    });
+    let status = s
+        .deliver("installation_repositories", "taken-out", &removed)
+        .await;
+    assert!(status < 300, "{status}");
+    store.until_erased().await;
+    // Longer than what was under way took.
+    quiet_git(&s).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!store.read(q::holds_code).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]

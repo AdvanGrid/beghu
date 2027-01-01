@@ -81,14 +81,10 @@ async function signIn(context: BrowserContext, login = "tomsj"): Promise<Page> {
 
 /** Opens the view at `search`, once the canvas has drawn; with `fit`, the whole drawing in view. */
 async function open(page: Page, search = "", opts: { fit?: boolean; view?: string } = {}): Promise<void> {
-  await page.goto((opts.view ?? VIEW) + search);
+  await page.goto((opts.view ?? VIEW) + (search || "?tab=canvas"));
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
-  if (opts.fit) {
-    const zoom = page.locator('[data-perf="zoom-level"]');
-    const before = await zoom.textContent();
-    await page.locator('[data-perf="zoom-fit"]').click();
-    await expect.poll(() => zoom.textContent()).not.toBe(before);
-  }
+  // It fits within the click. The zoom may be the start view's already.
+  if (opts.fit) await page.locator('[data-perf="zoom-fit"]').click();
 }
 
 /** Chooses the panel's tab `key` (PanelTabs.tsx): `conflicts`, `changes`, `questions`… */
@@ -683,14 +679,14 @@ test("A link followed in the panel: the browser's Back is the way back (no ← o
   await page.locator('[data-perf="tab-path"]').click();
   await expect.poll(tabOf).toBe("path");
   await page.locator('[data-perf="tab-canvas"]').click();
-  await expect.poll(tabOf).toBeNull();
+  await expect.poll(tabOf).toBe("canvas");
   // After a reload, Back still walks the entries: an entry with no snapshot draws its scope's fold.
   await page.reload();
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   await page.goBack();
   await expect.poll(tabOf).toBe("path");
   await page.goBack();
-  await expect.poll(tabOf).toBeNull();
+  await expect.poll(tabOf).toBe("canvas");
   expect(selOf(page)).toBe(landed);
   await page.goBack();
   await expect.poll(() => selOf(page)).toBe(at.id);
@@ -1092,6 +1088,8 @@ test("Purpose vs purpose: both rows name a purpose with its dot", async ({ conte
   });
   await open(page);
   await tab(page, "conflicts");
+  // The cards' chunk again, after the reload.
+  await expect(card.locator('[data-perf="conflict-who"]')).toHaveCount(2);
   const shown = await card.locator('[data-perf="conflict-who"] > span').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width > 1));
   expect(shown).toEqual([true, true]);
 });

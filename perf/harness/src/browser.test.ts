@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { viewModulesIn } from "./browser.ts";
+import { canvasOnly, filesChunks, viewChunks, viewModulesIn } from "./browser.ts";
 
 /** A build's `.vite/`: its module list, and a manifest with the view in `assets/View-b.js`. */
 function build(list: Record<string, string[]> | undefined): string {
@@ -49,6 +49,24 @@ test("the PR panel's own modules count too, and an issue panel's don't", () => {
       "/assets/Pull-d.js: src/Pull.tsx",
       "/assets/Pull-d.js: src/pull/Tabs.tsx",
     ]);
+  } finally {
+    rmSync(web, { recursive: true });
+  }
+});
+
+test("the canvas and Files each count the shell's chunks once, and neither the other's; a build from before Files has the view alone", () => {
+  const web = build(undefined);
+  const write = (manifest: unknown) => writeFileSync(join(web, ".vite", "manifest.json"), JSON.stringify(manifest));
+  const view = { file: "assets/View-b.js", imports: ["index.html", "_common.js"] };
+  const shared = { "index.html": { file: "assets/index-a.js", isEntry: true }, "_common.js": { file: "assets/common-c.js" }, "src/pr-view/View.tsx": view };
+  try {
+    write({ ...shared, "src/pr-view/canvas/Canvas.tsx": { file: "assets/Canvas-d.js", imports: ["_explorers.js"] }, "_explorers.js": { file: "assets/explorers-e.js", imports: ["_common.js"] }, "src/pr-view/path/Path.tsx": { file: "assets/Path-g.js", imports: ["_explorers.js"] }, "src/pr-view/files/Files.tsx": { file: "assets/Files-f.js", imports: ["index.html"] } });
+    assert.deepEqual(viewChunks(web).sort(), ["/assets/Canvas-d.js", "/assets/View-b.js", "/assets/common-c.js", "/assets/explorers-e.js"]);
+    assert.deepEqual(filesChunks(web).sort(), ["/assets/Files-f.js", "/assets/View-b.js", "/assets/common-c.js"]);
+    assert.deepEqual(canvasOnly(web).sort(), ["/assets/Canvas-d.js", "/assets/Path-g.js", "/assets/explorers-e.js"]);
+    write(shared);
+    assert.deepEqual(viewChunks(web).sort(), ["/assets/View-b.js", "/assets/common-c.js"]);
+    assert.deepEqual(filesChunks(web), []);
   } finally {
     rmSync(web, { recursive: true });
   }

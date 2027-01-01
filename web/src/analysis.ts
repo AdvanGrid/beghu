@@ -1,6 +1,8 @@
-// The PR view's first read, in first-load code so the router can start it alongside the view's
-// chunk (router.tsx): the analysis graph, `GET /api/{owner}/{repo}/pulls/{n}/analysis`. Everything
-// else of the view (its claims, its model, its panel) is in its own chunk, `pr-view/`.
+// The PR view's first reads, in first-load code so the router can start them alongside the view's
+// chunks (router.tsx): the PR's detail, and with it the analysis graph for the canvas's tabs
+// (`GET /api/{owner}/{repo}/pulls/{n}/analysis`), or the opening for Files (`…/opening`: the list
+// and the file it opens at, crates/server/src/repo_store/file.rs). Everything else of the view
+// is in its own chunks, `pr-view/`.
 //
 // The graph is the server's stored blob as is (crates/server/src/analyses/stored.rs, `split`):
 // an envelope naming the analysis, and the analysis with each claim cut down to its ID, its
@@ -12,6 +14,9 @@ import { untrack } from "solid-js";
 import { getIssue, getIssueAt, request, type IssueDetail } from "./api";
 import { atString, idAt, type At } from "./at";
 import type { Analysis, Claim, ClaimStatus } from "./bindings/analysis";
+import type { PullOpening } from "./bindings/PullOpening";
+import { pages } from "./pages";
+import { tabOf } from "./viewUrl";
 
 /**
  * A claim as the graph holds it: enough for its status and chips such as `code ×3` and `#174`.
@@ -57,16 +62,6 @@ export interface Claims {
   claims: Claim[];
 }
 
-/** The PR view's path: `/acme/web/pull/7/view`. */
-export function viewPath(a: At): string {
-  return `/${a.owner}/${a.repo}/pull/${a.number}/view`;
-}
-
-/** Whether an app path is a PR view's (`/acme/web/pull/7/view`). */
-export function isViewPath(path: string): boolean {
-  return /^\/[^/]+\/[^/]+\/pull\/[^/]+\/view$/.test(path);
-}
-
 /** The graph's URL for a PR (`atString`'s form): what the shell preloads (crates/server/src/shell.rs). */
 export function graphUrl(where: string): string {
   const [owner = "-", repo = "-", number = "-"] = where.split("/");
@@ -80,6 +75,17 @@ export function graphUrl(where: string): string {
  */
 export const getGraph = query((where: string) => request<Graph>(graphUrl(where)), "analysisGraph");
 
+/** Files' opening, as the shell preloads it: `file=` as the address has it, byte for byte. */
+export function openingUrl(where: string, search: string): string {
+  const file = /[?&](file=[^&#]*)/.exec(search)?.[1];
+  return `${graphUrl(where).replace(/analysis$/, "opening")}${file === undefined ? "" : `?${file}`}`;
+}
+
+/** What Files opens with, in one answer: the PR's list, and the diff of the file it opens at. */
+export const getOpening = (where: string, search: string) => request<PullOpening>(openingUrl(where, search));
+
+type Reads = { graph: Graph; detail: IssueDetail; opening: PullOpening };
+
 /**
  * The reads the last route preload of a visit started (a cold load's or a navigation's, not a
  * hover's), until the view takes each (`takePreloaded`). Every visit's preload replaces it, and
@@ -87,40 +93,56 @@ export const getGraph = query((where: string) => request<Graph>(graphUrl(where))
  * visit's, never an abandoned visit's kept for a later one: no age to check, which on a loaded
  * machine (the view's chunk slow to arrive) would only fetch everything twice.
  */
-let handoff: { where: string; graph?: Promise<Graph>; detail?: Promise<IssueDetail> } | undefined;
+let handoff: ({ where: string } & { [K in keyof Reads]?: Promise<Reads[K]> }) | undefined;
+
+/** Whether the view opened at `search` shows Files: on a page it doesn't yet. */
+export const showsFiles = (search: string) => !pages() && tabOf(search) === "files";
 
 /**
- * The PR view's route preload (router.tsx): the graph's fetch and the PR's detail's, started
- * alongside the view's chunk. On a visit, the view takes both promises as they are
+ * The PR view's route preload (router.tsx): the reads and the chunk of the tab `search` opens,
+ * started alongside the view's own. On a visit, the view takes the promises as they are
  * (`takePreloaded`), rather than asking the query cache again: the live stream's opening `reset`
  * clears that cache, which on a cold load lands between the preload and the view's first read,
  * and would fetch them twice. A hover's preload (`intent` `preload`) only warms the query cache,
- * which the view reads if it's still there: a hover may be minutes before the visit.
+ * which the view reads if it's still there: a hover may be minutes before the visit. Files' own
+ * reads come with the PR's selection (pull/lists.ts); only a cold load has none of them.
  */
-export function preloadView(a: At, intent: "initial" | "native" | "navigate" | "preload"): void {
+export function preloadView(a: At, intent: "initial" | "native" | "navigate" | "preload", search: string): void {
   const where = atString(a);
-  const graph = getGraph(where);
-  // A failed preload is the view's to show: it reads the same promise.
-  graph.catch(() => {});
+  const files = showsFiles(search);
+  // A failed preload is the view's to show: it reads the same promise, or imports again.
+  const quiet = <T>(p: Promise<T>): Promise<T> => (p.catch(() => {}), p);
   const id = untrack(() => idAt(a));
-  const detail = id === undefined ? getIssueAt(where) : getIssue(id);
-  detail.catch(() => {});
-  if (intent !== "preload") handoff = { where: where.toLowerCase(), graph, detail };
+  const reads: typeof handoff = { where: where.toLowerCase(), detail: quiet(id === undefined ? getIssueAt(where) : getIssue(id)) };
+  // Apart: of two imports in one expression, the build has both tabs' chunks load for either.
+  if (files) {
+    if (intent === "initial") reads.opening = quiet(getOpening(where, search));
+    void quiet(import("./pr-view/files/Files"));
+  } else {
+    void quiet(import("./pr-view/Explorers"));
+    const tab = tabOf(search);
+    if (tab === "canvas") void quiet(import("./pr-view/canvas/Canvas"));
+    // A page has no Path of its own.
+    if (tab === "path" && !pages()) void quiet(import("./pr-view/path/Path"));
+    if (tab === "order") void quiet(import("./pr-view/order/Order"));
+    reads.graph = quiet(getGraph(where));
+  }
+  if (intent !== "preload") handoff = reads;
 }
 
 /**
  * The read of `part` the visit's route preload started for `where`, once. Asked for another PR,
  * it drops the handoff: that visit's view never came, and a later one starts its own.
  */
-export function takePreloaded<K extends "graph" | "detail">(where: string, part: K): NonNullable<NonNullable<typeof handoff>[K]> | undefined {
+export function takePreloaded<K extends keyof Reads>(where: string, part: K): Promise<Reads[K]> | undefined {
   const h = handoff;
   if (!h) return undefined;
   if (h.where !== where.toLowerCase()) {
     handoff = undefined;
     return undefined;
   }
-  const got = h[part];
+  const got = h[part] as Promise<Reads[K]> | undefined;
   h[part] = undefined;
-  if (!h.graph && !h.detail) handoff = undefined;
-  return got as NonNullable<NonNullable<typeof handoff>[K]> | undefined;
+  if (!h.graph && !h.detail && !h.opening) handoff = undefined;
+  return got;
 }

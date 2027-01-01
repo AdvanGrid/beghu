@@ -72,10 +72,12 @@ export async function serveNewer(page: Page, name: string, edit?: (a: Json) => v
   const claims = a.claims as Json[];
   const id = `e2e-newer-${name}`;
   let newer: number | undefined;
-  await page.route("**/api/at/AdvanGrid/beghu/191", async (route: Route) => {
+  // The detail by its place, and by its ID, as the stream's reset reads it again: on some loads
+  // before the analysis is drawn.
+  await page.route(/\/api\/(at\/AdvanGrid\/beghu\/191|issues\/\d+)$/, async (route: Route) => {
     const res = await route.fetch();
     const d = (await res.json()) as Json;
-    if (d.pr?.analysis) {
+    if (d.number === 191 && d.pr?.analysis) {
       newer ??= d.pr.analysis.createdAt + 1;
       d.pr.analysis = { ...d.pr.analysis, id, createdAt: newer };
     }

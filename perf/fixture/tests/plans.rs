@@ -453,7 +453,10 @@ fn facet_values_read_their_own_indexes() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// The facet counts read only the view's rows, found through an index: never every item.
+/// The facet counts read only the view's rows, found through an index: never every item, nor every
+/// one a label or a person has. In a mirror as small as the 1k fixture SQLite may read all of it
+/// under `is:open`, where half the items are open: as quick as seeking them (1.4 ms both ways for the
+/// labels'). In one fifty times as large it never may.
 #[test]
 fn facet_counts_read_only_the_views_rows() {
     let (_g, c) = fixture();
@@ -466,19 +469,30 @@ fn facet_counts_read_only_the_views_rows() {
         ("milestones", |c, f| drop(q::count_milestones(c, f))),
         ("types", |c, f| drop(q::count_types(c, f))),
     ];
+    let bug = View {
+        labels: vec!["bug".into()],
+        ..open()
+    };
     let mut bad = Vec::new();
-    for view in [
-        open(),
-        View {
-            labels: vec!["bug".into()],
-            ..open()
-        },
+    for (large, view) in [
+        (false, open()),
+        (false, bug.clone()),
+        (true, open()),
+        (true, bug),
     ] {
+        if large && c.is_autocommit() {
+            dbrt::plan::as_if_larger(&c, 50).unwrap();
+        }
         let f = list::filter(&view, ME);
         for (what, run) in counts {
             let p = plan_of(&c, "FROM items i", |c| run(c, &f));
-            if p.iter().any(|l| l.starts_with("SCAN i ")) {
-                bad.push(format!("{what} under {view:?}: {p:#?}"));
+            let all = p.iter().any(|l| l == "SCAN i" || l.starts_with("SCAN i "));
+            let half = !large && view.labels.is_empty();
+            // The items come first: nothing is counted from the other end.
+            let first = p.iter().find(|l| !l.contains("SUBQUERY"));
+            let items = first.is_some_and(|l| l.starts_with("SEARCH i ") || half && all);
+            if !items || all && !half {
+                bad.push(format!("{what} under {view:?}, large: {large}: {p:#?}"));
             }
         }
     }

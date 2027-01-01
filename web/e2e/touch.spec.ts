@@ -13,6 +13,8 @@
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 
 const VIEW = "/AdvanGrid/beghu/pull/191/view";
+/** The view on its canvas: a bare link opens Files. */
+const CANVAS = `${VIEW}?tab=canvas`;
 const viewport = (page: Page) => page.locator('[data-perf="canvas-viewport"]');
 const world = (page: Page) => page.locator('[data-perf="canvas-world"]');
 const selOf = (page: Page) => new URL(page.url()).searchParams.get("sel");
@@ -27,7 +29,7 @@ async function open(page: Page, search = ""): Promise<CDPSession> {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/auth/login?login=tomsj");
   await page.waitForURL((u) => u.pathname === "/issues");
-  await page.goto(VIEW + search);
+  await page.goto(search ? VIEW + search : CANVAS);
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
   await settled(page);
   return page.context().newCDPSession(page);
@@ -90,7 +92,7 @@ test("a tap selects, two quick taps open; a long press shows the hover card till
   await expect.poll(() => selOf(page)).toBe(`part:${b.id}`);
   await expect(card(page)).toHaveCount(0);
   // A long press: the hover card, with Drawn as; it stays once the finger lifts, and selects nothing.
-  await page.goto(VIEW);
+  await page.goto(CANVAS);
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/);
   await settled(page);
   const c = await blockAt(page);
@@ -163,7 +165,7 @@ test("a tap among lines asks which line: a pick selects it, Go › goes to its f
   await expect.poll(() => selOf(page)).toBe(`line:${members.split(" ").join(",")}`);
   await expect(chooser(page)).toHaveCount(0);
   // Again, and Go ›: a part at the line's far end is selected once the glide lands.
-  await page.goto(VIEW);
+  await page.goto(CANVAS);
   await expect(viewport(page)).toHaveAttribute("data-drawn", /.+/);
   await settled(page);
   await press(page, cdp, await amongLines(page), 40);

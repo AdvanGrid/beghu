@@ -15,6 +15,8 @@ const TYPICAL = "/AdvanGrid/beghu/pull/9102";
 const CODE = "/acme/infra/pull/28";
 /** The PR with an analysis. */
 const VIEW = "/AdvanGrid/beghu/pull/191/view";
+/** The view on its canvas: a bare link opens Files. */
+const CANVAS = `${VIEW}?tab=canvas`;
 
 const by = (page: Page | Locator, perf: string) => page.locator(`[data-perf="${perf}"]`);
 const detail = (page: Page) => by(page, "detail");
@@ -163,7 +165,7 @@ test("a touch screen of 932 × 430 gets pages", async ({ page }) => {
   await size(page, 932, 430);
   await openPr(page, TYPICAL);
   await covers(page, by(page, "page"));
-  await page.goto(VIEW);
+  await page.goto(CANVAS);
   await expect(by(page, "phone")).toBeVisible({ timeout: 30_000 });
   // Turned upright, it's the same page.
   await size(page, 430, 932);
@@ -482,7 +484,7 @@ test.describe("with a mouse and a keyboard", () => {
     await covers(page, by(page, "page"), { mouse: true });
     await expect(by(page, "hints")).toBeInViewport({ ratio: 1 });
     await expect(by(page, "all-folders").locator("kbd")).toBeVisible();
-    await page.goto(VIEW);
+    await page.goto(CANVAS);
     await expect(by(page, "canvas-viewport")).toHaveAttribute("data-drawn", /.+/, { timeout: 30_000 });
     await expect(by(page, "app-header")).toBeHidden();
     await expect(by(page, "hints")).toBeInViewport({ ratio: 1 });
@@ -509,7 +511,7 @@ test.describe("with a mouse and a keyboard", () => {
     await page.goto(TYPICAL);
     await expect(by(page, "divider")).toBeVisible();
     await expect(by(page, "page-bar")).toHaveCount(0);
-    await page.goto(VIEW);
+    await page.goto(CANVAS);
     await expect(by(page, "view-bar")).toBeVisible({ timeout: 30_000 });
   });
 

@@ -14,7 +14,7 @@ import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { colors, fonts, graph, media } from "../../tokens.stylex";
 import type { KeyRow, Sample } from "./key";
 import { useCanvas } from "./store";
-import { FACET_EDGE, FACET_FILL } from "./Canvas";
+import { FACET_EDGE, FACET_FILL } from "./blocks";
 import { PURPOSE_DOT } from "../PurposeDot";
 
 const KEY_OPEN = "beghu.pr-view-key";

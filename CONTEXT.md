@@ -49,8 +49,12 @@ A PR panel's first tab: its size, description, busiest folders and last commits.
 _Avoid_: Overview, summary
 
 **Files**:
-A PR's changed files. In the panel, the tab that lists them by folder.
-_Avoid_: Code, Diff, Changes
+A PR's changed files. In the panel, folders and their files. In the PR view, the tab that shows one file's diff at a time.
+_Avoid_: Code, Diff, Changes ("Code view" is a scope of the canvas)
+
+**Gap**:
+A run of unchanged lines a diff hides behind one row, which opens it whole.
+_Avoid_: Fold, collapsed lines, expander
 
 **Pages**:
 The layout below 900 px, where the list, an issue, a PR and the PR view each cover the window. A phone on its side has it too, whatever its width. Not Files' paging, one file at a time, which both layouts have.
@@ -208,7 +212,7 @@ _Avoid_: Bot user, service account
 ### PR view
 
 **PR view**:
-The full-screen view of a pull request drawn as a graph by an agent, from services and modules down to claims and exact code lines.
+The full-screen view of a pull request: its files' diffs, and the graph an agent drew of it, from services and modules down to claims and exact code lines.
 _Avoid_: PR graph, diagram
 
 **Analysis**:
@@ -260,7 +264,7 @@ Two facts about a PR that don't agree, side by side with their sources and no ve
 _Avoid_: Issue, problem, finding
 
 **Canvas**:
-The PR view's one drawing of the code view, where parts open in place as frames. A purpose's fold is drawn on it too. The order of actions isn't: it has its own tab, Order (`tab=order`), beside Canvas and Path; on a phone, the map's "Order of actions".
+The PR view's one drawing of the code view, where parts open in place as frames. A purpose's fold is drawn on it too. The order of actions isn't: it has its own tab, Order (`tab=order`), beside Files, Canvas and Path; on a phone, the map's "Order of actions".
 _Avoid_: Drawn graph, Clusters, diagram
 
 **Scope**:
@@ -272,7 +276,7 @@ What the PR view's panel reads about: a part, line, purpose, conflict, step, gro
 _Avoid_: Selection (in the PR view), current item
 
 **Crumb**:
-The PR view's one way up: one trail for the whole view, on every tab, Scope › Focus ("All purposes › ● Purpose › service › module › part"). Its scope crumbs move the scope as a purpose pick does; the focus's are its containment parents (a part's, a line's from-part's), a step's scenario and chapter, or nothing more. The last crumb is where the reader is. Backspace walks it up one crumb. Not Path's crumbs, which are its trail of picks.
+The PR view's one way up: one trail for the whole analysis, on every tab but Files, Scope › Focus ("All purposes › ● Purpose › service › module › part"). Its scope crumbs move the scope as a purpose pick does; the focus's are its containment parents (a part's, a line's from-part's), a step's scenario and chapter, or nothing more. The last crumb is where the reader is. Backspace walks it up one crumb. Not Path's crumbs, which are its trail of picks.
 _Avoid_: Breadcrumbs, trail (for this), Up from here
 
 **Path**:

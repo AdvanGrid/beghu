@@ -44,12 +44,15 @@ WHERE i.is_stub = 0 AND i.issue_type IS NOT NULL
 GROUP BY i.issue_type COLLATE NOCASE
 ORDER BY 1 COLLATE NOCASE;
 
--- How many items in the view carry each label.
+-- How many items in the view carry each label. Here and in the counts below `CROSS JOIN` keeps the
+-- view's rows first: left to choose, SQLite starts some of them from every label, person or repo
+-- there is and looks at each item that has it, in the view or not, and says so nowhere a plan is checked
+-- (6 s for the labels of a 50k mirror's every item, against 0.3 s).
 -- name: count_labels :many
 SELECT l.name, COUNT(*) AS "count!: i64"
 FROM items i
-JOIN item_labels il ON il.item_id = i.id
-JOIN labels l ON l.id = il.label_id
+CROSS JOIN item_labels il ON il.item_id = i.id
+CROSS JOIN labels l ON l.id = il.label_id
 WHERE i.is_stub = 0 AND EXISTS (SELECT 1 FROM repos r WHERE r.id = i.repo_id AND r.synced = 1)
   AND /* filter */
 GROUP BY l.name COLLATE NOCASE;
@@ -57,8 +60,8 @@ GROUP BY l.name COLLATE NOCASE;
 -- name: count_assignees :many
 SELECT u.login AS name, COUNT(*) AS "count!: i64"
 FROM items i
-JOIN item_assignees ia ON ia.item_id = i.id
-JOIN users u ON u.id = ia.user_id
+CROSS JOIN item_assignees ia ON ia.item_id = i.id
+CROSS JOIN users u ON u.id = ia.user_id
 WHERE i.is_stub = 0 AND EXISTS (SELECT 1 FROM repos r WHERE r.id = i.repo_id AND r.synced = 1)
   AND /* filter */
 GROUP BY u.login COLLATE NOCASE;
@@ -66,7 +69,7 @@ GROUP BY u.login COLLATE NOCASE;
 -- name: count_authors :many
 SELECT u.login AS name, COUNT(*) AS "count!: i64"
 FROM items i
-JOIN users u ON u.id = i.author_id
+CROSS JOIN users u ON u.id = i.author_id
 WHERE i.is_stub = 0 AND EXISTS (SELECT 1 FROM repos r WHERE r.id = i.repo_id AND r.synced = 1)
   AND /* filter */
 GROUP BY u.login COLLATE NOCASE;
@@ -76,14 +79,14 @@ GROUP BY u.login COLLATE NOCASE;
 -- name: count_repos :many
 SELECT r.owner, r.name, COUNT(*) AS "count!: i64"
 FROM items i
-JOIN repos r ON r.id = i.repo_id
+CROSS JOIN repos r ON r.id = i.repo_id
 WHERE i.is_stub = 0 AND r.synced = 1 AND /* filter */
 GROUP BY r.id;
 
 -- name: count_milestones :many
 SELECT m.title AS name, COUNT(*) AS "count!: i64"
 FROM items i
-JOIN milestones m ON m.id = i.milestone_id
+CROSS JOIN milestones m ON m.id = i.milestone_id
 WHERE i.is_stub = 0 AND EXISTS (SELECT 1 FROM repos r WHERE r.id = i.repo_id AND r.synced = 1)
   AND /* filter */
 GROUP BY m.title COLLATE NOCASE;

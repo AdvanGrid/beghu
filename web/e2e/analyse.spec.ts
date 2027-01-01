@@ -1,8 +1,7 @@
 // The PR panel's Analyse button (#177) in a real browser: each label from its state, the popover's
 // three shapes, Copy (the clipboard), Copy again and Copy a new link, End run, the live change from
-// Waiting for agent to Agent working to PR view as an agent fetches and uploads, "N behind" after
-// a push and "outdated" after a force push, a re-analysis's dot and short word beside PR view (its
-// full state in the accessible name) leaving the status row's chips whole, the pulse stopping
+// Waiting for agent to Agent working to Analysed as an agent fetches and uploads, "N behind" after
+// a push and "outdated" after a force push, a re-analysis's dot and words leaving the status row's chips whole, the pulse stopping
 // under reduced motion, the dots' token colours in both themes, the popover's focus from the
 // keyboard (End run's included), and the kept prompts: another tab's, read by the `storage` event,
 // and an account's going at its sign-out while another account's stay.
@@ -129,7 +128,7 @@ async function newContext(browser: Browser): Promise<BrowserContext> {
   return browser.newContext({ baseURL: test.info().project.use.baseURL });
 }
 
-test("Analyse copies the prompt and starts a run, whose label follows it live to PR view and N behind", async ({ context }) => {
+test("Analyse copies the prompt and starts a run, whose label follows it live to Analysed and N behind", async ({ context }) => {
   const { page, pr } = await openPr(context, "sample");
   const head = pr.head!;
   await expect(main(page)).toHaveText("Analyse");
@@ -171,22 +170,17 @@ test("Analyse copies the prompt and starts a run, whose label follows it live to
   await expect(button(page)).toHaveAttribute("data-state", "refused");
   await expect(pop(page).locator('[data-perf="analyse-status"]')).toHaveText(`Last upload refused: ${n} error${n === 1 ? "" : "s"}. The agent got the report and can upload again.`);
 
-  // An accepted upload: PR view, and the popover's analysis. The run is still live, so its dot
-  // and words stay beside it.
+  // An accepted upload: the popover's analysis. The run is still live, so the button keeps its words.
   expect((await upload(token, sample(head))).status).toBe(201);
-  await expect(main(page)).toHaveText("PR view · Working");
-  await expect(main(page)).toHaveAccessibleName("PR view · Agent working");
-  await expect(main(page)).toHaveAttribute("title", "PR view · Agent working");
-  await expect(button(page)).toHaveAttribute("data-state", "view");
+  await expect(pop(page).locator('[data-perf="analyse-analysis"]')).toBeVisible();
+  await expect(main(page)).toHaveText("Agent working");
   await expect(button(page)).toHaveAttribute("data-run", "working");
   await expect(pop(page).locator('[data-perf="analyse-analysis"]')).toContainText(new RegExp(`Analysisat ${head.slice(0, 7)}, (just now|\\dm ago)`));
   await expect(pop(page).locator('[data-perf="analyse-analysis"]')).toContainText("5 parts · 2 purposes · 1 conflict");
   await expect(pop(page).locator("li[data-done]")).toHaveCount(3);
 
-  // A push to the PR: PR view · 1 behind, and the chip.
+  // A push to the PR: the chip, and once the run ends, Analysed · 1 behind.
   await control("/push", { repo: "acme/web", number: pr.number });
-  await expect(main(page)).toHaveText("PR view · 1 behind · Working");
-  await expect(main(page)).toHaveAccessibleName("PR view · 1 behind · Agent working");
   await expect(pop(page).locator('[data-perf="analyse-behind"]')).toHaveText("1 commit behind");
 
   // End run: the run goes; the analysis stays, with Analyse again.
@@ -194,16 +188,16 @@ test("Analyse copies the prompt and starts a run, whose label follows it live to
   await expect(pop(page).locator('[data-perf="analyse-run"]')).toHaveCount(0);
   await expect(pop(page).locator('[data-perf="analyse-none"]').getByRole("button", { name: "Analyse again" })).toBeVisible();
   expect(await agent(token, "instructions")).toBe(410);
-  await expect(main(page)).toHaveText("PR view · 1 behind");
+  await expect(main(page)).toHaveText("Analysed · 1 behind");
   await expect(button(page)).not.toHaveAttribute("data-run");
 
   // A force push leaves the analysed head out of the PR's commits: outdated.
   await control("/push", { repo: "acme/web", number: pr.number, force: true });
-  await expect(main(page)).toHaveText("PR view · outdated");
+  await expect(main(page)).toHaveText("Analysed · outdated");
   await expect(pop(page).locator('[data-perf="analyse-behind"]')).toHaveText("Outdated");
 });
 
-/** An analysis of a fresh sample PR, uploaded by a run that then ended: the page shows PR view. */
+/** An analysis of a fresh sample PR, uploaded by a run that then ended: the page shows Analysed. */
 async function analysedPr(context: BrowserContext): Promise<{ page: Page; pr: Pr }> {
   const { page, pr } = await openPr(context, "sample");
   await main(page).click();
@@ -211,16 +205,15 @@ async function analysedPr(context: BrowserContext): Promise<{ page: Page; pr: Pr
   const { token } = tokenOf(await clipboard(page));
   expect(await agent(token, "pr.json")).toBe(200);
   expect((await upload(token, sample(pr.head!))).status).toBe(201);
-  // PR view links to the full-screen view: the popover is ▾'s.
-  await expect(main(page)).toHaveText("PR view · Working");
   await page.locator('[data-perf="analyse-more"]').click();
+  await expect(pop(page).locator('[data-perf="analyse-analysis"]')).toBeVisible();
   await pop(page).getByRole("button", { name: "End run" }).click();
-  await expect(main(page)).toHaveText("PR view");
+  await expect(main(page)).toHaveText("Analysed");
   await page.keyboard.press("Escape");
   return { page, pr };
 }
 
-test("A re-analysis keeps PR view on the button, with its run's dot and words", async ({ context }) => {
+test("A re-analysis takes the button's words over with its run's, and its dot", async ({ context }) => {
   const { page, pr } = await analysedPr(context);
   const dot = main(page).locator("span[aria-hidden]");
   await expect(dot).toHaveCount(0);
@@ -229,8 +222,7 @@ test("A re-analysis keeps PR view on the button, with its run's dot and words", 
   // Analyse again from the popover: waiting, amber and pulsing.
   await page.locator('[data-perf="analyse-more"]').click();
   await pop(page).getByRole("button", { name: "Analyse again" }).click();
-  await expect(main(page)).toHaveText("PR view · Waiting");
-  await expect(main(page)).toHaveAccessibleName("PR view · Waiting for agent");
+  await expect(main(page)).toHaveText("Waiting for agent");
   await expect(button(page)).toHaveAttribute("data-run", "waiting");
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
   expect(await colour()).toBe("rgb(138, 92, 0)");
@@ -239,7 +231,7 @@ test("A re-analysis keeps PR view on the button, with its run's dot and words", 
 
   // The agent fetches: working, green.
   expect(await agent(token, "instructions")).toBe(200);
-  await expect(main(page)).toHaveText("PR view · Working");
+  await expect(main(page)).toHaveText("Agent working");
   await expect(button(page)).toHaveAttribute("data-run", "working");
   // The open token: #1a7f37 in light.
   expect(await colour()).toBe("rgb(26, 127, 55)");
@@ -248,8 +240,7 @@ test("A re-analysis keeps PR view on the button, with its run's dot and words", 
   const bad = sample(pr.head!);
   delete (bad.nodes as Record<string, unknown>[])[1]!.kind;
   expect((await upload(token, bad)).status).toBe(422);
-  await expect(main(page)).toHaveText("PR view · Refused");
-  await expect(main(page)).toHaveAccessibleName("PR view · Upload refused");
+  await expect(main(page)).toHaveText("Upload refused");
   await expect(button(page)).toHaveAttribute("data-run", "refused");
   // The danger token: #cf222e in light.
   expect(await colour()).toBe("rgb(207, 34, 46)");
@@ -260,7 +251,7 @@ test("A re-analysis keeps PR view on the button, with its run's dot and words", 
   await expect.poll(colour).toBe("rgb(248, 81, 73)");
   // The popover is still open from Analyse again.
   await pop(page).getByRole("button", { name: "End run" }).click();
-  await expect(main(page)).toHaveText("PR view");
+  await expect(main(page)).toHaveText("Analysed");
 });
 
 test("Copy again copies the kept prompt; another browser's Copy a new link supersedes the run, and End run ends it", async ({ context, browser }) => {
@@ -489,25 +480,27 @@ test("Signing out of one account keeps another account's prompts", async ({ cont
 
 test("The longest label leaves the status row's chips whole at the panel's default width", async ({ context }) => {
   const { page, pr } = await analysedPr(context);
-  // A 1200 px window, the panel at its default half: the full label (PR view · 100 behind ·
-  // Waiting for agent) with no room to wrap cut the number to 45 px of its 50 here.
+  // A 1200 px window, the panel at its default half.
   await page.setViewportSize({ width: 1200, height: 800 });
-  // 100 commits pushed since the analysis, and a re-analysis waiting: PR view · 100 behind · ● Waiting.
+  const whole = async () => {
+    const width = (perf: string) =>
+      page.locator(`[data-perf="${perf}"]`).evaluate((e) => ({ text: e.textContent, scroll: e.scrollWidth, client: e.clientWidth }));
+    const ref = await width("detail-ref");
+    expect(ref.text).toBe(`web#${pr.number}`);
+    expect(ref.scroll, "the number is cut short").toBeLessThanOrEqual(ref.client);
+    const focus = await width("focus-issue");
+    expect(focus.scroll, "Focus issue is cut short").toBeLessThanOrEqual(focus.client);
+  };
+  // 100 commits pushed since the analysis; then a re-analysis waiting.
   await control("/push", { repo: "acme/web", number: pr.number, commits: 100 });
-  await expect(main(page)).toHaveText("PR view · 100 behind");
+  await expect(main(page)).toHaveText("Analysed · 100 behind");
+  await whole();
   await page.locator('[data-perf="analyse-more"]').click();
   await pop(page).getByRole("button", { name: "Analyse again" }).click();
-  await expect(main(page)).toHaveText("PR view · 100 behind · Waiting");
-  await expect(main(page)).toHaveAccessibleName("PR view · 100 behind · Waiting for agent");
+  await expect(main(page)).toHaveText("Waiting for agent");
   await page.keyboard.press("Escape");
-  const whole = (perf: string) =>
-    page.locator(`[data-perf="${perf}"]`).evaluate((e) => ({ text: e.textContent, scroll: e.scrollWidth, client: e.clientWidth }));
-  const ref = await whole("detail-ref");
-  expect(ref.text).toBe(`web#${pr.number}`);
-  expect(ref.scroll, "the number is cut short").toBeLessThanOrEqual(ref.client);
-  const focus = await whole("focus-issue");
-  expect(focus.scroll, "Focus issue is cut short").toBeLessThanOrEqual(focus.client);
+  await whole();
   await page.locator('[data-perf="analyse-more"]').click();
   await pop(page).getByRole("button", { name: "End run" }).click();
-  await expect(main(page)).toHaveText("PR view · 100 behind");
+  await expect(main(page)).toHaveText("Analysed · 100 behind");
 });
