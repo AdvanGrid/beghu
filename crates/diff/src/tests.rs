@@ -109,8 +109,8 @@ fn the_first_step_is_what_github_shows_and_every_diff_makes_the_new_file() {
     let shas: Vec<&str> = recorded.iter().flat_map(|f| [&*f.0, &*f.1]).collect();
     for (files, (a, b, theirs)) in blobs(&shas).chunks(2).zip(&recorded) {
         let mut table = lines::Table::default();
-        let old = table.read(&files[0][..], MOST_LINES).unwrap().0;
-        let new = table.read(&files[1][..], MOST_LINES).unwrap().0;
+        let old = table.read(&files[0][..], &[], MOST_LINES).unwrap().0;
+        let new = table.read(&files[1][..], &old, MOST_LINES).unwrap().0;
         assert_eq!(table.changes(&old, &new), changes(theirs), "{a} {b}");
         checked(&files[0], &files[1]);
     }

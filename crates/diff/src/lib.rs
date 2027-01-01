@@ -106,8 +106,8 @@ pub fn diff<R: BufRead>(
     new: impl Fn() -> io::Result<R>,
 ) -> Result<Diff, Error> {
     let mut table = lines::Table::default();
-    let (a, bare_a) = table.read(old()?, MOST_LINES)?;
-    let (b, bare_b) = table.read(new()?, MOST_LINES - a.len())?;
+    let (a, bare_a) = table.read(old()?, &[], MOST_LINES)?;
+    let (b, bare_b) = table.read(new()?, &a, MOST_LINES - a.len())?;
     let changes = lines::join_short(table.changes(&a, &b), |k| table.ink(a[k as usize]));
     let changes = blocks::pair(changes, &a, &b, old, new)?;
     Ok(Diff {
