@@ -65,7 +65,7 @@ pub const HUGE: i64 = 9_108;
 pub const LANGUAGES: i64 = 9_109;
 /// Files as large as beghu parses, and a byte larger.
 pub const SIZES: i64 = 9_110;
-/// A file the parser gives up on.
+/// Files the parser gives up on.
 pub const SLOW: i64 = 9_111;
 /// Many of them.
 pub const MANY_SLOW: i64 = 9_112;
@@ -175,8 +175,8 @@ pub const STATE_PRS: [StatePr; 12] = [
     },
     StatePr {
         number: SLOW,
-        title: "Time limit: a file the parser gives up on, which has no colours",
-        body: "1.1 MB of brackets that never close, and a JSON file as large that is coloured.",
+        title: "Time and memory limits: files the parser gives up on, which have no colours",
+        body: "1.1 MB of Lua that is HTML, brackets that never close, and a JSON file of 1.2 MB that is coloured.",
         base_ref: "state/slow-base",
         head_ref: "state/slow",
         fork: None,

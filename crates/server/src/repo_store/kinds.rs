@@ -1,20 +1,21 @@
 //! What each piece of PRs' files is, and where their functions are (`crates/code-kinds`): worked out
 //! once per blob and language, as soon as a file is here, and stored beside it for every account that
 //! syncs the repo. What an older beghu worked out is worked out again when its file is next opened. A
-//! file that takes too long is stored as plain, so it isn't tried twice; one that's too large never
-//! gets here.
+//! file that takes too much time or memory is stored as plain, so it isn't tried twice, unless it was
+//! the machine that had no time for it; one that's too large never gets here.
 //!
-//! The files are anyone's, and one of 100 KB can take all of its [`TIME`]. So a few threads do all of
-//! it ([`THREADS`]), each with the stack the parser needs; what's read ahead gets [`AHEAD`] of them and
-//! one PR [`A_PULL`], so someone who opens another PR's file always finds one; and large files, which
-//! take memory, go one at a time. What someone waits for goes first. What waits is only named: a file
-//! is read when its turn comes.
+//! The files are anyone's, and one of 100 KB can take all it may ([`Limits::of`]). So a few threads do
+//! all of it ([`THREADS`]), each with the stack the parser needs; what's read ahead gets [`AHEAD`] of
+//! them and one PR [`A_PULL`]; and large files go one at a time, which bounds the memory they all take.
+//! What someone waits for goes first, and repos and PRs take turns ([`State::next`]): however many
+//! files of others wait, someone's first one waits for one of them at most. What waits is only named:
+//! a file is read when its turn comes.
 
 use super::code::{Failed, Job};
 use super::diffs::Pair;
 use crate::App;
 use axum::body::Bytes;
-use code_kinds::{Lang, MOST_BYTES, Marks, Plain, STACK, TIME, VERSION, mark};
+use code_kinds::{LARGE, Lang, Limits, MOST_BYTES, Marks, Plain, STACK, VERSION, mark};
 use mirror_db::Caller;
 use repo_db::{Connection, QueryResult, Sha, q, squeeze, unsqueeze};
 use std::collections::{HashMap, HashSet};
@@ -27,8 +28,8 @@ use tokio::time::Instant;
 const THREADS: usize = 4;
 const AHEAD: usize = 2;
 const A_PULL: usize = 3;
-/// A file larger than this is a large one.
-const LARGE: i64 = 256 << 10;
+/// What's freed after a file no larger than this stays with the heaps: it's little, and soon used.
+const SMALL: usize = 64 << 10;
 
 /// The languages of a changed file's two sides, by its names: two for one that was renamed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,6 +86,13 @@ pub(super) enum Kinds {
     Plain(Plain),
 }
 
+impl Kinds {
+    /// Whether it's plain only because the machine had no time for it.
+    pub fn starved(&self) -> bool {
+        matches!(self, Kinds::Plain(Plain::Starved))
+    }
+}
+
 /// What's stored of a file's kinds, packed still.
 pub(super) struct Row {
     plain: i64,
@@ -98,8 +106,9 @@ impl Row {
             Kinds::Marked(marks) => (0, marks),
             Kinds::Plain(why) => {
                 let why = match why {
-                    Plain::TooSlow => 1,
+                    Plain::TooSlow | Plain::Starved => 1,
                     Plain::Failed | Plain::TooLarge => 2,
+                    Plain::TooMuch => 3,
                 };
                 (why, &Marks::default())
             }
@@ -122,6 +131,7 @@ impl Row {
                 }));
             }
             1 => Plain::TooSlow,
+            3 => Plain::TooMuch,
             _ => Plain::Failed,
         };
         Ok(Kinds::Plain(plain))
@@ -179,7 +189,7 @@ impl Work {
         Running {
             pull: (self.key.0, self.job.target.number),
             ahead: !self.reader,
-            large: self.size > LARGE,
+            large: self.size > LARGE as i64,
         }
     }
 }
@@ -198,6 +208,9 @@ pub(super) struct Pool(Mutex<State>);
 struct State {
     waiting: Vec<Work>,
     running: Vec<Running>,
+    /// Which start each repo's last file was, and each PR's, while anything waits.
+    turns: HashMap<(i64, Option<i64>), u64>,
+    starts: u64,
     threads: usize,
     /// What's asked for and not stored yet.
     coming: HashMap<Key, watch::Sender<Outcome>>,
@@ -207,7 +220,9 @@ struct State {
 }
 
 impl State {
-    /// The next file there's room for: one somebody waits for if there is, and the first asked for.
+    /// The next file there's room for: one somebody waits for if there is. Of those, one of the repo
+    /// with the fewest files being worked on, or else of the one whose last turn was the longest ago;
+    /// of its PRs the same; and of its files the first asked for.
     fn next(&mut self) -> Option<Work> {
         let count = |f: &dyn Fn(&Running) -> bool| self.running.iter().filter(|r| f(r)).count();
         let may = |w: &Work| {
@@ -216,10 +231,24 @@ impl State {
                 && count(&|r| r.pull == it.pull) < A_PULL
                 && (!it.large || count(&|r| r.large) == 0)
         };
+        let turn = |of| self.turns.get(&of).copied().unwrap_or(0);
+        let order = |(at, w): &(usize, &Work)| {
+            let pull = w.running().pull;
+            let of_repo = (count(&|r| r.pull.0 == pull.0), turn((pull.0, None)));
+            let of_pull = (count(&|r| r.pull == pull), turn((pull.0, Some(pull.1))));
+            (!w.reader, of_repo, of_pull, *at)
+        };
         let free = self.waiting.iter().enumerate().filter(|(_, w)| may(w));
-        let (at, _) = free.min_by_key(|(at, w)| (!w.reader, *at))?;
+        let (at, _) = free.min_by_key(order)?;
         let work = self.waiting.remove(at);
-        self.running.push(work.running());
+        let it = work.running();
+        self.running.push(it);
+        self.starts += 1;
+        self.turns.insert((it.pull.0, None), self.starts);
+        self.turns.insert((it.pull.0, Some(it.pull.1)), self.starts);
+        if self.waiting.is_empty() {
+            self.turns.clear();
+        }
         Some(work)
     }
 }
@@ -317,8 +346,8 @@ fn work_on(app: &App, rt: &Handle) {
     }
 }
 
-/// A file's kinds, and the row to store unless that's where they came from. No error for a file that
-/// has gone.
+/// A file's kinds, and the row to store unless that's where they came from or another time may find
+/// others. No error for a file that has gone.
 fn work_out(
     app: &App,
     rt: &Handle,
@@ -326,6 +355,9 @@ fn work_out(
 ) -> Result<(Kinds, Option<Row>), Option<dbrt::Error>> {
     let (repo, sha, lang) = work.key;
     let found = |kinds| {
+        if Kinds::starved(&kinds) {
+            return Ok((kinds, None));
+        }
         let row = Row::of(&kinds).map_err(dbrt::Error::Io)?;
         Ok((kinds, Some(row)))
     };
@@ -352,9 +384,23 @@ fn work_out(
 }
 
 fn marked(lang: Lang, file: &[u8]) -> Kinds {
-    match mark(lang, file, TIME) {
+    let kinds = match mark(lang, file, Limits::of(file.len())) {
         Ok(marks) => Kinds::Marked(marks),
         Err(plain) => Kinds::Plain(plain),
+    };
+    if file.len() > SMALL || matches!(kinds, Kinds::Plain(_)) {
+        give_back();
+    }
+    kinds
+}
+
+/// Gives the system back what a parse has freed. glibc keeps it, in each heap of its own
+/// (`main.rs`'s `share_memory`): after a few large files that's more than any one of them takes.
+fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: it only looks through the heaps, each under its lock.
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 

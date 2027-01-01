@@ -7,12 +7,14 @@ mod common;
 
 use common::pulls::*;
 use common::*;
-use fixture::colours::SLOW_FILES;
+use fixture::colours::tags;
 use fixture::recorded::REPO_ID;
 use fixture::state::{LANGUAGES, MANY_SLOW, SIZES, SLOW, TYPICAL};
 use repo_db::{Caller, RepoStores, Sha, q};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+
+/// How many files of each of two PRs are asked for at once that the parser gives up on.
+const ASKED: usize = 12;
 
 const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 
@@ -164,9 +166,11 @@ async fn a_file_over_the_largest_size_says_so_and_one_at_it_is_parsed() {
 
     // How long it takes is the machine's affair: it has its colours, or ran out of time.
     let at = l.at("db/seeds/readings.sql");
-    answer(&s, &b, &at).await;
-    let (d, kept) = answer(&s, &b, &at).await;
-    assert_eq!(kept, IMMUTABLE);
+    let d = until(WAIT, "the answer that may be kept", || async {
+        let (d, kept) = answer(&s, &b, &at).await;
+        (kept == IMMUTABLE).then_some(d)
+    })
+    .await;
     assert_eq!(d["plain"] == "time", coloured(&d) == 0, "{}", d["plain"]);
     assert_ne!(d["plain"], "size");
 }
@@ -177,7 +181,7 @@ async fn a_large_file_from_github_is_sent_plain_until_its_colours_are_ready() {
     quiet(&s).await;
     // The parser gives up on both its sides, 2 s each: nobody waits that long for a file that's over
     // 1 MB and only just came.
-    let nest = l.at("src/generated/nest.ts");
+    let nest = l.at("src/generated/nest.lua");
     let (first, kept) = answer(&s, &b, &nest).await;
     assert_eq!((&first["pending"], &*kept), (&json!(true), "no-store"));
     assert_eq!((coloured(&first), &first["plain"]), (0, &Value::Null));
@@ -187,14 +191,71 @@ async fn a_large_file_from_github_is_sent_plain_until_its_colours_are_ready() {
     assert_eq!((&bare["pending"], &*kept), (&json!(true), "no-store"));
 
     // Asked for again, each is waited for, and is the same but for what it was sent without.
-    let (d, kept) = answer(&s, &b, &nest).await;
-    assert_eq!((&d["plain"], &*kept), (&json!("time"), IMMUTABLE));
-    assert_eq!(d["pending"], Value::Null);
+    let d = until(WAIT, "the answer that may be kept", || async {
+        let (d, kept) = answer(&s, &b, &nest).await;
+        assert_eq!((&d["plain"], &d["pending"]), (&json!("time"), &Value::Null));
+        // The machine may have been too busy to give both sides their 2 s of it.
+        (kept == IMMUTABLE).then_some(d)
+    })
+    .await;
     assert_eq!(plain(d), plain(first));
     let (d, kept) = answer(&s, &b, &rows).await;
     assert_eq!((&d["pending"], &*kept), (&Value::Null, IMMUTABLE));
     assert_eq!(coloured(&d), 8, "{d}");
     assert_eq!(plain(d), plain(bare));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_takes_too_much_memory_says_so() {
+    let (s, b, l) = opened(SLOW).await;
+    let at = l.at("src/generated/deep.ts");
+    for _ in 0..2 {
+        // Worked out, and then as the store has it.
+        let (d, kept) = answer(&s, &b, &at).await;
+        assert_eq!((&d["plain"], &*kept), (&json!("memory"), IMMUTABLE));
+        assert_eq!(coloured(&d), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_coloured_only_as_what_its_names_say_it_is() {
+    let (s, b, l) = opened(TYPICAL).await;
+    let (path, text) = ("src/one.rs", "fn one() {}\n");
+    let one = json!({ "changes": [{ "path": path, "text": text }] });
+    push(&s, &l.pr, one).await;
+    let l = until(WAIT, "the pushed file", || async {
+        let l = listed(&s, &b, &l.pr).await;
+        l.files.contains_key(path).then_some(l)
+    })
+    .await;
+    let (_, blob) = l.pair(path);
+    let sha: Sha = blob.parse::<git_fetch::Oid>().unwrap().0;
+    let asked = l.at(path);
+    let (d, kept) = answer(&s, &b, &asked).await;
+    assert_eq!((coloured(&d), &*kept), (1, IMMUTABLE));
+
+    // As anything else it's sent without colours, and nothing is parsed or kept for it.
+    let other = asked.replace("lang=rust", "lang=sql");
+    assert_ne!(other, asked);
+    let (d, kept) = answer(&s, &b, &other).await;
+    assert_eq!((coloured(&d), &*kept), (0, "no-store"));
+    assert_eq!((&d["plain"], &d["pending"]), (&Value::Null, &Value::Null));
+    let lines = |lang: &str| {
+        let at = format!("blobs/{blob}/lines/1-1?lang={lang}&version={}", l.version);
+        l.pr.api(&at)
+    };
+    let (some, kept) = answer(&s, &b, &lines("sql")).await;
+    assert_eq!((&some["kinds"], &*kept), (&Value::Null, "no-store"));
+    let (some, kept) = answer(&s, &b, &lines("rust")).await;
+    assert_eq!((&some["kinds"], &*kept), (&json!("2k1_3t"), IMMUTABLE));
+    let stores = stores(&s);
+    let stored = stores.read(REPO_ID, Caller::Request, move |c| {
+        Ok((
+            q::kinds(c, &sha, "rust")?.is_some(),
+            q::kinds(c, &sha, "sql")?.is_some(),
+        ))
+    });
+    assert_eq!(stored.await.unwrap(), (true, false));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -207,20 +268,39 @@ async fn files_the_parser_gives_up_on_hold_nobody_else_up() {
     let stores = stores(&s);
     let slow = async || {
         let read = stores.read(REPO_ID, Caller::Request, |c| {
-            let sides = q::sides(c, MANY_SLOW)?;
             let mut slow = 0;
-            for sha in sides.iter().filter_map(|f| f.new_sha.as_ref()) {
-                slow += usize::from(q::kinds(c, sha, "typescript")?.is_some_and(|k| k.plain == 1));
+            for number in [MANY_SLOW, TYPICAL] {
+                let sides = q::sides(c, number)?;
+                for sha in sides.iter().filter_map(|f| f.new_sha.as_ref()) {
+                    slow += usize::from(q::kinds(c, sha, "lua")?.is_some_and(|k| k.plain == 1));
+                }
             }
             Ok(slow)
         });
         read.await.unwrap()
     };
     assert_eq!(slow().await, 0);
-    // All of them at once: kept for whoever selected the PR, and asked for by a page that scrolls.
+    // And as many in a second PR of the repo: one PR never gets all the threads.
+    let second = state_pr(&s, &b, TYPICAL).await;
+    let change =
+        |k: usize| json!({ "path": format!("nest/{k}.lua"), "text": tags(100 + k, 1_500) });
+    let changes: Vec<Value> = (0..ASKED).map(change).collect();
+    push(&s, &second, json!({ "changes": changes })).await;
+    let second = until(WAIT, "the second PR's files", || async {
+        let l = listed(&s, &b, &second).await;
+        l.files.contains_key("nest/0.lua").then_some(l)
+    })
+    .await;
+    quiet(&s).await;
+    // All of them at once: kept for whoever selected the PR, and asked for by pages that scroll.
     assert_eq!(select(&s, &b, &l.pr).await, 204);
-    let asked: Vec<_> = (0..6)
-        .map(|k| l.at(&format!("src/generated/nest-{k:02}.ts")))
+    let asked: Vec<_> = (0..ASKED)
+        .flat_map(|k| {
+            [
+                l.at(&format!("src/generated/nest-{k:02}.lua")),
+                second.at(&format!("nest/{k}.lua")),
+            ]
+        })
         .map(|at| {
             let get = s.http.get(format!("{}{at}", s.server));
             tokio::spawn(get.header("cookie", b.header()).send())
@@ -240,15 +320,14 @@ async fn files_the_parser_gives_up_on_hold_nobody_else_up() {
         l.files.contains_key(path).then_some(l)
     })
     .await;
-    let from = Instant::now();
+    let before = slow().await;
     let d = l.diff(&s, &other, path).await;
-    let took = from.elapsed();
+    let after = slow().await;
     assert_eq!(coloured(&d), 2, "{d}");
-    assert!(took < Duration::from_secs(3), "{took:?}");
-    assert!(
-        slow().await < SLOW_FILES,
-        "they were done: nothing was shown"
-    );
+    // It waited for one of the files being parsed at the most: no more than those ended meanwhile,
+    // on however busy a machine. (A reader's two seconds are `code-kinds`'s to keep.)
+    assert!(after - before <= 4, "{before}, then {after}");
+    assert!(after < ASKED, "they were done: nothing was shown");
     for one in asked {
         let d: Value = one.await.unwrap().unwrap().json().await.unwrap();
         assert_eq!(d["plain"], "time", "{d}");

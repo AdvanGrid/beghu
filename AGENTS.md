@@ -154,8 +154,9 @@ CI runs all of these; run them before you commit:
   recorded by `record-github.mjs`), that the changes its design was judged by keep their cuts, and
   that no file costs more than its bound (no HTTP answer shows that a diff is right), the kinds' own
   tests (`crates/code-kinds/tests/`), which hold each language's sample to its committed kinds and
-  definitions, and have files made to hurt the parser end in their time (no HTTP answer shows that a
-  query is right, or which limit a file ran into), and the one write a server test makes to a store
+  definitions, have files made to hurt the parser end in their time, and measure that as many of them
+  as the server marks at once stay under the 512 MB `docs/deploy.md` asks for (no HTTP answer shows
+  that a query is right, which limit a file ran into, or what it took), and the one write a server test makes to a store
   (`crates/server/tests/kinds.rs`), a row as an older version would have left it, the
   web's highlight.js output reader under hostile input (`web/src/md/hljs.test.ts`), which only
   ever sees highlight.js's own escaped output through the app, and its `splitLines`, which cuts
@@ -194,7 +195,9 @@ CI runs all of these; run them before you commit:
 - **Code's kinds come from `crates/code-kinds`**: which pieces of a file are keywords, strings and so
   on, and where its functions are, from a parse by Mesquite (tree-sitter in safe Rust: no C, no build
   scripts). It has no I/O, and runs on threads with its `STACK` and nowhere else
-  (`crates/server/src/repo_store/kinds.rs`). To add a language: its `mesquite_*` crate in the crate's
+  (`crates/server/src/repo_store/kinds.rs`). The files are anyone's: what one may take of time and
+  memory is its `Limits`, and the crate has the process's global allocator, which counts what each
+  thread holds (`src/meter.rs`). To add a language: its `mesquite_*` crate in the crate's
   `Cargo.toml`, pinned like the others, with an exemption in `supply-chain/config.toml`; its line and
   its file names in `src/languages.rs`; a query, `queries/<name>.scm`, started from its grammar's own
   MIT `highlights.scm` (never Helix's, which are MPL-2.0), that also captures its definitions; and a

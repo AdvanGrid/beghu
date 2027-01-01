@@ -57,7 +57,7 @@ A run of unchanged lines a diff hides behind one row, which opens it whole. The 
 _Avoid_: Fold, collapsed lines, expander
 
 **Kind**:
-What a piece of code is, and so its colour: an attribute, a comment, a keyword, a number, a string, a title (something's name) or a type. The rest of a line has none. A file without kinds is plain: one in a language beghu doesn't parse, over 4 MB, or that takes too long.
+What a piece of code is, and so its colour: an attribute, a comment, a keyword, a number, a string, a title (something's name) or a type. The rest of a line has none. A file without kinds is plain: one in a language beghu doesn't parse, over 4 MB, or that takes too long or too much memory.
 _Avoid_: Token, scope, highlight
 
 **Pages**:

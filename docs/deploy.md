@@ -227,8 +227,9 @@ that doesn't fit waits. A repo's first history comes in parts if it's too long f
 with more than a million commits goes without its history: its PRs show GitHub's own list of their
 commits (at most 250) and no code, and the server logs that once. A file over 64 MB isn't fetched.
 Colouring code takes memory too: keep 512 MB free for it, on top of what the server otherwise uses.
-That's what a file of 4 MB, the largest it colours, may take while it's parsed. Files over 256 KB are
-parsed one at a time and no file for longer than 2 s, so it doesn't grow with the number of people.
+All files together stay under that, ones made to fill it included: at most four are parsed at once,
+only one of them over 256 KB, and a file that takes too much memory, or over 2 s of a processor, is
+shown without colours. So it doesn't grow with the number of people.
 
 ## The GitHub App
 

@@ -19,6 +19,10 @@
 //! for once is answered for as long as the store has it, so a page that's a push behind goes on; an
 //! hour later it's a `404`.
 //!
+//! A file is parsed only as what the PR's own names say it is, whatever `?lang=` asks for: each
+//! language costs a parse and is kept. One that's here and wasn't parsed as that is sent plain, and
+//! not to be kept.
+//!
 //! Each line comes with its kinds (`crates/code-kinds`), a removed one's from the old file and the
 //! others' from the new, and each gap with the name of the function the next change is in. They're
 //! usually stored before anyone asks (`kinds.rs`), and the request is held for them when they aren't.
@@ -142,6 +146,8 @@ pub enum PullFilePlain {
     Size,
     /// A side takes the parser over 2 s.
     Time,
+    /// A side takes the parser more memory than it gets.
+    Memory,
 }
 
 /// A stretch of a file. `old` and `new` number its first line on each side, from 1; the ones after
@@ -312,6 +318,11 @@ impl Here {
         }))
     }
 
+    /// Whether nothing is missing of its kinds.
+    fn has_kinds(&self) -> bool {
+        self.too_large || self.kinds.iter().all(Option::is_some)
+    }
+
     /// The kinds that are stored, if all are, or why the file is plain.
     fn coloured(&self) -> io::Result<Option<Coloured>> {
         let mut out: Coloured = [None, None];
@@ -361,8 +372,15 @@ async fn colours(
 /// What the store has of the file.
 enum Found {
     Here(Here),
+    /// Its kinds aren't, and the PR has no such file of that language.
+    Bare(Here),
     /// The PR changes it, but it isn't all here.
-    Side(q::SideOfRow),
+    Side(q::SidesOfRow),
+}
+
+/// Whether the two blobs of a file with these names are coloured as `langs`.
+fn named(langs: Langs, path: &str, previous: Option<&str>) -> bool {
+    langs == Langs::default() || langs == Langs::of(path, previous)
 }
 
 /// `GET /api/{owner}/{repo}/pulls/{n}/diffs/{old}/{new}/{version}`.
@@ -401,11 +419,19 @@ pub async fn diff(
                 if !code {
                     return Ok(None);
                 }
-                if let Some(here) = Here::find(&stores, c, id, pair, langs)? {
-                    return Ok(Some(Found::Here(here)));
-                }
+                let here = Here::find(&stores, c, id, pair, langs)?;
+                let here = match here {
+                    Some(here) if here.has_kinds() => return Ok(Some(Found::Here(here))),
+                    here => here,
+                };
                 let (old, new) = pair.names();
-                Ok(q::side_of(c, number, old, new)?.map(Found::Side))
+                let sides = q::sides_of(c, number, old, new)?.into_iter();
+                let side = { sides }.find(|f| named(langs, &f.path, f.previous_path.as_deref()));
+                Ok(match (here, side) {
+                    (Some(here), Some(_)) => Some(Found::Here(here)),
+                    (Some(here), None) => Some(Found::Bare(here)),
+                    (None, side) => side.map(Found::Side),
+                })
             })
             .await?
             .flatten()
@@ -428,10 +454,19 @@ pub async fn diff(
                         colours(&app, &job, (pair, langs), &here, until).await?
                     }
                 };
-                return Ok(match coloured {
-                    Some(kinds) => immutable(blocking(move || answer(here, Some(kinds))).await?),
-                    None => for_now(blocking(move || answer(here, None)).await?),
+                let Some(kinds) = coloured else {
+                    return Ok(for_now(blocking(move || answer(here, None)).await?));
+                };
+                let starved = kinds.iter().flatten().any(|k| k.starved());
+                let body = blocking(move || answer(here, Some(kinds))).await?;
+                return Ok(match starved {
+                    true => for_now(body),
+                    false => immutable(body),
                 });
+            }
+            Found::Bare(here) => {
+                let plain = Some(Coloured::default());
+                return Ok(for_now(blocking(move || answer(here, plain)).await?));
             }
             Found::Side(side) => side,
         };
@@ -643,7 +678,8 @@ fn answer(here: Here, kinds: Option<Coloured>) -> io::Result<PullFileDiff> {
 fn plain(kinds: &Coloured) -> Option<PullFilePlain> {
     kinds.iter().flatten().find_map(|k| match &**k {
         Kinds::Plain(Plain::TooLarge) => Some(PullFilePlain::Size),
-        Kinds::Plain(Plain::TooSlow) => Some(PullFilePlain::Time),
+        Kinds::Plain(Plain::TooSlow | Plain::Starved) => Some(PullFilePlain::Time),
+        Kinds::Plain(Plain::TooMuch) => Some(PullFilePlain::Memory),
         Kinds::Plain(Plain::Failed) | Kinds::Marked(_) => None,
     })
 }
@@ -787,8 +823,15 @@ fn texts(
     each.collect()
 }
 
-/// A file, and what the store has of its kinds in the language that was asked for.
-type Held = (File, Option<kinds::Row>);
+/// A file, and the language its kinds are wanted in.
+struct Held {
+    file: File,
+    lang: Option<Lang>,
+    /// What the store has of them.
+    kinds: Option<kinds::Row>,
+    /// Whether it's what was asked for: `lang` is none for one that no file of the PR says it is.
+    asked: bool,
+}
 
 /// The blob `blob` of a file PR `number` changes, brought if it isn't here.
 async fn file(
@@ -805,11 +848,29 @@ async fn file(
                 if !code {
                     return Ok(None);
                 }
-                if let Some(f) = stores.file(c, id, &blob)? {
-                    let row = lang.map(|lang| kinds::stored(c, &blob, lang)).transpose()?;
-                    return Ok(Some(Ok((f, row.flatten()))));
+                let Some(file) = stores.file(c, id, &blob)? else {
+                    return Ok(q::sides_with(c, number, &blob)?.into_iter().next().map(Err));
+                };
+                let row = lang.map(|lang| kinds::stored(c, &blob, lang)).transpose()?;
+                let mut held = Held {
+                    file,
+                    lang,
+                    kinds: row.flatten(),
+                    asked: true,
+                };
+                if let Some(lang) = lang
+                    && held.kinds.is_none()
+                {
+                    held.asked = q::sides_with(c, number, &blob)?.iter().any(|f| {
+                        let langs = Langs::of(&f.path, f.previous_path.as_deref());
+                        let of = |sha: &Option<Vec<u8>>, side| {
+                            sha.as_deref() == Some(&blob[..]) && side == Some(lang)
+                        };
+                        of(&f.old_sha, langs.old) || of(&f.new_sha, langs.new)
+                    });
+                    held.lang = held.lang.filter(|_| held.asked);
                 }
-                Ok(q::side_with(c, number, &blob)?.map(Err))
+                Ok(Some(Ok(held)))
             })
             .await?
             .flatten()
@@ -846,7 +907,13 @@ pub async fn lines(
     let lang = langs(lang)?.new;
     let (number, blob) = (pr_number(&number)?, self::sha(&sha)?.ok_or(ApiError::Gone)?);
     let repo = readable(&app, &s, &owner, &name).await?;
-    let (file, stored) = file(&app, &s, (&repo, number), (blob, lang)).await?;
+    let held = file(&app, &s, (&repo, number), (blob, lang)).await?;
+    let Held {
+        file,
+        lang,
+        kinds: stored,
+        asked,
+    } = held;
     let came = match lang {
         Some(lang) if stored.is_none() && !kinds::too_large(file.size) => {
             let t = target(&app, &s, &repo, number).await?;
@@ -857,6 +924,7 @@ pub async fn lines(
         }
         _ => None,
     };
+    let starved = came.as_ref().is_some_and(|k| k.starved());
     let body = blocking(move || {
         let kinds = match stored {
             Some(row) => Some(Arc::new(row.open()?)),
@@ -873,7 +941,8 @@ pub async fn lines(
     });
     let body = body.await?;
     // A page from before this version has the kinds of this one, and its address isn't theirs.
-    Ok(match version.is_none_or(|v| v == self::version()) {
+    let keep = asked && !starved && version.is_none_or(|v| v == self::version());
+    Ok(match keep {
         true => immutable(body),
         false => for_now(body),
     })
@@ -896,7 +965,7 @@ pub async fn line(
     let at = line.checked_sub(1).ok_or(ApiError::Gone)?;
     let (number, blob) = (pr_number(&number)?, self::sha(&sha)?.ok_or(ApiError::Gone)?);
     let repo = readable(&app, &s, &owner, &name).await?;
-    let (file, _) = file(&app, &s, (&repo, number), (blob, None)).await?;
+    let Held { file, .. } = file(&app, &s, (&repo, number), (blob, None)).await?;
     let body = blocking(move || {
         let range = at..line;
         let cuts = (REST_CHARS, usize::MAX, 0);

@@ -236,24 +236,24 @@ ON CONFLICT (sha, lang) DO UPDATE SET version = excluded.version, plain = exclud
 -- param: sha &[u8]
 DELETE FROM kinds WHERE sha = :sha;
 
--- The file of PR `:number` whose sides are these two blobs, empty for none. Of several, any.
--- name: side_of :opt
+-- The files of PR `:number` whose sides are these two blobs, empty for none: more than one if it has
+-- the same change under several names.
+-- name: sides_of :many
 -- param: number i64
 -- param: old_sha &[u8]
 -- param: new_sha &[u8]
 SELECT f.path, f.previous_path, f.additions, f.deletions, s.old_sha, s.new_sha, s.old_mode, s.new_mode,
   s.old_size, s.new_size, s.kept
 FROM pull_sides s JOIN pull_files f ON f.number = s.number AND f.position = s.position
-WHERE s.number = :number AND coalesce(s.old_sha, x'') = :old_sha AND coalesce(s.new_sha, x'') = :new_sha
-LIMIT 1;
+WHERE s.number = :number AND coalesce(s.old_sha, x'') = :old_sha AND coalesce(s.new_sha, x'') = :new_sha;
 
--- A file of PR `:number` that has the blob on either side.
--- name: side_with :opt
+-- The files of PR `:number` that have the blob on either side.
+-- name: sides_with :many
 -- param: number i64
 -- param: sha &[u8]
 SELECT f.path, f.previous_path, s.old_sha, s.new_sha
 FROM pull_sides s JOIN pull_files f ON f.number = s.number AND f.position = s.position
-WHERE s.number = :number AND (s.old_sha = :sha OR s.new_sha = :sha) LIMIT 1;
+WHERE s.number = :number AND (s.old_sha = :sha OR s.new_sha = :sha);
 
 -- The blobs in files of their own.
 -- name: blobs_outside :many

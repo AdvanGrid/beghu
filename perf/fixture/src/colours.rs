@@ -1,6 +1,6 @@
 //! The files of the state PRs about colours: code in every language beghu colours ([`languages`]),
-//! files at the largest size it parses ([`sizes`]), and files that take the parser longer than it
-//! gets ([`slow`], [`many_slow`]). All made up here, the same every time.
+//! files at the largest size it parses ([`sizes`]), and files that take the parser more time or memory
+//! than it gets ([`slow`], [`many_slow`]). All made up here, the same every time.
 
 use crate::git::Edit;
 use crate::kinds::{Change, below, file, source, word};
@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 /// The largest file beghu parses.
 pub const LIMIT: usize = 4 << 20;
 /// How many files of [`many_slow`] take too long.
-pub const SLOW_FILES: usize = 24;
+const SLOW_FILES: usize = 24;
 
 /// The code of each language's sample (`crates/code-kinds/samples`), and a change far down in it.
 const SAMPLES: [(&str, &str, &str, &str); 19] = [
@@ -256,16 +256,24 @@ pub fn sizes() -> Change {
     }
 }
 
-/// Brackets that never close: each could start a list, a call or a function's parameters, and the
-/// parser follows them all. It takes far longer than beghu gives a file, on any machine.
-fn brackets(k: usize, lines: usize) -> String {
+/// HTML where Lua should be: at each tag the parser goes back over what it skipped to find a way to
+/// go on. It takes far longer than beghu gives a file, on any machine, and next to no memory.
+pub fn tags(k: usize, lines: usize) -> String {
     format!(
-        "export const deep{k} =\n{}",
-        format!("{}\n", "(".repeat(80)).repeat(lines)
+        "local nest{k} =\n{}",
+        format!("{}\n", "<a>".repeat(27)).repeat(lines)
     )
 }
 
-/// A file the parser gives up on, and a large one it doesn't.
+/// Brackets that never close: the parser keeps each open to the end, in more memory than beghu gives
+/// a file of this size.
+fn brackets(new: bool) -> String {
+    let first = if new { "// Deeper now." } else { "// Deep." };
+    let lines = format!("{}\n", "(".repeat(80)).repeat(1_500);
+    format!("{first}\nexport const deep =\n{lines}")
+}
+
+/// Files the parser gives up on, one for its time and one for its memory, and a large one it doesn't.
 pub fn slow() -> Change {
     let rows = |new: bool| -> String {
         let row = |k: u64| {
@@ -284,12 +292,13 @@ pub fn slow() -> Change {
         format!("[\n{rows}  {{}}\n]\n")
     };
     let nest = |new: bool| {
-        let first = if new { "// Deeper now." } else { "// Deep." };
-        format!("{first}\n{}", brackets(0, 14_000))
+        let first = if new { "-- Longer now." } else { "-- Long." };
+        format!("{first}\n{}", tags(0, 14_000))
     };
     let both = |new| {
         [
-            file("src/generated/nest.ts", nest(new)),
+            file("src/generated/deep.ts", brackets(new)),
+            file("src/generated/nest.lua", nest(new)),
             file("src/generated/rows.json", rows(new)),
         ]
     };
@@ -302,10 +311,10 @@ pub fn slow() -> Change {
     }
 }
 
-/// Many files the parser gives up on, all new.
+/// Many files that take the parser all of its time, all new.
 pub fn many_slow() -> Change {
     let nests =
-        (0..SLOW_FILES).map(|k| file(&format!("src/generated/nest-{k:02}.ts"), brackets(k, 1_500)));
+        (0..SLOW_FILES).map(|k| file(&format!("src/generated/nest-{k:02}.lua"), tags(k, 1_500)));
     Change {
         before: Vec::new(),
         after: [file("src/reader/reader.ts", source("reader", 30))]
