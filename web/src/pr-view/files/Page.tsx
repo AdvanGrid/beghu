@@ -505,7 +505,6 @@ export function Page(props: PageProps) {
       );
     }
     const removed = row.kind === "removed";
-    const tinted = row.kind === "same" ? 0 : 1;
     const blob = () => (removed ? blobs().old : blobs().now);
     const n = removed ? row.old! : row.new!;
     const [l, r] = [row.old === undefined ? undefined : `L${row.old}`, row.new === undefined ? undefined : `R${row.new}`];
@@ -519,13 +518,13 @@ export function Page(props: PageProps) {
     return (
       <div role="row" aria-rowindex={own.d.i + 1} data-key={key} data-perf="line" data-kind={row.kind} data-here={here() === key ? "" : undefined} data-marked={marked() ? "" : undefined} class={LINE[look()]} style={{ "--y": y() }}>
         <span role="rowheader" aria-label={sayOf(row)} class={HEAD[look()]}>
-          <span class={NUMBER[tinted]} data-line={l}>
+          <span class={NUMBER} data-line={l}>
             {row.old}
           </span>
-          <span class={NUMBER[tinted]} data-line={r}>
+          <span class={NUMBER} data-line={r}>
             {row.new}
           </span>
-          <span class={SIGN[tinted]}>{row.kind === "added" ? "+" : removed ? "−" : " "}</span>
+          <span class={SIGN}>{row.kind === "added" ? "+" : removed ? "−" : " "}</span>
         </span>
         <span role="cell" class={TEXT}>
           <span data-text="">
@@ -838,28 +837,27 @@ const r = stylex.create({
   // The numbers and the sign stay as a long line scrolls under them, so they hide it.
   head: {
     backgroundColor: colors.bg,
+    color: colors.muted,
     display: "flex",
     flexShrink: 0,
     position: "sticky",
     userSelect: "none",
     left: 0,
   },
-  headAdded: { backgroundColor: colors.diffAddHead },
-  headRemoved: { backgroundColor: colors.diffDelHead },
+  headAdded: { backgroundColor: colors.diffAddHead, color: colors.fg },
+  headRemoved: { backgroundColor: colors.diffDelHead, color: colors.fg },
   marked: { backgroundImage: `linear-gradient(${colors.mark}, ${colors.mark})` },
   here: { boxShadow: `inset 3px 0 0 ${colors.accent}` },
   number: {
     paddingInline: 6,
     boxSizing: "border-box",
-    color: { default: colors.muted, ":hover": colors.fg },
+    color: { default: null, ":hover": colors.fg },
     cursor: "pointer",
     fontSize: 11,
     textAlign: "end",
     width: "var(--number)",
   },
-  sign: { color: colors.muted, textAlign: "center", width: filesView.sign },
-  onTint: { color: colors.fg },
-  signOnTint: { fontWeight: 600 },
+  sign: { textAlign: "center", width: filesView.sign },
   text: { flexGrow: 1, paddingInlineEnd: 24 },
   // In sight wherever the line is scrolled to, over its end.
   more: {
@@ -907,8 +905,8 @@ const NO_COLOURS: Record<PullFilePlain, string> = { size: "over 4 MB", time: "th
 const KIND = { same: 0, added: 1, removed: 2 } as const;
 const LINE = cxTable(12, (i) => [r.row, [r.same, r.added, r.removed][i % 3]!]);
 const HEAD = cxTable(12, (i) => [r.head, [null, r.headAdded, r.headRemoved][i % 3]!, i % 6 >= 3 && r.marked, i >= 6 && r.here]);
-const NUMBER = cxTable(2, (tinted) => [r.number, tinted === 1 && r.onTint]);
-const SIGN = cxTable(2, (tinted) => [r.sign, tinted === 1 && r.onTint, tinted === 1 && r.signOnTint]);
+const NUMBER = cx(r.number);
+const SIGN = cx(r.sign);
 const TEXT = cx(r.text);
 const MORE = cx(r.more);
 const BARE = cx(r.bare);

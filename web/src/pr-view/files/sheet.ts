@@ -11,7 +11,7 @@ function words(p: PullFilePart): [string[], string[]] {
   let w = wordsOf.get(p);
   if (!w) {
     const split = (kinds: string | undefined) => kinds?.split(" ") ?? [];
-    w = "gap" in p ? [[], []] : "same" in p ? [[], split(p.kinds)] : [split(p.removed_kinds), split(p.added_kinds)];
+    w = "removed" in p ? [split(p.removed_kinds), split(p.added_kinds)] : [[], split("same" in p ? p.kinds : undefined)];
     wordsOf.set(p, w);
   }
   return w;

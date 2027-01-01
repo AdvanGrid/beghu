@@ -21,9 +21,9 @@ type Page = { lines?: readonly string[]; words?: readonly string[]; read?: Promi
 export type As = { lang: string; version: string };
 
 /** One side of a file: the blob `sha`, `lines` long, its lines coloured as `as` says when they're asked for. */
-export function createBlob(at: At, sha: string, lines: number, cut: readonly PullFileCut[] = [], as: () => As | undefined = () => undefined) {
+export function createBlob(at: At, sha: string, lines: number, cut: readonly PullFileCut[] | undefined, as: () => As | undefined) {
   const pages = new Map<number, Page>();
-  const rests = new Map<number, Rest>(cut.map((c) => [c.line, { text: "", more: c.more }]));
+  const rests = new Map<number, Rest>(cut?.map((c) => [c.line, { text: "", more: c.more }]));
   // One signal says that lines came or failed: few are ever drawn at a time.
   const [came, setCame] = createSignal(0);
   const [failed, setFailed] = createSignal<unknown>();
@@ -59,17 +59,16 @@ export function createBlob(at: At, sha: string, lines: number, cut: readonly Pul
     return out;
   };
 
+  const of = (what: "lines" | "words") => (n: number): string | undefined => {
+    came();
+    return pages.get(Math.floor((n - 1) / PAGE))?.[what]?.[(n - 1) % PAGE];
+  };
+
   return {
     /** Line `n`'s text, once it's here. Reactive. */
-    line: (n: number): string | undefined => {
-      came();
-      return pages.get(Math.floor((n - 1) / PAGE))?.lines?.[(n - 1) % PAGE];
-    },
+    line: of("lines"),
     /** Line `n`'s kinds, as a diff's lines have them. Reactive. */
-    word: (n: number): string | undefined => {
-      came();
-      return pages.get(Math.floor((n - 1) / PAGE))?.words?.[(n - 1) % PAGE];
-    },
+    word: of("words"),
     /** Colours the lines that came while the file had no colours yet. If that fails they stay plain. */
     recolour: async (): Promise<void> => {
       const of = untrack(as);
