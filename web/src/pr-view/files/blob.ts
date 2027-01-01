@@ -11,6 +11,8 @@ import { api } from "../../pull/diffs";
 
 /** How many lines come at once. */
 const PAGE = 1_000;
+/** How many pages are asked for at once: a copy of a whole file of a million lines wants a thousand. */
+const AT_ONCE = 4;
 
 /** A cut line: what came of the rest, and how many characters are still to come. */
 export type Rest = { text: string; more: number };
@@ -59,7 +61,16 @@ export function createBlob(at: At, sha: string, lines: number, cut: readonly Pul
     /** Brings lines `from` to `to`. Rejects if they don't come. */
     want: async (from: number, to: number): Promise<void> => {
       if (untrack(failed) !== undefined) setFailed(undefined);
-      await Promise.all(pagesOf(from, to).map(load));
+      const todo = pagesOf(from, to);
+      // Each takes the next page there is, until one fails.
+      const some = async () => {
+        for (let k = todo.shift(); k !== undefined; k = todo.shift()) await load(k);
+      };
+      try {
+        await Promise.all(Array.from({ length: AT_ONCE }, some));
+      } finally {
+        todo.length = 0;
+      }
     },
     /** Why the last lines asked for didn't come. Reactive. */
     failed,

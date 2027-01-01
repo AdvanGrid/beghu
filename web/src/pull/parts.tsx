@@ -18,11 +18,11 @@ export type Pull = Pick<ShownDetail, "id" | "owner" | "repo" | "number" | "pull"
 /** The PR on GitHub. */
 export const onGitHub = (d: Pick<Pull, "owner" | "repo" | "number">, rest = "") => `https://github.com/${d.owner}/${d.repo}/pull/${d.number}${rest}`;
 
-/** "+340 −58". */
+/** "+340 −58". Nothing where no lines are counted: a binary, a file that moved, a new mode. */
 export function Lines(props: { of: Pick<PullSection, "additions" | "deletions"> }) {
   return (
     <span {...stylex.attrs(s.lines)}>
-      <Show when={props.of.additions > 0 || props.of.deletions === 0}>
+      <Show when={props.of.additions > 0}>
         <span {...stylex.attrs(s.added)}>+{props.of.additions.toLocaleString("en")}</span>
       </Show>{" "}
       <Show when={props.of.deletions > 0}>

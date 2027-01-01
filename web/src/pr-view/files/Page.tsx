@@ -195,6 +195,14 @@ export function Page(props: PageProps) {
     if (c) land(c);
     else untrack(() => props.step)(by, by > 0 ? "first" : "last");
   };
+  /** Gives the focus to `to` if what had it went, as a button that was pressed does with what it did. */
+  const refocus = (to: HTMLElement = pane) => {
+    if (document.activeElement === null || document.activeElement === document.body) to.focus({ preventScroll: true });
+  };
+  const toPane = () => {
+    flush();
+    refocus();
+  };
   /** Changes what's open, the row at the pane's top kept where it is. */
   const steady = (parts: ReadonlySet<number>) => {
     const now = untrack(sheet);
@@ -209,10 +217,15 @@ export function Page(props: PageProps) {
     const now = untrack(sheet);
     if (now && now.gaps.length > 0) steady(now.closed > 0 ? new Set(now.gaps) : new Set());
   };
-  const toggleGap = (part: number) => {
+  /** Opens a gap or closes it. Its row is another then, and has the focus if `button`, the one clicked, had it. */
+  const toggleGap = (part: number, button: HTMLElement) => {
+    const focused = document.activeElement === button;
     const parts = new Set(untrack(open));
     if (!parts.delete(part)) parts.add(part);
     openNow(parts);
+    if (!focused) return;
+    flush();
+    box?.querySelector<HTMLElement>(`[data-part="${part}"]`)?.focus({ preventScroll: true });
   };
   /** Shows the line `to` names (`R120`, `L120`), its gap opened if it's in one. */
   const showLine = (to: string) => {
@@ -265,7 +278,7 @@ export function Page(props: PageProps) {
     document.addEventListener("selectionchange", pin);
     document.addEventListener("copy", onCopy);
     // The last page took the focus with it as it went; the keys that scroll need it here.
-    if (untrack(() => props.shown) && (document.activeElement === null || document.activeElement === document.body)) pane.focus({ preventScroll: true });
+    if (untrack(() => props.shown)) refocus();
     return () => {
       document.removeEventListener("selectionchange", pin);
       document.removeEventListener("copy", onCopy);
@@ -348,6 +361,7 @@ export function Page(props: PageProps) {
                       setAsked(true);
                       openNow(new Set([0]));
                       read();
+                      toPane();
                     }}
                   >
                     Show it
@@ -367,7 +381,7 @@ export function Page(props: PageProps) {
         <Show when={failed() !== undefined}>
           <Said alert>
             Couldn't load this file's diff: {whyFailed(failed())} ·{" "}
-            <button type="button" {...stylex.attrs(s.link)} data-perf="file-retry" onClick={read}>
+            <button type="button" {...stylex.attrs(s.link)} data-perf="file-retry" onClick={() => (read(), toPane())}>
               Retry
             </button>
           </Said>
@@ -453,7 +467,7 @@ export function Page(props: PageProps) {
       return (
         <div role="row" aria-rowindex={own.d.i + 1} data-key={key} data-perf={row.kind} class={GAP} style={{ "--y": y() }}>
           <span role="cell" class={GAP_CELL}>
-            <button type="button" class={GAP_BUTTON} aria-expanded={row.kind === "hide" ? "true" : "false"} onClick={() => toggleGap(row.part)}>
+            <button type="button" class={GAP_BUTTON} data-part={row.part} aria-expanded={row.kind === "hide" ? "true" : "false"} onClick={(e) => toggleGap(row.part, e.currentTarget)}>
               {row.kind === "gap" ? `▾ ${text}` : `▴ Hide ${row.n === 1 ? "this" : "these"} ${text}`}
             </button>
           </span>
@@ -498,7 +512,13 @@ export function Page(props: PageProps) {
                   const { old, now } = untrack(blobs);
                   blob()!
                     .more(n, heldOf(row, old, now))
-                    .catch(() => (b.disabled = false));
+                    .catch(() => undefined)
+                    .finally(() => {
+                      flush();
+                      // Still there for the next piece of a very long line, or to try again.
+                      b.disabled = false;
+                      refocus(b.isConnected ? b : pane);
+                    });
                 }}
               >
                 ⋯ {many(more(), "more character")}
@@ -807,6 +827,7 @@ const r = stylex.create({
   },
   sign: { color: colors.muted, textAlign: "center", width: filesView.sign },
   text: { flexGrow: 1, paddingInlineEnd: 24 },
+  // In sight wherever the line is scrolled to, over its end.
   more: {
     borderRadius: 4,
     borderWidth: 0,
@@ -819,6 +840,8 @@ const r = stylex.create({
     fontSize: 11,
     lineHeight: "16px",
     marginInlineStart: 6,
+    position: "sticky",
+    right: 12,
   },
   bare: { color: colors.muted, fontFamily: fonts.ui, fontSize: 11, fontStyle: "italic", userSelect: "none" },
   gap: { backgroundColor: colors.bgRaised },
