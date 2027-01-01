@@ -24,7 +24,7 @@
 
 use super::folders::{self, PullBusyFolder, PullFolder, RULES};
 use super::read::Target;
-use super::{Readable, RepoStore};
+use super::{Readable, RepoStore, file};
 use crate::App;
 use crate::analyses::runs::pr_number;
 use crate::auth::Session;
@@ -45,7 +45,7 @@ const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 /// never served from a cache.
 const COMMITS_FORM: u32 = 2;
 /// The same of [`PullFiles`]; the rules it's grouped by have their own, [`RULES`].
-const FILES_FORM: u32 = 2;
+const FILES_FORM: u32 = 3;
 /// How many commits the Brief shows, and how much of each one's title.
 const LAST_COMMITS: i64 = 3;
 const TITLE_MAX: usize = 200;
@@ -246,7 +246,7 @@ fn files_address(p: &q::PullRow, read: Option<&q::PullCodeRow>) -> String {
     let digest = format!("{}{}", p.files_digest, base.unwrap_or_default());
     address(
         &digest,
-        format_args!("{RULES}.{FILES_FORM}.{}", diff::VERSION),
+        format_args!("{RULES}.{FILES_FORM}.{}", file::version()),
     )
 }
 
@@ -317,8 +317,8 @@ pub struct PullFiles {
     /// The version their diffs are asked for with; left out while beghu doesn't know the files'
     /// blobs before the PR, so there are no diffs to ask for.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "number")]
-    pub diffs: Option<i64>,
+    #[ts(optional)]
+    pub diffs: Option<String>,
 }
 
 /// The commits of a PR: all of them by the repo's history (10,000 at most), or GitHub's own newest
@@ -384,7 +384,7 @@ pub(super) fn list(
         return Ok(None);
     }
     let files = PullFiles {
-        diffs: read.then_some(diff::VERSION),
+        diffs: read.then(file::version),
         folders: folders::group(files, if read { &sides } else { &[] }),
     };
     Ok(Some((at, files)))

@@ -12,9 +12,10 @@
 //!
 //! It needs the whole history: a shallow clone fails, saying what to run.
 
+use crate::colours;
 use crate::git::{Edit, File, NewCommit, Parent, Repo, clone_objects};
 use crate::kinds::{self, Change};
-use crate::state::{Code, STATE_PRS};
+use crate::state::{Code, STATE_PRS, StatePr};
 use crate::{git, recorded};
 use mirror_db::q;
 use rusqlite::Connection;
@@ -471,16 +472,12 @@ fn plan(tx: &Connection) -> rusqlite::Result<Vec<Plan>> {
                     point: BEGHU_OPEN,
                     count,
                 },
-                Code::Kinds => Source::Based {
-                    point: BEGHU_OPEN,
-                    base_ref: s.base_ref,
-                    change: kinds::kinds([BEGHU_POINT, BEGHU_MAIN]),
-                },
-                Code::Huge => Source::Based {
-                    point: BEGHU_OPEN,
-                    base_ref: s.base_ref,
-                    change: kinds::huge(),
-                },
+                Code::Kinds => based(s, kinds::kinds([BEGHU_POINT, BEGHU_MAIN])),
+                Code::Huge => based(s, kinds::huge()),
+                Code::Languages => based(s, colours::languages()),
+                Code::Sizes => based(s, colours::sizes()),
+                Code::Slow => based(s, colours::slow()),
+                Code::ManySlow => based(s, colours::many_slow()),
             }
         } else {
             Source::Merged {
@@ -534,6 +531,15 @@ fn plan(tx: &Connection) -> rusqlite::Result<Vec<Plan>> {
         }],
     });
     Ok(plans)
+}
+
+/// A state PR's files over a base of its own.
+fn based(s: &StatePr, change: Change) -> Source {
+    Source::Based {
+        point: BEGHU_OPEN,
+        base_ref: s.base_ref,
+        change,
+    }
 }
 
 fn make(plans: Vec<Plan>, dir: &Path) -> git::Result<Pulls> {

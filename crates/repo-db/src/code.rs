@@ -8,7 +8,8 @@
 //!   and renamed by the store's one writer just before the row. What a crash leaves between the two
 //!   is a file with no row, which [`RepoStores::tidy`] deletes. A row whose file is gone holds nothing
 //!   ([`RepoStores::file`], [`RepoStores::held_files`]).
-//! - **The diff between two** (`diffs`) goes with either ([`drop_blob`]).
+//! - **The diff between two** (`diffs`) goes with either ([`drop_blob`]), and what each piece of a file
+//!   is (`kinds`) with the file.
 //! - **What deleting leaves.** [`RepoStores::forget_code`] (Contents was withdrawn) leaves no byte of
 //!   it: it writes the store's file anew from what stays and empties its log, and goes on with that
 //!   after a crash. [`RepoStores::tidy`] and [`RepoStores::prune`] delete all the time, so they do
@@ -55,6 +56,16 @@ pub fn pack<B: AsRef<[u8]>>(
         Ok(Packed { sha, size, data })
     };
     blobs.into_iter().map(pack).collect()
+}
+
+/// Compresses a text that was made from a file, for a row beside it.
+pub fn squeeze(text: &str) -> std::io::Result<Vec<u8>> {
+    zstd::bulk::compress(text.as_bytes(), LEVEL)
+}
+
+/// The text [`squeeze`] compressed.
+pub fn unsqueeze(data: &[u8]) -> std::io::Result<String> {
+    String::from_utf8(zstd::decode_all(data)?).map_err(std::io::Error::other)
 }
 
 /// A file larger than this is unpacked as it's read.
@@ -186,9 +197,10 @@ pub(crate) fn drop_pull(c: &Connection, number: i64, now: i64) -> QueryResult<()
     mark(c, &blobs, now)
 }
 
-/// Deletes a blob's row, and the diffs made from it.
+/// Deletes a blob's row, and the diffs and kinds made from it.
 pub(crate) fn drop_blob(c: &Connection, sha: &[u8]) -> QueryResult<()> {
     q::drop_diffs_of(c, sha)?;
+    q::drop_kinds_of(c, sha)?;
     q::drop_blob(c, sha)?;
     Ok(())
 }
@@ -397,6 +409,7 @@ impl RepoStores {
                 }
                 q::forget_blobs(&tx)?;
                 q::forget_diffs(&tx)?;
+                q::forget_kinds(&tx)?;
                 q::forget_sides(&tx)?;
                 q::forget_code(&tx)?;
                 q::forget_commits(&tx)?;

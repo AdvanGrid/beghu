@@ -4,6 +4,7 @@
 //! source plus mirror-db's migrations and queries), so a schema change regenerates them.
 
 pub mod code;
+pub mod colours;
 pub mod git;
 pub mod kinds;
 pub mod recorded;

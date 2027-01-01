@@ -23,15 +23,26 @@ pub enum Code {
     /// beghu's PR 191 as it merged: its own 289 commits and 332 files.
     Pr191,
     /// One of beghu's merged PRs (`code.rs`'s list), as `commits` commits.
-    Merged { pr: u32, commits: usize },
+    Merged {
+        pr: u32,
+        commits: usize,
+    },
     /// The same, from before `main` moved on.
-    Old { pr: u32, commits: usize },
+    Old {
+        pr: u32,
+        commits: usize,
+    },
     /// This many small generated files, in one commit.
     Files(usize),
     /// One file of every kind (`kinds.rs`), over a base of its own.
     Kinds,
     /// A file of 17.6 MB (`kinds.rs`), over a base of its own.
     Huge,
+    /// Code in every language beghu colours (`colours.rs`), as the rest are.
+    Languages,
+    Sizes,
+    Slow,
+    ManySlow,
 }
 
 /// PR 191 at its real commits: the large case of the perf gates.
@@ -50,7 +61,16 @@ pub const KINDS: i64 = 9_107;
 /// The largest file the perf gates open.
 pub const HUGE: i64 = 9_108;
 
-pub const STATE_PRS: [StatePr; 8] = [
+/// Code in every language beghu colours.
+pub const LANGUAGES: i64 = 9_109;
+/// Files as large as beghu parses, and a byte larger.
+pub const SIZES: i64 = 9_110;
+/// A file the parser gives up on.
+pub const SLOW: i64 = 9_111;
+/// Many of them.
+pub const MANY_SLOW: i64 = 9_112;
+
+pub const STATE_PRS: [StatePr; 12] = [
     StatePr {
         number: LARGE,
         title: "Large: 332 files in 289 commits, beghu's PR 191 as it merged",
@@ -134,5 +154,41 @@ pub const STATE_PRS: [StatePr; 8] = [
         head_ref: "state/huge",
         fork: None,
         code: Code::Huge,
+    },
+    StatePr {
+        number: LANGUAGES,
+        title: "Languages: a sample of each that beghu colours, changes inside long strings, a Dockerfile",
+        body: "The samples are `crates/code-kinds`'s. Nothing colours a Dockerfile.",
+        base_ref: "state/languages-base",
+        head_ref: "state/languages",
+        fork: None,
+        code: Code::Languages,
+    },
+    StatePr {
+        number: SIZES,
+        title: "Size limit: SQL of 4 MB, and of one byte more, which has no colours",
+        body: "The files are the largest beghu parses, and one past that.",
+        base_ref: "state/sizes-base",
+        head_ref: "state/sizes",
+        fork: None,
+        code: Code::Sizes,
+    },
+    StatePr {
+        number: SLOW,
+        title: "Time limit: a file the parser gives up on, which has no colours",
+        body: "1.1 MB of brackets that never close, and a JSON file as large that is coloured.",
+        base_ref: "state/slow-base",
+        head_ref: "state/slow",
+        fork: None,
+        code: Code::Slow,
+    },
+    StatePr {
+        number: MANY_SLOW,
+        title: "Many files the parser gives up on: 24, each at the time limit",
+        body: "Colouring them all takes its threads a while, and nobody else waits for it.",
+        base_ref: "state/many-slow-base",
+        head_ref: "state/many-slow",
+        fork: None,
+        code: Code::ManySlow,
     },
 ];

@@ -16,6 +16,7 @@ base64 = "0.22"
 # An analysis's graph and claims, compressed once at upload at brotli 9 and gzip 9 and served as
 # stored: already in the build through tower-http's compression.
 brotli = "8"
+code-kinds = { workspace = true }
 control-db = { workspace = true }
 dbrt = { workspace = true }
 flate2 = "1"

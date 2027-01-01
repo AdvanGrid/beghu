@@ -6,7 +6,8 @@
 //! 2. the trees of its head and its merge base name both sides' blobs of every file it changes;
 //! 3. one request brings its first screen: the files whose rows fill about the first
 //!    [`FIRST_ROWS`], by folder, and by purpose for each analysis an account has of it. The diff of
-//!    each file is worked out as soon as it's here (`diffs.rs`);
+//!    each file is worked out as soon as it's here (`diffs.rs`), and what its pieces are beside that
+//!    (`kinds.rs`);
 //! 4. what isn't on that screen follows: the rest of its files while someone has it selected, or
 //!    if it's kept whole, in batches; its commits' lines; its binaries' sizes.
 //!
@@ -20,6 +21,7 @@
 use super::diffs::{self, Pair};
 use super::graph::Base;
 use super::history::{self, Histories};
+use super::kinds::{self, Langs};
 use super::lane::{self, Lanes, Who};
 use super::read::{self, Target, tell, tell_failed};
 use super::{Source, folders};
@@ -177,7 +179,7 @@ impl Job {
 
     /// Whether what the job reads may be stored: Contents is granted, and the repo hasn't left the
     /// installation since the job was queued.
-    fn allowed(&self, app: &App) -> bool {
+    pub(super) fn allowed(&self, app: &App) -> bool {
         let t = &self.target;
         app.permissions().reads_code(t.installation)
             && app.repo_store().code.left(t.repo) == self.left
@@ -696,6 +698,11 @@ fn binary(f: &q::FilesRow, s: &Side) -> bool {
     f.additions + f.deletions == 0 && changed && !submodule(s)
 }
 
+/// What a changed file's diff is drawn from: its blobs, and their languages.
+fn to_show((f, s): (&q::FilesRow, &Side)) -> (Pair, Langs) {
+    (Pair::of(s), Langs::of(&f.path, f.previous_path.as_deref()))
+}
+
 /// What `job` is about while it runs: the PR, between which commits, and its files.
 struct Pull<'a> {
     app: &'a App,
@@ -803,8 +810,13 @@ async fn pull(app: &App, job: &Job, further: &AtomicBool) -> Result<(), Failed> 
         further.store(true, Ordering::Relaxed);
         tell(app, t, &["code"]);
     }
-    let screen = now.iter().filter(|s| s.kept > 0).map(Pair::of);
-    diffs::ahead(app, job, screen.collect()).await?;
+    let screen = || {
+        let all = p.files.iter().zip(&now);
+        all.filter(|(_, s)| s.kept > 0).map(to_show)
+    };
+    kinds::ahead(app, job, screen()).await?;
+    let pairs = screen().map(|(pair, _)| pair);
+    diffs::ahead(app, job, pairs.collect()).await?;
 
     let rest = async {
         // As it is now: whoever selected it may be gone.
@@ -1074,12 +1086,12 @@ async fn rest(
     further: &AtomicBool,
 ) -> Result<(), Failed> {
     let (app, job) = (p.app, p.job);
-    let (mut later, mut pairs) = (Vec::new(), Vec::new());
+    let (mut later, mut shown) = (Vec::new(), Vec::new());
     for (f, s) in p.files.iter().zip(&mut sides) {
         if drawn(f, s) && s.kept != 1 {
             s.kept = 2;
             later.extend(blobs(s));
-            pairs.push(Pair::of(s));
+            shown.push(to_show((f, s)));
         }
     }
     let missing = missing(app, job.target.repo, later).await?;
@@ -1089,12 +1101,14 @@ async fn rest(
     };
     let batches: Vec<Vec<Sha>> = missing.chunks(2 * BATCH).map(<[Sha]>::to_vec).collect();
     // One at a time: the next finds what the last left.
-    let (pairs, turn) = (&pairs, &tokio::sync::Mutex::new(()));
+    let pairs: Vec<Pair> = shown.iter().map(|(pair, _)| *pair).collect();
+    let (shown, pairs, turn) = (&shown, &pairs, &tokio::sync::Mutex::new(()));
     let too_large: Vec<HashSet<Sha>> = stream::iter(batches)
         .map(|wants| async move {
             let too_large = bring(app, job, wants, priority).await?;
             further.store(true, Ordering::Relaxed);
             let _turn = turn.lock().await;
+            kinds::ahead(app, job, shown.iter().copied()).await?;
             diffs::ahead(app, job, pairs.clone()).await?;
             Ok::<_, Failed>(too_large)
         })
@@ -1102,6 +1116,7 @@ async fn rest(
         .try_collect()
         .await?;
     // Those whose files were all here.
+    kinds::ahead(app, job, shown.iter().copied()).await?;
     diffs::ahead(app, job, pairs.clone()).await?;
     let mut changed = !whole;
     for too_large in too_large {

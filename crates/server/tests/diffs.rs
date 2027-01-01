@@ -6,84 +6,11 @@ mod common;
 
 use common::pulls::*;
 use common::*;
-use fixture::git::Repo;
 use fixture::kinds::{LONG_GAP, LONG_LINE};
 use fixture::recorded::{OWNER, REPO_ID};
 use fixture::state::{HUGE, KINDS, TYPICAL};
 use repo_db::{Caller, RepoStores, q};
 use serde_json::{Value, json};
-use std::collections::HashMap;
-
-fn github(s: &Stack) -> Repo {
-    let pushed = s.data.with_file_name("fake").join("truth.git");
-    let pushed = pushed.join(format!("{REPO}.git"));
-    match pushed.join("packed-refs").exists() {
-        true => Repo::at(&pushed),
-        false => fixture::code::repo(&fixture::code::dir(&fixture()), OWNER, "beghu"),
-    }
-}
-
-/// The PR's files by path, with what's needed to ask for their diffs.
-struct Listed {
-    pr: Pr,
-    version: i64,
-    files: HashMap<String, Value>,
-}
-
-/// The file list, once it has the files' blobs.
-async fn listed(s: &Stack, b: &Browser, pr: &Pr) -> Listed {
-    until(WAIT, "the files' blobs", || async {
-        let p = section(s, b, pr).await;
-        let path = pr.api(&format!("files/{}", p["digest"].as_str()?));
-        let (_, list) = s.api(&mut b.clone(), &path).await;
-        let folders = list["folders"].as_array()?.iter();
-        let files = folders.flat_map(|f| f["files"].as_array().unwrap());
-        Some(Listed {
-            pr: pr.clone(),
-            version: list["diffs"].as_i64()?,
-            files: files
-                .map(|f| (f["path"].as_str().unwrap().to_owned(), f.clone()))
-                .collect(),
-        })
-    })
-    .await
-}
-
-impl Listed {
-    /// The two blobs of the file at `path`; `none` for a side that isn't there.
-    fn pair(&self, path: &str) -> (&str, &str) {
-        let f = &self.files[path];
-        let new = match f["status"].as_str() {
-            Some("removed") => "none",
-            _ => f["sha"].as_str().unwrap(),
-        };
-        (f["old"].as_str().unwrap_or("none"), new)
-    }
-
-    fn at(&self, path: &str) -> String {
-        let (old, new) = self.pair(path);
-        let version = self.version;
-        self.pr.api(&format!("diffs/{old}/{new}/{version}?lang=x"))
-    }
-
-    async fn diff(&self, s: &Stack, b: &Browser, path: &str) -> Value {
-        let (status, d) = s.api(&mut b.clone(), &self.at(path)).await;
-        assert_eq!(status, 200, "{path}: {d}");
-        d
-    }
-}
-
-fn texts(v: &Value) -> Vec<String> {
-    let lines = v.as_array().unwrap().iter();
-    lines.map(|l| l.as_str().unwrap().to_owned()).collect()
-}
-
-/// A file's lines as an answer has them: without their ends, and with `�` for what isn't UTF-8.
-fn lines_of(bytes: Option<Vec<u8>>) -> Vec<String> {
-    let bytes = bytes.unwrap_or_default();
-    let text = String::from_utf8_lossy(&bytes);
-    text.split_terminator('\n').map(str::to_owned).collect()
-}
 
 /// Checks an answer against the two files: each line it shows is the one with its number, on the side
 /// it says, and what it leaves out is unchanged. How many lines it removes and adds.
@@ -267,25 +194,28 @@ async fn diffs_are_worked_out_before_anyone_asks_and_go_with_the_code() {
     let b = tomsj(&s).await;
     let pr = state_pr(&s, &b, TYPICAL).await;
     let stores = RepoStores::new(s.data.join("repos"), repo_db::Config::default());
-    // How many of the PR's changed files have one, by the versions they were worked out with.
+    // How many of the PR's changed files have one, and how many kinds there are.
     let held = async || {
         let read = stores.read(REPO_ID, Caller::Request, |c| {
             let sides = q::sides(c, TYPICAL)?;
-            let mut held = 0;
+            let (mut held, mut kinds) = (0, 0);
             for f in &sides {
                 let side = |s: &Option<Vec<u8>>| s.clone().unwrap_or_default();
-                let d = q::diff(c, &side(&f.old_sha), &side(&f.new_sha))?;
-                held += usize::from(d.is_some());
+                let (old, new) = (side(&f.old_sha), side(&f.new_sha));
+                held += usize::from(q::diff(c, &old, &new)?.is_some());
+                for lang in ["rust", "tsx", "typescript"] {
+                    kinds += usize::from(q::kinds(c, &new, lang)?.is_some());
+                }
             }
-            Ok((held, sides.len()))
+            Ok((held, sides.len(), kinds))
         });
         read.await.unwrap()
     };
     let l = listed(&s, &b, &pr).await;
     assert_eq!(select(&s, &b, &pr).await, 204);
     until(WAIT, "every file's diff", || async {
-        let (held, files) = held().await;
-        (files == l.files.len() && held == files).then_some(())
+        let (held, files, kinds) = held().await;
+        (files == l.files.len() && held == files && kinds > 0).then_some(())
     })
     .await;
     // Asking for one asks GitHub nothing.
@@ -322,8 +252,9 @@ async fn diffs_are_worked_out_before_anyone_asks_and_go_with_the_code() {
     let gone = json!({ "login": OWNER, "withhold": ["contents"] });
     s.fake("PUT", "/grants", gone).await;
     push(&s, &pr, json!({})).await;
-    until(WAIT, "the diffs gone", || async {
-        (held().await.0 == 0).then_some(())
+    until(WAIT, "the diffs and the kinds gone", || async {
+        let (held, _, kinds) = held().await;
+        (held + kinds == 0).then_some(())
     })
     .await;
     let path = l.files.keys().next().unwrap();
@@ -507,7 +438,7 @@ async fn an_account_without_the_repo_gets_no_file_of_it() {
     for rest in [
         format!("blobs/{other}/lines/1-5"),
         format!("diffs/{new}/{old}/{}", l.version),
-        format!("diffs/{old}/{new}/{}", l.version + 1),
+        format!("diffs/{old}/{new}/{}0", l.version),
         "diffs/none/zz/1".to_owned(),
     ] {
         assert_eq!(

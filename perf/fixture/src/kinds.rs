@@ -18,7 +18,7 @@ pub const LONG_GAP: usize = 2_500;
 /// How long the long line of `src/lib/words.json` is.
 pub const LONG_LINE: usize = 5_000;
 
-fn file(path: &str, bytes: impl Into<Vec<u8>>) -> Edit {
+pub(crate) fn file(path: &str, bytes: impl Into<Vec<u8>>) -> Edit {
     Edit::Bytes {
         path: path.into(),
         mode: "100644",
@@ -26,7 +26,7 @@ fn file(path: &str, bytes: impl Into<Vec<u8>>) -> Edit {
     }
 }
 
-fn below(seed: u64, n: u64) -> u64 {
+pub(crate) fn below(seed: u64, n: u64) -> u64 {
     splitmix(seed) % n
 }
 
@@ -35,7 +35,7 @@ const WORDS: [&str; 12] = [
     "kelvin", "lumen",
 ];
 
-fn word(seed: u64) -> &'static str {
+pub(crate) fn word(seed: u64) -> &'static str {
     WORDS[below(seed, WORDS.len() as u64) as usize]
 }
 
@@ -69,7 +69,7 @@ fn settings(new: bool) -> String {
     out + "};\n"
 }
 
-fn source(name: &str, functions: u64) -> String {
+pub(crate) fn source(name: &str, functions: u64) -> String {
     let mut out = format!("// {name}\n");
     for k in 0..functions {
         let (a, b) = (word(k * 7 + functions), word(k * 11 + 3));

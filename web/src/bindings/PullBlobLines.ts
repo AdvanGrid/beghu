@@ -4,4 +4,8 @@ import type { PullFileCut } from "./PullFileCut";
 /**
  * Some of a file's lines.
  */
-export type PullBlobLines = { lines: Array<string>, cut?: Array<PullFileCut>, };
+export type PullBlobLines = { lines: Array<string>, 
+/**
+ * As [`PullFilePart`]'s.
+ */
+kinds?: string, cut?: Array<PullFileCut>, };

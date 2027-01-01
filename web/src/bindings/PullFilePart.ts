@@ -4,5 +4,14 @@
  * A stretch of a file. `old` and `new` number its first line on each side, from 1; the ones after
  * follow. Two changes may be next to each other: each is a removed block and the added one it
  * became, and they stay apart.
+ *
+ * Lines come with their kinds: a word per line with a space between two, each word the line's runs,
+ * a length in UTF-16 units and then a letter (`a` attr, `c` comment, `k` keyword, `n` number, `s`
+ * string, `t` title, `y` type, `_` none): `3k1_9t`. What's after a line's last run has none. Left
+ * out when no line has any.
  */
-export type PullFilePart = { old: number, new: number, gap: number, } | { old: number, new: number, same: Array<string>, } | { old: number, new: number, removed: Array<string>, added: Array<string>, };
+export type PullFilePart = { old: number, new: number, gap: number, 
+/**
+ * The function the next change is in, if any.
+ */
+name?: string, } | { old: number, new: number, same: Array<string>, kinds?: string, } | { old: number, new: number, removed: Array<string>, added: Array<string>, removed_kinds?: string, added_kinds?: string, };
