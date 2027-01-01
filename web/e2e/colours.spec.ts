@@ -48,7 +48,7 @@ async function runs(page: Page, n: number): Promise<[string, string | undefined]
   return all.map(([text, colour]) => [text, colour && hex(colour)]);
 }
 
-/** The colours of the runs in the page, and each sort of row's behind them. */
+/** The colours of the runs in the page, and each sort of row's behind them: an unchanged one's is opaque. */
 const onPage = (page: Page) =>
   page.evaluate(() => {
     const colour = (e: Element) => getComputedStyle(e).color;
@@ -56,7 +56,6 @@ const onPage = (page: Page) =>
     return {
       runs: [...new Set([...document.querySelectorAll('[data-perf="line"] [data-text] > span')].map(colour))],
       rows: Object.fromEntries(rows.map((r) => [r.dataset.kind!, getComputedStyle(r).backgroundColor])),
-      under: getComputedStyle(document.body).backgroundColor,
     };
   });
 
@@ -103,7 +102,7 @@ test("code has the colours a code block's has, each run one element, and a gap s
       [";", undefined],
     ]);
   }
-  await gap.getByRole("button").click();
+  await by(page, "hide").getByRole("button").click();
   await expect(gap).toHaveText(/a_point_has_its_label$/);
 });
 
@@ -131,7 +130,7 @@ test("every kind is at least 4.5:1 on every row, in both themes", async ({ page 
       await inTheme(page, theme);
       const now = await onPage(page);
       for (const c of now.runs) seen[theme].add(hex(c));
-      for (const [kind, c] of Object.entries(now.rows)) rows[theme].set(kind, over(c, over(now.under, [255, 255, 255])));
+      for (const [kind, c] of Object.entries(now.rows)) rows[theme].set(kind, over(c, over(now.rows.same!, [255, 255, 255])));
     }
   }
   for (const theme of THEMES) {
@@ -160,7 +159,7 @@ test("a file that's plain for its size or the time it took says so, and one begh
 });
 
 test("a file sent before its colours takes them where it is", async ({ page }) => {
-  const file = "src/samples/sample.rs";
+  const file = "src/strings/report.rs";
   const list = `**/api/${REPO}/pulls/${LANGUAGES}/`;
   let asked = 0;
   let release = () => {};
@@ -190,7 +189,8 @@ test("a file sent before its colours takes them where it is", async ({ page }) =
   await expect(code).toHaveCount(0);
   // A gap is open, text is selected and a row is known: none of it goes as the colours come.
   await by(page, "gap").last().getByRole("button").click();
-  await expect(line(page, 60)).toHaveText(/\S/);
+  const opened = page.locator(`[data-perf="hide"] + [data-perf="line"]`);
+  await expect(opened).toHaveText(/\S/);
   const row = page.locator('[data-perf="line"][data-kind="added"]').first();
   await row.evaluate((e) => {
     (e as HTMLElement & { same?: boolean }).same = true;
@@ -199,10 +199,10 @@ test("a file sent before its colours takes them where it is", async ({ page }) =
   const text = await row.locator("[data-text]").textContent();
   release();
   await expect(code.first()).toBeAttached();
-  await expect(gap).toHaveText(/· a_point_has_its_label$/);
+  await expect(gap).toHaveText(/· report$/);
   expect(await row.evaluate((e) => (e as HTMLElement & { same?: boolean }).same)).toBe(true);
   expect(await row.locator("[data-text]").textContent()).toBe(text);
-  await expect(line(page, 60).locator("[data-text] > span").first()).toBeAttached();
+  await expect(opened.locator("[data-text] > span").first()).toBeAttached();
   await expect(by(page, "hide")).toHaveCount(1);
   expect(asked).toBe(2);
 });
