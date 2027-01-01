@@ -53,7 +53,7 @@ async function calls(stack: Stack): Promise<Map<string, number>> {
   return out;
 }
 
-/** The git requests Fake GitHub got so far, without the ones that keep the connection warm, and how long git took to make all its answers. */
+/** The git requests Fake GitHub got so far, without the ones that keep the connection warm, and how long it took to make their answers. */
 async function git(stack: Stack): Promise<{ n: number; ms: number }> {
   const { calls, git } = (await control(stack, "GET", "/state")) as { calls: Calls; git: { making_ms: number } };
   const ends = Object.values(calls).flatMap((ends) => Object.entries(ends));
@@ -123,9 +123,9 @@ function disk(stack: Stack, number: number): number {
  * beghu has grown to serve them, and each push made meanwhile has put a short commit in the place
  * of one of PR 191's 250.
  */
-function inFirstRound(name: string, gates: string[], measure: () => Promise<Sample["values"]>): Probe {
-  let values: Sample["values"] | null = null;
-  return { name, gates, sample: async () => ({ values: (values ??= await measure()) }) };
+function inFirstRound(name: string, gates: string[], measure: () => Promise<Sample>): Probe {
+  let sample: Sample | null = null;
+  return { name, gates, sample: async () => (sample ??= await measure()) };
 }
 
 export async function syncProbes(stack: Stack): Promise<Probe[]> {
@@ -178,7 +178,8 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
 
   /**
    * The diff of a file beghu hasn't read, asked for: its wait less GitHub's time, and the git requests
-   * chained in it. What git takes to make a large answer (half a second for 17.6 MB) is GitHub's too.
+   * chained in it. What Fake GitHub takes to make an answer is GitHub's too: half a second for 17.6 MB,
+   * and as much again for a small one while it answers a sweep's GraphQL.
    */
   const fetched = (path: string) =>
     atGitHubsPace(async () => {
@@ -188,7 +189,9 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
       const now = await git(stack);
       const n = now.n - before.n;
       if (n === 0) throw new Error(`${path}: beghu had it already`);
-      return { ms: a.ms - n * GIT_MS - (now.ms - before.ms), git: n };
+      const made = now.ms - before.ms;
+      const ms = a.ms - n * GIT_MS - made;
+      return { ms, git: n, evidence: `${ms.toFixed(1)} ms of ${a.ms.toFixed(1)}: ${n} × ${GIT_MS} ms of latency, and ${made.toFixed(1)} ms at Fake GitHub, for ${path}` };
     });
 
   const pushed = (name: string, number: number, timed: boolean): Probe => ({
@@ -226,7 +229,10 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
       const some = p.files.filter((f) => !first.has(f) && p.diff(f) !== undefined && linesOf(f) >= 50 && linesOf(f) <= 500).slice(-5);
       const all = [];
       for (const f of some) all.push(await fetched(p.diff(f)!));
-      return { "sync.file.ms": median(all.map((x) => x.ms)), "sync.file.git": Math.max(...all.map((x) => x.git)) };
+      return {
+        values: { "sync.file.ms": median(all.map((x) => x.ms)), "sync.file.git": Math.max(...all.map((x) => x.git)) },
+        evidence: { "sync.file.ms": all.map((x) => x.evidence) },
+      };
     }),
     {
       name: "sync.select",
@@ -245,11 +251,11 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
         await select(number);
         await quiet(stack);
       }
-      return { "sync.disk.kb": disk(stack, TYPICAL), "sync.disk-large.kb": disk(stack, LARGE) };
+      return { values: { "sync.disk.kb": disk(stack, TYPICAL), "sync.disk-large.kb": disk(stack, LARGE) } };
     }),
     inFirstRound("sync.memory", ["sync.memory.mb"], async () => {
       await push(LARGE);
-      return { "sync.memory.mb": resident(stack, "VmHWM") - idle };
+      return { values: { "sync.memory.mb": resident(stack, "VmHWM") - idle } };
     }),
     // Last: its peak would be the other's.
     inFirstRound("sync.file-huge", ["sync.file-huge.ms", "sync.file-huge.git", "sync.file-huge.mb"], async () => {
@@ -258,8 +264,11 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
       if (!p || !file) throw new Error(`PR ${HUGE} has no readings.json`);
       const before = resident(stack, "VmRSS");
       forgetPeak(stack);
-      const { ms, git } = await fetched(p.diff(file)!);
-      return { "sync.file-huge.ms": ms, "sync.file-huge.git": git, "sync.file-huge.mb": resident(stack, "VmHWM") - before };
+      const { ms, git, evidence } = await fetched(p.diff(file)!);
+      return {
+        values: { "sync.file-huge.ms": ms, "sync.file-huge.git": git, "sync.file-huge.mb": resident(stack, "VmHWM") - before },
+        evidence: { "sync.file-huge.ms": [evidence] },
+      };
     }),
     await loadProbe(stack, {
       name: "sync.others",

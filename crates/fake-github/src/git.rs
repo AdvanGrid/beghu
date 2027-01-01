@@ -45,7 +45,7 @@ pub(crate) struct Git {
     refuse: AtomicU32,
     /// Tells every connection to end.
     end: Notify,
-    /// How long git has taken to make its answers, in microseconds.
+    /// How long the answers to `git-upload-pack` have taken, in microseconds.
     making: AtomicU64,
 }
 
@@ -58,8 +58,10 @@ impl Git {
         self.refuse.load(Ordering::Relaxed)
     }
 
-    /// How many milliseconds git has taken to make its answers, all told, without the latency a
-    /// fault adds: a gate on what beghu adds to GitHub's time takes it off.
+    /// How many milliseconds the answers to `git-upload-pack` have taken here, all told, without the
+    /// latency a fault adds: a gate on what beghu adds to GitHub's time takes it off. Looking the
+    /// token up counts too: it waits for the truth's one reader, which a large GraphQL answer holds
+    /// for a second and more.
     pub fn making_ms(&self) -> f64 {
         self.making.load(Ordering::Relaxed) as f64 / 1000.0
     }
@@ -192,20 +194,22 @@ async fn answer(
     if matches!(asks, Asks::Nothing) {
         return not_found();
     }
+    let from = Instant::now();
     let git = match repo(fake, path, headers).await {
         Ok(git) => git,
         Err(refused) => return refused,
     };
     let refs = matches!(asks, Asks::InfoRefs);
-    let from = Instant::now();
     let run = tokio::task::spawn_blocking(move || match refs {
         true => git.upload_pack(None),
         false => git.upload_pack(Some(&body)),
     });
     let out = run.await;
-    let took = from.elapsed().as_micros() as u64;
-    let making = &fake.state().git.making;
-    making.fetch_add(took, Ordering::Relaxed);
+    if !refs {
+        let took = from.elapsed().as_micros() as u64;
+        let making = &fake.state().git.making;
+        making.fetch_add(took, Ordering::Relaxed);
+    }
     let out = match out {
         Ok(Ok(out)) => out,
         Ok(Err(e)) => return crate::api::internal(e),
