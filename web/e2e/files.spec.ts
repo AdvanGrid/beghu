@@ -606,6 +606,19 @@ test("a copy that waits for its lines says so until it's done, on the next file 
   await page.waitForTimeout(1_000);
   expect(await clipboard(page)).toBe(newer);
   await expect(note).toHaveCount(0);
+
+  // One under way as the reader leaves the view ends with it: what's copied elsewhere stays.
+  await hold();
+  await copyAll();
+  await expect(note).toHaveText(`Copying ${n} lines…`);
+  await page.keyboard.press("p");
+  await expect(by(page, "pull-tabs")).toBeVisible();
+  await page.evaluate(() => navigator.clipboard.writeText("copied in the panel"));
+  const late = page.waitForEvent("requestfinished", (r) => /\/blobs\/.+\/lines\//.test(r.url()));
+  release();
+  await late;
+  await page.waitForTimeout(1_000);
+  expect(await clipboard(page)).toBe("copied in the panel");
 });
 
 test("the diff is a table that says how many rows it has and what each row is", async ({ page }) => {

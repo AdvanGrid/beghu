@@ -128,7 +128,8 @@ export type Rows = { box: HTMLElement; sheet: Sheet; old: Blob | undefined; now:
 
 /**
  * Files' copies, and what's said of them. A long one goes on while the reader goes on, its note
- * with it on whatever file is open; the next copy of anything takes its place.
+ * with it on whatever file is open; the next copy of anything takes its place, and leaving the
+ * view ends it.
  */
 export function createCopies() {
   const [note, setNote] = createSignal<string>();
@@ -155,6 +156,8 @@ export function createCopies() {
     return () => {
       document.removeEventListener("copy", newer, true);
       clearTimeout(clearing);
+      // Nobody is here to hear of a newer one any more.
+      under?.abort();
     };
   });
   return {

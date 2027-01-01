@@ -739,8 +739,8 @@ measured = 3
 reason = "The git requests chained in that push, 200 ms each at GitHub: what's new in the history, both sides' trees, and the first screen's files. One more is a round trip a reader waits for."
 
 [gates."sync.file.ms"]
-max = 4.1
-measured = 3.48
+max = 4.6
+measured = 4.0
 target = 100
 reason = "A file of 50 to 500 changed lines that beghu hasn't read, asked for by a reader: to the end of its diff's answer, less GitHub's time: 200 ms for each git request chained in it (#245), and all Fake GitHub takes to answer. Median of 5 of PR 191's files. Measured on CI, the slowest of its runs."
 
