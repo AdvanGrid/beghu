@@ -307,9 +307,9 @@ measured = 24.76
 reason = "The diff of PR 191's largest file, answered from the repo store: its answer time, median of 10. Measured on CI, the slowest of its runs."
 
 [gates."server.file-diff.kb"]
-max = 237.6
-measured = 226.2
-reason = "That diff, gzip as sent."
+max = 259.8
+measured = 247.38
+reason = "That diff with its lines' kinds, gzip as sent. Up from 226.2 KB, before it had them (#264)."
 
 [gates."server.file-diff.scan"]
 max = 0
@@ -317,10 +317,10 @@ measured = 0
 reason = "That diff: rows its statements stepped through with no index to seek on (x-beghu-scan-steps), the repo store's counted too: none."
 
 [gates."server.first-diffs.kb"]
-max = 6.2
-measured = 5.88
+max = 8.0
+measured = 7.58
 target = 14
-reason = "What Files opens a typical PR (7 files) with: the diffs that fill its first screen, each its own answer, gzip as sent, together."
+reason = "What Files opens a typical PR (7 files) with: the diffs that fill its first screen, with their lines' kinds, each its own answer, gzip as sent, together. Up from 5.88 KB, before the kinds (#264)."
 
 # ---- load: 20 users for 30 s (perf/harness/src/load.ts) ----
 
