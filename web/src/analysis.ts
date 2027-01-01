@@ -112,11 +112,16 @@ export function preloadView(a: At, intent: "initial" | "native" | "navigate" | "
   const files = showsFiles(search);
   // A failed preload is the view's to show: it reads the same promise, or imports again.
   const quiet = <T>(p: Promise<T>): Promise<T> => (p.catch(() => {}), p);
-  void quiet<unknown>(files ? import("./pr-view/files/Files") : import("./pr-view/Explorers"));
   const id = untrack(() => idAt(a));
   const reads: typeof handoff = { where: where.toLowerCase(), detail: quiet(id === undefined ? getIssueAt(where) : getIssue(id)) };
-  if (!files) reads.graph = quiet(getGraph(where));
-  else if (intent === "initial") reads.opening = quiet(getOpening(where, search));
+  // Apart: of two imports in one expression, the build has both tabs' chunks load for either.
+  if (files) {
+    if (intent === "initial") reads.opening = quiet(getOpening(where, search));
+    void quiet(import("./pr-view/files/Files"));
+  } else {
+    void quiet(import("./pr-view/Explorers"));
+    reads.graph = quiet(getGraph(where));
+  }
   if (intent !== "preload") handoff = reads;
 }
 
