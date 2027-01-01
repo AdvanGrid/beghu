@@ -30,6 +30,7 @@ import { noteRead } from "../../pull/state";
 import { fetchOf, selectPull } from "../../selecting";
 import { colors } from "../../tokens.stylex";
 import { onTab } from "../../viewUrl";
+import { createCopies } from "./copying";
 import { List } from "./List";
 import { Page, type Opened } from "./Page";
 
@@ -272,6 +273,7 @@ export function Files(props: FilesProps) {
       else setPage(undefined);
     };
 
+    const copies = createCopies();
     const [said, setSaid] = createSignal("");
     createEffect(page, (p, was) => {
       if (!p || !was) return;
@@ -356,6 +358,7 @@ export function Files(props: FilesProps) {
                 write();
               }}
               say={setSaid}
+              copies={copies}
             />
           )}
         </Show>

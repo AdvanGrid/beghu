@@ -22,7 +22,7 @@ import { Lines, many, whyFailed } from "../../pull/parts";
 import { fetchOf, forgetFileFetch } from "../../selecting";
 import { colors, fonts } from "../../tokens.stylex";
 import { createBlob, type Rest } from "./blob";
-import { copyRows, heldOf, selected } from "./copying";
+import { heldOf, selected, type Copies } from "./copying";
 import { isLine, Sheet, type Change, type LineRow, type Row } from "./sheet";
 import { createWindow, ROW } from "./window";
 
@@ -55,6 +55,8 @@ export interface PageProps {
   setLine: (line: string | undefined) => void;
   /** Says `text` to a screen reader. */
   say: (text: string) => void;
+  /** Files' copies, this page's among them. */
+  copies: Copies;
 }
 
 /** The gaps opened in each file, by its diff's address: open until the page is loaded again. */
@@ -257,8 +259,6 @@ export function Page(props: PageProps) {
   };
   // ---- Selecting and copying ----------------------------------------------------------------------
 
-  const [copied, setCopied] = createSignal<string>();
-  let copiedFor: ReturnType<typeof setTimeout> | undefined;
   onSettled(() => {
     const pin = () => {
       const s = box && selected(box);
@@ -269,11 +269,7 @@ export function Page(props: PageProps) {
       const now = untrack(sheet);
       if (!now || !box || !untrack(() => props.shown) || e.defaultPrevented) return;
       const { old, now: is } = untrack(blobs);
-      copyRows(e, box, now, old, is, (c) => {
-        clearTimeout(copiedFor);
-        setCopied(c instanceof Error ? "Couldn't copy: some of the lines didn't come" : c.cut > 0 ? `${many(c.cut, "copied line")} ${c.cut === 1 ? "is" : "are"} cut: ${c.cut === 1 ? "it's" : "they're"} longer than what's here` : undefined);
-        copiedFor = setTimeout(() => setCopied(undefined), 8000);
-      });
+      props.copies.take(e, { box, sheet: now, old, now: is });
     };
     document.addEventListener("selectionchange", pin);
     document.addEventListener("copy", onCopy);
@@ -282,7 +278,6 @@ export function Page(props: PageProps) {
     return () => {
       document.removeEventListener("selectionchange", pin);
       document.removeEventListener("copy", onCopy);
-      clearTimeout(copiedFor);
     };
   });
 
@@ -425,7 +420,7 @@ export function Page(props: PageProps) {
           </div>
         </Show>
       </div>
-      <Show when={copied()}>
+      <Show when={props.copies.note()}>
         {(text) => (
           <p role="status" {...stylex.attrs(s.note)} data-perf="copy-note">
             {text()}

@@ -556,6 +556,58 @@ test("copying a whole file of a million lines asks for a few pages at once, and 
   expect(asked).toBeLessThan(30);
 });
 
+test("a copy that waits for its lines says so until it's done, on the next file too; a newer copy takes its place", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  // No line of an opened gap comes until `release`.
+  let release = () => {};
+  const hold = async () => {
+    const held = new Promise<void>((r) => (release = r));
+    await page.unrouteAll();
+    await page.route("**/blobs/*/lines/*", async (route) => (await held, await route.continue()));
+    await go(page, KINDS, "src/settings.ts");
+    await page.evaluate(() => navigator.clipboard.writeText("what was there before"));
+    await page.keyboard.press("u");
+    await expect(by(page, "gap")).toHaveCount(0);
+  };
+  const copyAll = async () => {
+    await page.evaluate(() => getSelection()!.selectAllChildren(document.querySelector('[data-perf="file-rows"]')!));
+    await page.keyboard.press("ControlOrMeta+c");
+  };
+  const note = by(page, "copy-note");
+
+  await hold();
+  await copyAll();
+  await expect(note).toHaveText(/^Copying [\d,]+ lines…$/);
+  const n = /[\d,]+/.exec((await note.textContent())!)![0];
+  expect(await clipboard(page)).toBe("what was there before");
+  await page.keyboard.press("j");
+  await expect(open(page)).not.toHaveAttribute("data-path", "src/settings.ts");
+  await expect(note).toHaveText(`Copying ${n} lines…`);
+  release();
+  await expect(note).toHaveText(`Copied ${n} lines`, SHOWS);
+  expect((await clipboard(page)).split("\n").length.toLocaleString("en")).toBe(n);
+
+  await hold();
+  await copyAll();
+  await expect(note).toHaveText(`Copying ${n} lines…`);
+  // Two lines that are here: they're what the clipboard has, whatever comes after.
+  await page.keyboard.press("n");
+  await page.evaluate(() => {
+    const texts = [...document.querySelectorAll('[data-perf="line"]:is([data-kind="added"], [data-kind="removed"]) [data-text]')].filter((t) => t.textContent !== "");
+    getSelection()!.setBaseAndExtent(texts[0]!, 0, texts[1]!, texts[1]!.childNodes.length);
+  });
+  await page.keyboard.press("ControlOrMeta+c");
+  await expect(note).toHaveCount(0);
+  const newer = await clipboard(page);
+  expect(newer).not.toBe("what was there before");
+  const came = page.waitForResponse((r) => /\/blobs\/.+\/lines\//.test(r.url()));
+  release();
+  await came;
+  await page.waitForTimeout(1_000);
+  expect(await clipboard(page)).toBe(newer);
+  await expect(note).toHaveCount(0);
+});
+
 test("the diff is a table that says how many rows it has and what each row is", async ({ page }) => {
   await go(page, KINDS, "src/settings.ts");
   const table = page.getByRole("table", { name: "Diff of src/settings.ts" });

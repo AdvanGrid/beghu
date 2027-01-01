@@ -4,8 +4,10 @@
 //
 // The rows a selection starts and ends in stay drawn (window.ts, `pinned`), or scrolling would take
 // it away. A line in an opened gap whose text hasn't come yet is fetched first, the copy waiting
-// for it; `copy` (../../clipboard.ts) hands the clipboard a promise.
+// for it and saying so; `copy` (../../clipboard.ts) hands the clipboard a promise.
+import { createSignal, onSettled } from "solid-js";
 import { copy } from "../../clipboard";
+import { many } from "../../pull/parts";
 import { charsOf, type Blob } from "./blob";
 import { isLine, type LineRow, type Sheet } from "./sheet";
 
@@ -50,7 +52,7 @@ export function selected(box: HTMLElement): { from: End | "before"; to: End | "a
   return from === "after" || to === "before" ? undefined : { from, to };
 }
 
-export type Copied = { text: string; lines: number; cut: number };
+type Copied = { text: string; lines: number; cut: number };
 
 /** The text from `from` to `to`; `blob` gives each side's lines. Undefined if some of it isn't here yet. */
 function textOf(sheet: Sheet, from: number, to: number, ends: [start: number, end: number], blob: (r: LineRow) => { text?: string; more: number }): Copied | undefined {
@@ -78,10 +80,12 @@ export function wholeOf(r: LineRow, old: Blob | undefined, now: Blob | undefined
 export const heldOf = (r: LineRow, old: Blob | undefined, now: Blob | undefined) => charsOf(wholeOf(r, old, now).text ?? "");
 
 /**
- * Answers a `copy` with what's selected in `box`. `done` is told what was copied, or why it wasn't.
+ * Answers a `copy` with what's selected in `box`. `waits` is told how many lines it is when some
+ * have to come first, and `done` what was copied, or why it wasn't; neither once `stop` says so.
  * A selection inside one line, or none of the rows', is the browser's.
  */
-export function copyRows(e: ClipboardEvent, box: HTMLElement, sheet: Sheet, old: Blob | undefined, now: Blob | undefined, done: (c: Copied | Error) => void): void {
+function copyRows(e: ClipboardEvent, rows: Rows, stop: AbortSignal, waits: (lines: number) => void, done: (c: Copied | Error) => void): void {
+  const { box, sheet, old, now } = rows;
   const s = selected(box);
   if (!s) return;
   const from = s.from === "before" ? 0 : sheet.indexOf(s.from.key);
@@ -95,13 +99,18 @@ export function copyRows(e: ClipboardEvent, box: HTMLElement, sheet: Sheet, old:
     e.clipboardData?.setData("text/plain", at.text);
     return done(at);
   }
+  let lines = 0;
+  const missing: number[] = [];
+  for (let i = from; i <= to; i++) {
+    const r = sheet.row(i);
+    if (!isLine(r)) continue;
+    lines++;
+    if (r.text === undefined) missing.push(r.new!);
+  }
+  waits(lines);
   const bring = async (): Promise<Copied> => {
-    const lines: number[] = [];
-    for (let i = from; i <= to; i++) {
-      const r = sheet.row(i);
-      if (isLine(r) && r.text === undefined) lines.push(r.new!);
-    }
-    await now?.want(lines[0]!, lines.at(-1)!);
+    await now?.want(missing[0]!, missing.at(-1)!, stop);
+    stop.throwIfAborted();
     const got = textOf(sheet, from, to, ends, whole);
     if (!got) throw new Error("the lines came and aren't here");
     return got;
@@ -109,7 +118,69 @@ export function copyRows(e: ClipboardEvent, box: HTMLElement, sheet: Sheet, old:
   const got = bring();
   // Lines that don't come are said at once: the clipboard needn't say so of a text that fails.
   Promise.all([got, copy(got.then((c) => c.text))]).then(
-    ([c]) => done(c),
-    (x: unknown) => done(x instanceof Error ? x : new Error(String(x))),
+    ([c]) => stop.aborted || done(c),
+    (x: unknown) => stop.aborted || done(x instanceof Error ? x : new Error(String(x))),
   );
 }
+
+/** What a page copies from: its rows in the page, and all of them. */
+export type Rows = { box: HTMLElement; sheet: Sheet; old: Blob | undefined; now: Blob | undefined };
+
+/**
+ * Files' copies, and what's said of them. A long one goes on while the reader goes on, its note
+ * with it on whatever file is open; the next copy of anything takes its place.
+ */
+export function createCopies() {
+  const [note, setNote] = createSignal<string>();
+  let clearing: ReturnType<typeof setTimeout> | undefined;
+  const say = (text: string | undefined) => {
+    clearTimeout(clearing);
+    setNote(text);
+  };
+  /** Says how a copy went, for a while. */
+  const end = (text: string | undefined) => {
+    say(text);
+    clearing = setTimeout(() => setNote(undefined), 8000);
+  };
+  let under: AbortController | undefined;
+  onSettled(() => {
+    const newer = (e: ClipboardEvent) => {
+      if (!under || (getSelection()?.isCollapsed !== false && !(e.target instanceof HTMLInputElement))) return;
+      under.abort();
+      under = undefined;
+      say(undefined);
+    };
+    // Before the page's own, which may begin another.
+    document.addEventListener("copy", newer, true);
+    return () => {
+      document.removeEventListener("copy", newer, true);
+      clearTimeout(clearing);
+    };
+  });
+  return {
+    /** What to say of the last copy. */
+    note,
+    /** Answers a `copy` with what's selected in `rows`, if it's theirs. */
+    take: (e: ClipboardEvent, rows: Rows) => {
+      const mine = new AbortController();
+      let waited = false;
+      copyRows(
+        e,
+        rows,
+        mine.signal,
+        (lines) => {
+          waited = true;
+          under = mine;
+          say(`Copying ${many(lines, "line")}…`);
+        },
+        (c) => {
+          if (waited) under = undefined;
+          if (c instanceof Error) end("Couldn't copy: some of the lines didn't come");
+          else if (c.cut > 0) end(`${many(c.cut, "copied line")} ${c.cut === 1 ? "is" : "are"} cut: ${c.cut === 1 ? "it's" : "they're"} longer than what's here`);
+          else end(waited ? `Copied ${many(c.lines, "line")}` : undefined);
+        },
+      );
+    },
+  };
+}
+export type Copies = ReturnType<typeof createCopies>;

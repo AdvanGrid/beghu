@@ -58,13 +58,13 @@ export function createBlob(at: At, sha: string, lines: number, cut: readonly Pul
       came();
       return pages.get(Math.floor((n - 1) / PAGE))?.lines?.[(n - 1) % PAGE];
     },
-    /** Brings lines `from` to `to`. Rejects if they don't come. */
-    want: async (from: number, to: number): Promise<void> => {
+    /** Brings lines `from` to `to`, or what has come of them once `stop` says so. Rejects if they don't come. */
+    want: async (from: number, to: number, stop?: AbortSignal): Promise<void> => {
       if (untrack(failed) !== undefined) setFailed(undefined);
       const todo = pagesOf(from, to);
       // Each takes the next page there is, until one fails.
       const some = async () => {
-        for (let k = todo.shift(); k !== undefined; k = todo.shift()) await load(k);
+        for (let k = todo.shift(); k !== undefined && !stop?.aborted; k = todo.shift()) await load(k);
       };
       try {
         await Promise.all(Array.from({ length: AT_ONCE }, some));
