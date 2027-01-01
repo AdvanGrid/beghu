@@ -340,13 +340,14 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
     // And what files made to fill it take, all asked for at once: large ones of one PR and small ones
     // of another, so that as many are parsed together as ever are. They're here before that, as it's
     // the parser's memory that counts and not git's (`sync.file-huge.mb`), and none is on a first
-    // screen, whose files are parsed ahead.
+    // screen, whose files are parsed ahead. A file takes the most as it ends, so there are enough for
+    // some to end together in every run.
     inFirstRound("sync.colour-hostile", ["sync.colour-hostile.mb"], async () => {
       const hungry = (number: number, bytes: number, many: number, pieces: [string, string][]) => {
         const files = pieces.flatMap(([ext, piece]) => Array.from({ length: many }, (_, k) => ({ path: `zz-hungry/${k}.${ext}`, text: piece.repeat(bytes / piece.length - k) })));
         return { number, files };
       };
-      const pushes = [hungry(MANY_SLOW, 4 << 20, 2, [["lua", ";"], ["rs", ";"]]), hungry(SLOW, 256 << 10, 6, [["py", "/*"], ["cpp", "[a]("]])];
+      const pushes = [hungry(MANY_SLOW, 4 << 20, 3, [["lua", ";"], ["rs", ";"]]), hungry(SLOW, 256 << 10, 18, [["py", "/*"], ["cpp", "[a]("]])];
       const asked: string[] = [];
       for (const { number, files } of pushes) {
         await push(number, "head", files);
