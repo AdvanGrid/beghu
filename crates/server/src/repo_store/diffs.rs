@@ -345,27 +345,28 @@ async fn one(app: &App, job: &Job, pair: Pair) -> Result<Came, Failed> {
     let missing = code::missing(app, job.target.repo, all.clone()).await?;
     if !missing.is_empty() && missing.len() == all.len() {
         use git_fetch::Error::TooMuch;
-        // Both are in one answer: the diff is worked out while they're packed.
+        // Both are in one answer: the diff is worked out while they're put on the disk.
         match code::files_of(app, job, &missing, Priority::Reader).await {
             Ok((came, _room)) => {
                 let _turn = turns.acquire().await.expect("never closed");
+                let io = |e| Failed::Db(dbrt::Error::Io(e));
                 let came = Arc::new(came);
                 let files = came.clone();
-                let (worked, packed) = tokio::try_join!(
-                    blocking(move || {
-                        let open = |sha: Option<Sha>| {
-                            let at = files.iter().position(|f| Some(f.0) == sha);
-                            let bytes = io::Cursor::new(Part(files.clone(), at));
-                            Ok(Box::new(bytes) as Reader)
-                        };
-                        work_out(pair, || open(pair.old), || open(pair.new))
-                    }),
-                    blocking(move || repo_db::pack(came.iter().map(|f| (f.0, &f.1)))),
-                )?;
-                let io = |e| Failed::Db(dbrt::Error::Io(e));
-                code::write_files(app, job, packed.map_err(io)?).await?;
+                let worked = blocking(move || {
+                    let open = |sha: Option<Sha>| {
+                        let at = files.iter().position(|f| Some(f.0) == sha);
+                        let bytes = io::Cursor::new(Part(files.clone(), at));
+                        Ok(Box::new(bytes) as Reader)
+                    };
+                    work_out(pair, || open(pair.old), || open(pair.new))
+                });
+                let placed = async {
+                    let packed = blocking(move || repo_db::pack(came.iter().map(|f| (f.0, &f.1))));
+                    code::place(app, job, packed.await?.map_err(io)?).await
+                };
+                let (worked, placed) = tokio::try_join!(worked, placed)?;
                 let worked = [worked.map_err(io)?];
-                code::write(app, job, move |tx| stored(tx, &worked)).await?;
+                code::put_files(app, job, placed, move |tx| stored(tx, &worked)).await?;
                 super::tidy_later(app, job.target.repo);
                 return Ok(Came::Here);
             }

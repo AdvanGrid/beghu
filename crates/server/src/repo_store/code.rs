@@ -32,7 +32,7 @@ use axum::body::Bytes;
 use futures_util::stream::{self, StreamExt as _, TryStreamExt as _};
 use git_fetch::{Error, Fetch, Git, Kind, Limits, Oid, Token, Trees, parse_commit};
 use mirror_db::Caller;
-use repo_db::{Packed, QueryResult, Sha, Side, Transaction, q};
+use repo_db::{Packed, Placed, QueryResult, Sha, Side, Transaction, q};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -615,12 +615,24 @@ where
     wrote.await?.ok_or(Failed::Withheld)
 }
 
-/// As [`write`], for files: nothing needs them until a PR's sides say so.
-pub(super) async fn write_files(app: &App, job: &Job, files: Vec<Packed>) -> Result<(), Failed> {
+/// Puts `files` on the disk, for [`put_files`]: what takes long of storing them.
+pub(super) async fn place(app: &App, job: &Job, files: Vec<Packed>) -> Result<Placed, Failed> {
+    let stores = &app.repo_store().stores;
+    Ok(stores.place(job.target.repo, files).await?)
+}
+
+/// As [`write`], for files and then what `f` writes: nothing needs them until a PR's sides say so.
+pub(super) async fn put_files<F>(app: &App, job: &Job, files: Placed, f: F) -> Result<(), Failed>
+where
+    F: FnOnce(&Transaction) -> QueryResult<()> + Send + 'static,
+{
     let (asked, of) = (app.clone(), job.clone());
     let stores = &app.repo_store().stores;
-    let wrote = stores.put_files(job.target.repo, files, crate::now(), move |_| {
-        Ok(of.allowed(&asked).then_some(()))
+    let wrote = stores.put_files(job.target.repo, files, crate::now(), {
+        move |tx| match of.allowed(&asked) {
+            true => f(tx).map(Some),
+            false => Ok(None),
+        }
     });
     wrote.await?.ok_or(Failed::Withheld)
 }
@@ -1012,7 +1024,8 @@ pub(super) async fn bring(
         };
         let packed = blocking(move || repo_db::pack(came)).await?;
         let packed = packed.map_err(|e| Failed::Db(dbrt::Error::Io(e)))?;
-        write_files(app, job, packed).await?;
+        let placed = place(app, job, packed).await?;
+        put_files(app, job, placed, |_| Ok(())).await?;
     }
     Ok(too_large)
 }

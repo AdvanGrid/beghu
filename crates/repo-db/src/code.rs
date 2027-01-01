@@ -205,6 +205,9 @@ fn file_name(sha: &[u8]) -> String {
 /// the write, none of it stays behind.
 struct Beside(PathBuf);
 
+/// Files whose large ones are on the disk ([`RepoStores::place`]).
+pub struct Placed(Vec<(Packed, Option<Beside>)>);
+
 impl Drop for Beside {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
@@ -235,12 +238,30 @@ impl RepoStores {
         self.dir.join(repo.to_string()).join("blobs")
     }
 
-    /// Stores `files` and whatever else `with` writes, all at once: nothing needs a file until
+    /// Puts the large ones of `files` on the disk, for [`RepoStores::put_files`], which is all that's
+    /// left to do then. They go again with the answer.
+    pub async fn place(&self, repo: RepoId, files: Vec<Packed>) -> Result<Placed, Error> {
+        let dir = self.blobs_dir(repo);
+        let files = tokio::task::spawn_blocking(move || {
+            let place = |f: Packed| {
+                let beside = match f.data.len() >= OUTSIDE {
+                    true => Some(write_beside(&dir, &f.sha, &f.data)?),
+                    false => None,
+                };
+                Ok((f, beside))
+            };
+            files.into_iter().map(place).collect::<std::io::Result<_>>()
+        });
+        let files = files.await.map_err(|_| Error::Panicked)?;
+        Ok(Placed(files.map_err(Error::Io)?))
+    }
+
+    /// Stores `files` and then whatever else `with` writes, all at once: nothing needs a file until
     /// `with` says what does. Nothing is written if it answers `None`.
     pub async fn put_files<T, F>(
         &self,
         repo: RepoId,
-        files: Vec<Packed>,
+        files: Placed,
         now: i64,
         with: F,
     ) -> Result<Option<T>, Error>
@@ -249,37 +270,22 @@ impl RepoStores {
         F: FnOnce(&Transaction) -> QueryResult<Option<T>> + Send + 'static,
     {
         let dir = self.blobs_dir(repo);
-        let at = dir.clone();
-        let files = tokio::task::spawn_blocking(move || {
-            let beside = |f: Packed| {
-                let beside = match f.data.len() >= OUTSIDE {
-                    true => Some(write_beside(&at, &f.sha, &f.data)?),
-                    false => None,
-                };
-                Ok((f, beside))
-            };
-            files
-                .into_iter()
-                .map(beside)
-                .collect::<std::io::Result<Vec<_>>>()
-        })
-        .await
-        .map_err(|_| Error::Panicked)?
-        .map_err(Error::Io)?;
         self.files
             .write(repo, Caller::Sweep, move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                let Some(out) = with(&tx)? else {
-                    return Ok(None);
-                };
                 let mut blobs = HashSet::new();
-                for (f, beside) in &files {
-                    if let Some(Beside(path)) = beside {
-                        std::fs::rename(path, dir.join(file_name(&f.sha))).map_err(io)?;
-                    }
+                for (f, beside) in &files.0 {
                     let data = beside.is_none().then_some(&f.data[..]);
                     q::put_blob(&tx, &f.sha, f.size, f.data.len() as i64, Some(now), data)?;
                     blobs.insert(f.sha);
+                }
+                let Some(out) = with(&tx)? else {
+                    return Ok(None);
+                };
+                for (f, beside) in &files.0 {
+                    if let Some(Beside(path)) = beside {
+                        std::fs::rename(path, dir.join(file_name(&f.sha))).map_err(io)?;
+                    }
                 }
                 mark(&tx, &blobs, now)?;
                 tx.commit()?;
