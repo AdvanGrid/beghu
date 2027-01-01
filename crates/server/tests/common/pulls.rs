@@ -117,7 +117,8 @@ pub async fn until_read(s: &Stack, b: &Browser, pr: &Pr) -> Value {
     .await
 }
 
-/// The PR's file list, at the address its section gives: its folders.
+/// The PR's file list, at the address its section gives: its folders. The address is another once the
+/// PR's code is read, so a test takes the section from [`until_read`].
 pub async fn folders(s: &Stack, b: &Browser, pr: &Pr, section: &Value) -> Vec<Value> {
     let path = pr.api(&format!("files/{}", section["digest"].as_str().unwrap()));
     let (status, list) = s.api(&mut b.clone(), &path).await;

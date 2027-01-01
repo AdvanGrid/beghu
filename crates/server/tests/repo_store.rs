@@ -95,7 +95,8 @@ async fn a_file_list_comes_by_folder_with_what_nobody_wrote_marked() {
         file("docs/fixtures/x.json", 700),
     ];
     push(&s, &pr, json!({ "files": paths })).await;
-    let p = until_section(&s, &b, &pr, "the push", |p| p["files"] == 10).await;
+    until_section(&s, &b, &pr, "the push", |p| p["files"] == 10).await;
+    let p = until_read(&s, &b, &pr).await;
     let got: Vec<(String, Vec<(String, bool)>)> = folders(&s, &b, &pr, &p)
         .await
         .iter()
@@ -161,10 +162,11 @@ async fn the_detail_has_the_busiest_folders_and_the_last_commits() {
         file("README.md", 40, 2),
     ];
     push(&s, &pr, json!({ "files": changed, "commits": 4 })).await;
-    let p = until_section(&s, &b, &pr, "the push", |p| {
+    until_section(&s, &b, &pr, "the push", |p| {
         p["files"] == 9 && p["updating"].is_null() && p["last_commits"][0]["additions"].is_i64()
     })
     .await;
+    let p = until_read(&s, &b, &pr).await;
     let folder = |path: &str, files: i64, additions: i64, deletions: i64, written: i64| json!({ "path": path, "files": files, "additions": additions, "deletions": deletions, "written": written });
     assert_eq!(
         p["busiest"],
@@ -231,6 +233,7 @@ async fn a_push_is_read_at_once_and_told_to_every_tab() {
     assert_eq!(p["files"], old["files"].as_i64().unwrap() + 1);
     assert_eq!(p["additions"], old["additions"].as_i64().unwrap() + 3);
     assert_eq!(p["updating"], Value::Null);
+    let p = until_read(&s, &b, &pr).await;
     let listed = files(&s, &b, &pr, &p).await;
     let new = listed.iter().find(|f| f["path"] == "docs/new.md").unwrap();
     assert_eq!(
@@ -239,7 +242,6 @@ async fn a_push_is_read_at_once_and_told_to_every_tab() {
     );
     // One page of files: the PR's own totals came with its read-back, its commits over git.
     assert_eq!(pull_reads(&s).await - reads, 1);
-    let p = until_read(&s, &b, &pr).await;
     let now = commits(&s, &b, &pr, &p).await;
     assert_eq!(now[..before.len()], before);
     assert_eq!(now.len(), before.len() + 1);
@@ -289,10 +291,11 @@ async fn a_force_push_replaces_the_commits() {
     let old = until_read(&s, &b, &pr).await;
     let before = commits(&s, &b, &pr, &old).await;
     let head = push(&s, &pr, json!({ "force": true, "commits": 1 })).await["head"].clone();
-    let p = until_section(&s, &b, &pr, "the force-push", |p| {
+    until_section(&s, &b, &pr, "the force-push", |p| {
         p["head"] == head && p["updating"].is_null()
     })
     .await;
+    let p = until_read(&s, &b, &pr).await;
     let now = commits(&s, &b, &pr, &p).await;
     assert_eq!(p["commits"], now.len());
     assert_eq!(head, now.last().unwrap().as_str());
@@ -315,6 +318,7 @@ async fn a_new_base_branch_reads_the_same_head_again() {
     assert_eq!(p["head"], old["head"]);
     assert!(p["files"].as_i64().unwrap() > 300, "{p}");
     assert!(p["commits"].as_i64().unwrap() > 200, "{p}");
+    let p = until_read(&s, &b, &pr).await;
     let now = commits(&s, &b, &pr, &p).await;
     assert_eq!(p["commits"], now.len());
     // Against the old one the head's commits were others, at another address.
@@ -601,7 +605,8 @@ async fn a_page_github_cut_short_is_read_again_in_smaller_ones() {
     };
     let reads = pull_reads(&s).await;
     push(&s, &pr, json!({ "files": files_of(12) })).await;
-    let p = until_section(&s, &b, &pr, "the push", |p| p["files"] == 12).await;
+    until_section(&s, &b, &pr, "the push", |p| p["files"] == 12).await;
+    let p = until_read(&s, &b, &pr).await;
     let mut listed = files(&s, &b, &pr, &p).await;
     listed.sort_by_key(|f| f["path"].as_str().unwrap().to_owned());
     let lines: Vec<i64> = listed
