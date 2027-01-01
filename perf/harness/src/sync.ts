@@ -187,7 +187,6 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
       if (a.status !== 200) throw new Error(`${path}: ${a.status} ${a.body.toString().slice(0, 200)}`);
       const now = await git(stack);
       const n = now.n - before.n;
-      console.log(`timing ${path}: ${a.ms.toFixed(1)} ms, ended ${Date.now()}, git ${n}, made in ${(now.ms - before.ms).toFixed(1)} ms`);
       if (n === 0) throw new Error(`${path}: beghu had it already`);
       return { ms: a.ms - n * GIT_MS - (now.ms - before.ms), git: n };
     });
