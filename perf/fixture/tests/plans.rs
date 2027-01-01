@@ -5,7 +5,7 @@
 //! fixture, as do a page's blockers and sub-issue progress. Each query is the app's own (`mirror_db::list`, `mirror_db::q`), caught with its
 //! parameters from SQLite's trace hook and handed to `dbrt::plan::explain`.
 
-use fixture::{Scale, cached};
+use fixture::{Scale, Variant, cached_variant};
 use mirror_db::list::{self, Cursor, Fields, Match, Sort, SortKey, Span, View, Who, Word};
 use mirror_db::q;
 use rusqlite::Connection;
@@ -32,7 +32,15 @@ fn fixture() -> (MutexGuard<'static, ()>, Connection) {
     static PATH: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
     let (_, path) = PATH.get_or_init(|| {
         let dir = tempfile::tempdir().unwrap();
-        let path = cached(Scale::K1, &dir.path().join("fixture")).unwrap();
+        // Without `AdvanGrid/beghu`, whose PRs grow as tests need them: a plan may turn on a row or
+        // two. At 1,280 items SQLite takes the half that's open for enough of the table to read
+        // all of it.
+        let path = cached_variant(
+            Scale::K1,
+            Variant::SingleInstallation,
+            &dir.path().join("fixture"),
+        )
+        .unwrap();
         (dir, path)
     });
     let mut c = Connection::open(path).unwrap();
