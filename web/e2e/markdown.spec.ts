@@ -3,8 +3,9 @@
 // rendering is covered at its HTTP seam (crates/server/tests/markdown.rs); here the detail's
 // response is rewritten on its way to the page, to hand the walker an AST the server would never
 // send as well as the ones it does.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { atApi, esc, issueUrl, urlRe } from "./urls";
+import { test } from "./test";
 
 // Issue rows: the list shows PRs beside them (a PR row's icon carries data-pr-status), and
 // this spec works on issues.

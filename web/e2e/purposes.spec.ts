@@ -23,9 +23,10 @@
 // analysis of #191 and uploads the 3× tile, which moves #9003 to the top of every tab's list.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { bare, committed, serve, serveNewer, stub } from "./analyses";
 import { devCtl } from "./stack";
+import { test } from "./test";
 
 type Json = Record<string, any>;
 const V2 = committed("v2");

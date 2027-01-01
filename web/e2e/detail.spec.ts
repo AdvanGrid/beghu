@@ -1,9 +1,10 @@
 // The issue detail panel, in a real browser against the ./dev-ctl stack (1k fixture). The top
 // rows of the default list each have exactly 30 comments.
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { status } from "./stack";
 import { atApi, issueUrl, urlOf, urlRe, whereIs, type Where } from "./urls";
+import { test } from "./test";
 
 /**
  * Every read of an issue's detail: by its id (a hover's, a refetch) or by where it is (the first

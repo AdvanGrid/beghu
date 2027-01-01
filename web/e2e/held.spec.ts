@@ -6,11 +6,12 @@
 // They only retitle issues in the top 40 rows (one adds a blocker, and takes it off again), which
 // keeps their comment counts as the detail tests expect; the ones that close an issue claim one
 // below them.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { claimBelowTheTop, listed, unique } from "./claims";
 import { SHOWS_WITHIN_MS } from "./push";
 import { devCtl } from "./stack";
 import { issueUrl, urlRe } from "./urls";
+import { test } from "./test";
 
 test.describe.configure({ mode: "serial" });
 

@@ -1,6 +1,7 @@
 // The filter bar in a real browser against the ./dev-ctl stack: what it sends while typing, its
 // lazy counts, the URL and history, the sort dropdown, and the pulse on a slow view.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./test";
 
 /** The `q` of every list page the tab asks for from now on. */
 function listQueries(page: Page): string[] {

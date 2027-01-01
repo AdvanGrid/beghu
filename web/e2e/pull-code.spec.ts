@@ -4,8 +4,9 @@
 //
 // It takes Contents from AdvanGrid's installation and gives it back, which every tab on its repos
 // sees, so it runs on its own after pull-tabs.spec.ts (playwright.config.ts).
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { devCtl } from "./stack";
+import { test } from "./test";
 
 test.describe.configure({ mode: "default" });
 

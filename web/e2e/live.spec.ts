@@ -5,10 +5,11 @@
 // it runs after every other spec (playwright.config.ts).
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { claimBelowTheTop, unique } from "./claims";
 import { recordPushes, SHOWS_WITHIN_MS, timeFromPush } from "./push";
 import { atApi, issueUrl } from "./urls";
+import { test } from "./test";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 

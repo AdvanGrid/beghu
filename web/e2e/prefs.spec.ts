@@ -5,8 +5,9 @@
 //
 // Preferences are tomsj's, whom every other spec signs in as: this spec runs on its own, after
 // the rest (playwright.config.ts), and puts them back to the defaults around each test.
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { issueUrl, urlOf, urlRe, whereIs, type Where } from "./urls";
+import { test } from "./test";
 
 // Issue rows: the list shows PRs beside them (a PR row's icon carries data-pr-status), and
 // this spec works on issues.
