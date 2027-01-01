@@ -513,10 +513,18 @@ where
         if !job.allowed(app) {
             return Err(Failed::Withheld);
         }
+        timing("ask: token");
         let token = token(app, t).await?;
+        timing("ask: turn");
         let _turn = lane::turn(app, who).await.ok_or(Failed::Left)?;
+        timing("ask: room");
         let room = code.memory.clone().acquire_many_owned(kb(most));
         let room = room.await.expect("never closed");
+        timing(if who.reader {
+            "ask: a reader's goes"
+        } else {
+            "ask: another goes"
+        });
         let asked = Asked {
             git: code.git.within(Limits {
                 object: LARGEST_FILE.min(most),
@@ -526,7 +534,13 @@ where
             repo: repo.clone(),
             token: Token::installation(&token),
         };
-        return match f(asked).await {
+        let came = f(asked).await;
+        timing(if who.reader {
+            "ask: a reader's came"
+        } else {
+            "ask: another came"
+        });
+        return match came {
             Ok(v) => Ok((v, room)),
             Err(Error::TooMuch(_)) if most < much => {
                 most = much.min(4 * most);
@@ -1358,4 +1372,13 @@ async fn bases(app: &App, job: &Job) -> Result<(), Failed> {
         }
     }
     Ok(())
+}
+
+/// Temporary: where a reader's wait goes on CI.
+pub(super) fn timing(what: &str) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    eprintln!(
+        "timing {:.1} {what}",
+        now.unwrap_or_default().as_secs_f64() * 1000.0
+    );
 }

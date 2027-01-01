@@ -342,6 +342,7 @@ impl AsRef<[u8]> for Part {
 async fn one(app: &App, job: &Job, pair: Pair) -> Result<Came, Failed> {
     let turns = &app.repo_store().diffs.readers;
     let all: Vec<Sha> = pair.blobs().collect();
+    code::timing("one: missing");
     let missing = code::missing(app, job.target.repo, all.clone()).await?;
     if !missing.is_empty() && missing.len() == all.len() {
         use git_fetch::Error::TooMuch;
@@ -358,15 +359,22 @@ async fn one(app: &App, job: &Job, pair: Pair) -> Result<Came, Failed> {
                         let bytes = io::Cursor::new(Part(files.clone(), at));
                         Ok(Box::new(bytes) as Reader)
                     };
-                    work_out(pair, || open(pair.old), || open(pair.new))
+                    let worked = work_out(pair, || open(pair.old), || open(pair.new));
+                    code::timing("one: worked out");
+                    worked
                 });
                 let placed = async {
                     let packed = blocking(move || repo_db::pack(came.iter().map(|f| (f.0, &f.1))));
-                    code::place(app, job, packed.await?.map_err(io)?).await
+                    let packed = packed.await?.map_err(io)?;
+                    code::timing("one: packed");
+                    let placed = code::place(app, job, packed).await;
+                    code::timing("one: placed");
+                    placed
                 };
                 let (worked, placed) = tokio::try_join!(worked, placed)?;
                 let worked = [worked.map_err(io)?];
                 code::put_files(app, job, placed, move |tx| stored(tx, &worked)).await?;
+                code::timing("one: put");
                 super::tidy_later(app, job.target.repo);
                 return Ok(Came::Here);
             }

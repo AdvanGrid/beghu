@@ -179,6 +179,7 @@ async fn answer(
     body: Bytes,
 ) -> Response {
     let asks = Asks::of(method, path, &body);
+    timing(&format!("fake: {}", asks.endpoint()));
     fake.state()
         .calls
         .add(token(headers).as_deref(), asks.endpoint());
@@ -197,6 +198,7 @@ async fn answer(
         Err(refused) => return refused,
     };
     let refs = matches!(asks, Asks::InfoRefs);
+    timing("fake: begins");
     let from = Instant::now();
     let run = tokio::task::spawn_blocking(move || match refs {
         true => git.upload_pack(None),
@@ -206,6 +208,7 @@ async fn answer(
     let took = from.elapsed().as_micros() as u64;
     let making = &fake.state().git.making;
     making.fetch_add(took, Ordering::Relaxed);
+    timing(&format!("fake: made in {took} us"));
     let out = match out {
         Ok(Ok(out)) => out,
         Ok(Err(e)) => return crate::api::internal(e),
@@ -321,4 +324,13 @@ async fn repo(fake: &Fake, path: &str, headers: &HeaderMap) -> Result<Repo, Resp
 
 fn not_found() -> Response {
     (StatusCode::NOT_FOUND, "Repository not found.").into_response()
+}
+
+/// Temporary: where a reader's wait goes on CI.
+pub fn timing(what: &str) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    eprintln!(
+        "timing {:.1} {what}",
+        now.unwrap_or_default().as_secs_f64() * 1000.0
+    );
 }

@@ -251,6 +251,7 @@ pub async fn diff(
     if version != ::diff::VERSION {
         return Err(ApiError::Gone);
     }
+    super::code::timing(&format!("diff: asked {new}"));
     let repo = readable(&app, &s, &owner, &name).await?;
     let store = app.repo_store();
     let until = tokio::time::Instant::now() + SIZES_WITHIN;
@@ -273,7 +274,12 @@ pub async fn diff(
             .flatten()
             .ok_or(ApiError::Gone)?;
         let side = match found {
-            Found::Here(here) => return Ok(immutable(blocking(move || answer(here)).await?)),
+            Found::Here(here) => {
+                super::code::timing("diff: here");
+                let answer = immutable(blocking(move || answer(here)).await?);
+                super::code::timing("diff: answered");
+                return Ok(answer);
+            }
             Found::Side(side) => side,
         };
         let sizes = PullFileSizes {
@@ -308,6 +314,7 @@ pub async fn diff(
                 repo.owner, repo.name, side.path
             )));
         }
+        super::code::timing("diff: target");
         let t = target(&app, &s, &repo, number).await?;
         match diffs::want(&app, &t, pair, &side.path).await {
             Came::Here => {}
