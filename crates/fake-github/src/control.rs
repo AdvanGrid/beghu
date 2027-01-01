@@ -253,7 +253,7 @@ async fn state(State(fake): State<Fake>) -> Response {
         "installation_tokens": fake.state().app_tokens.minted(),
         "clock": { "offset": fake.clock_offset() },
         "quota": fake.state().quotas.snapshot(),
-        "git": { "refusing": fake.state().git.refusing() },
+        "git": { "refusing": fake.state().git.refusing(), "making_ms": fake.state().git.making_ms() },
         "calls": fake.state().calls.snapshot(),
         "not_modified": fake.state().not_modified.load(std::sync::atomic::Ordering::Relaxed),
         "feeds": fake.state().feeds.snapshot(),

@@ -29,7 +29,7 @@ use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use serde::Deserialize;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
@@ -45,6 +45,8 @@ pub(crate) struct Git {
     refuse: AtomicU32,
     /// Tells every connection to end.
     end: Notify,
+    /// How long git has taken to make its answers, in microseconds.
+    making: AtomicU64,
 }
 
 impl Git {
@@ -54,6 +56,12 @@ impl Git {
 
     pub fn refusing(&self) -> u32 {
         self.refuse.load(Ordering::Relaxed)
+    }
+
+    /// How many milliseconds git has taken to make its answers, all told, without the latency a
+    /// fault adds: a gate on what beghu adds to GitHub's time takes it off.
+    pub fn making_ms(&self) -> f64 {
+        self.making.load(Ordering::Relaxed) as f64 / 1000.0
     }
 }
 
@@ -189,11 +197,16 @@ async fn answer(
         Err(refused) => return refused,
     };
     let refs = matches!(asks, Asks::InfoRefs);
+    let from = Instant::now();
     let run = tokio::task::spawn_blocking(move || match refs {
         true => git.upload_pack(None),
         false => git.upload_pack(Some(&body)),
     });
-    let out = match run.await {
+    let out = run.await;
+    let took = from.elapsed().as_micros() as u64;
+    let making = &fake.state().git.making;
+    making.fetch_add(took, Ordering::Relaxed);
+    let out = match out {
         Ok(Ok(out)) => out,
         Ok(Err(e)) => return crate::api::internal(e),
         Err(e) => return crate::api::internal(e),
