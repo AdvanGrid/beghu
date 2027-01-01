@@ -325,7 +325,14 @@ export default defineConfig({
   // Solid's refresh, the list's virtualizer): it found those on the first page loads instead,
   // bundled them again and reloaded every open tab, mid-test on a fresh `./dev-ctl start`.
   // @solidjs/router ships JSX, which the Solid plugin compiles as source.
-  optimizeDeps: { include: ["solid-js", "solid-js/refresh", "@solidjs/web", "@stylexjs/stylex", "@tanstack/virtual-core"] },
+  //
+  // Vite would hold them back until the first page's modules are all compiled, and StyleX's plugin
+  // compiles none before the packages it imports are there: a request in the server's first 50 ms
+  // (./dev-ctl asks whether it's up) left both waiting for good, and every page with them.
+  optimizeDeps: {
+    holdUntilCrawlEnd: false,
+    include: ["solid-js", "solid-js/refresh", "@solidjs/web", "@stylexjs/stylex", "@tanstack/virtual-core"],
+  },
   server: { proxy, strictPort: true },
   build: {
     target: ["chrome123", "firefox120", "safari17.5"],
