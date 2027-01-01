@@ -286,13 +286,14 @@ test("links from before Files open the canvas; a tab is an entry of its own, and
   await expect.poll(() => [at(page).get("tab"), at(page).get("sel")]).toEqual(["files", "part:crates-server"]);
   await page.keyboard.press("j");
   await page.keyboard.press("j");
-  await expect.poll(() => at(page).get("file")).not.toBeNull();
-  const file = await open(page).getAttribute("data-path");
+  const file = (await filesOf(page, 191))[2]!.path;
+  await shows(page, file);
+  await expect.poll(() => at(page).get("file")).toBe(file);
   await page.keyboard.press("2");
   await expect(canvas).toBeVisible();
   expect(at(page).get("sel")).toBe("part:crates-server");
   await page.goBack();
-  await expect(open(page)).toHaveAttribute("data-path", file!);
+  await expect(open(page)).toHaveAttribute("data-path", file);
   await page.goBack();
   await expect(canvas).toBeVisible();
   await expect(by(page, "tab-canvas")).toHaveAttribute("aria-selected", "true");
