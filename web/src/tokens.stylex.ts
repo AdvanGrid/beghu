@@ -58,9 +58,12 @@ export const colors = stylex.defineVars({
   diffAddBg: "light-dark(rgb(26 127 55 / 0.10), rgb(63 185 80 / 0.14))",
   // The same two under code in its colours (pr-view/files/): each kind is at least 4.5:1 on them, as
   // it is on bg. Light comments are 4.55 on white, so the light halves can hardly be tinted
-  // (comments: 4.52 on the red one, 4.50 on the green); the line's numbers keep the tints above.
+  // (comments: 4.52 on the red one, 4.50 on the green). So the numbers and the sign before the code
+  // have tints of their own, strong enough to tell a row by at a glance, under text in fg.
   diffDelCode: "light-dark(#fffefe, rgb(248 81 73 / 0.12))",
   diffAddCode: "light-dark(#fbfffb, rgb(63 185 80 / 0.14))",
+  diffDelHead: "light-dark(#ffcecb, #6a2a2b)",
+  diffAddHead: "light-dark(#aceebb, #1d4a28)",
   diffDelWord: "light-dark(rgb(207 34 46 / 0.22), rgb(248 81 73 / 0.35))",
   diffAddWord: "light-dark(rgb(26 127 55 / 0.25), rgb(63 185 80 / 0.35))",
   avatarFg: "light-dark(#ffffff, #ffffff)",

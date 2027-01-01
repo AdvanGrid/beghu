@@ -5,7 +5,8 @@
 //
 // It changes nothing of the stack's, and runs beside files.spec.ts (playwright.config.ts), which
 // slows GitHub's git for every tab.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./test";
 
 const REPO = "AdvanGrid/beghu";
 /** The state PRs (`./dev-ctl fake prs`): a file per language, two at the size limit, and ones the parser gives up on. */
@@ -143,14 +144,40 @@ test("every kind is at least 4.5:1 on every row, in both themes", async ({ page 
   }
 });
 
-test("a file that's plain for its size or the time it took says so, and one beghu doesn't colour doesn't", async ({ page }) => {
+test("the numbers and the sign tell an added row from a removed one at a glance, in both themes", async ({ page }) => {
+  await go(page, LANGUAGES, "src/strings/report.rs");
+  for (const theme of THEMES) {
+    await inTheme(page, theme);
+    const heads = await page.evaluate(() => {
+      const of = (kind: string) => {
+        const head = document.querySelector(`[data-perf="line"][data-kind="${kind}"] [role="rowheader"]`)!;
+        return { under: getComputedStyle(head).backgroundColor, text: [...head.children].map((e) => getComputedStyle(e).color) };
+      };
+      return { same: of("same"), added: of("added"), removed: of("removed") };
+    });
+    const under = (kind: keyof typeof heads) => over(heads[kind].under, [255, 255, 255]);
+    // How far apart two colours are, a channel at the most. The code's own light tints are 4 from
+    // white, and the tints of the numbers were 25 once: neither is seen without looking for it.
+    const apart = (a: Rgb, b: Rgb) => Math.max(...a.map((x, i) => Math.abs(x - b[i]!)));
+    const [same, added, removed] = [under("same"), under("added"), under("removed")];
+    for (const [a, b] of [[same, added], [same, removed], [added, removed]] as const) expect(apart(a, b), theme).toBeGreaterThanOrEqual(45);
+    for (const kind of ["same", "added", "removed"] as const) {
+      for (const text of heads[kind].text) expect(contrast(over(text, [0, 0, 0]), under(kind)), `${theme} ${kind}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+
+test("a file that's plain for its size, or the time or memory it took, says so, and one beghu doesn't colour doesn't", async ({ page }) => {
   await go(page, SIZES, "db/seeds/stations.sql");
   await expect(by(page, "file-plain")).toHaveText("No colours: over 4 MB", READ);
   await expect(page.locator('[data-perf="line"] [data-text] > span')).toHaveCount(0);
   await expect(by(page, "gap").first()).toHaveText(/^▾ [\d,]+ unchanged lines$/);
 
-  await go(page, SLOW, "src/generated/nest.ts");
+  await go(page, SLOW, "src/generated/nest.lua");
   await expect(by(page, "file-plain")).toHaveText("No colours: they took too long", READ);
+
+  await go(page, SLOW, "src/generated/deep.ts");
+  await expect(by(page, "file-plain")).toHaveText("No colours: they took too much memory", READ);
 
   await go(page, LANGUAGES, "Dockerfile");
   await expect(by(page, "line").first()).toBeVisible();

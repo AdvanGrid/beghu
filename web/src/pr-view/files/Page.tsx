@@ -11,6 +11,7 @@ import { Cap } from "../../Cap";
 import type { PullFile } from "../../bindings/PullFile";
 import type { PullFileDiff } from "../../bindings/PullFileDiff";
 import type { PullFileLines } from "../../bindings/PullFileLines";
+import type { PullFilePlain } from "../../bindings/PullFilePlain";
 import type { PullFileSizes } from "../../bindings/PullFileSizes";
 import { cx, cxTable } from "../../cx";
 import { touch } from "../../keys";
@@ -324,7 +325,7 @@ export function Page(props: PageProps) {
         <Show when={lines()?.plain}>
           {(why) => (
             <span {...stylex.attrs(s.quiet)} data-perf="file-plain">
-              {why() === "size" ? "No colours: over 4 MB" : "No colours: they took too long"}
+              No colours: {NO_COLOURS[why()]}
             </span>
           )}
         </Show>
@@ -504,6 +505,7 @@ export function Page(props: PageProps) {
       );
     }
     const removed = row.kind === "removed";
+    const tinted = row.kind === "same" ? 0 : 1;
     const blob = () => (removed ? blobs().old : blobs().now);
     const n = removed ? row.old! : row.new!;
     const [l, r] = [row.old === undefined ? undefined : `L${row.old}`, row.new === undefined ? undefined : `R${row.new}`];
@@ -517,13 +519,13 @@ export function Page(props: PageProps) {
     return (
       <div role="row" aria-rowindex={own.d.i + 1} data-key={key} data-perf="line" data-kind={row.kind} data-here={here() === key ? "" : undefined} data-marked={marked() ? "" : undefined} class={LINE[look()]} style={{ "--y": y() }}>
         <span role="rowheader" aria-label={sayOf(row)} class={HEAD[look()]}>
-          <span class={NUMBER} data-line={l}>
+          <span class={NUMBER[tinted]} data-line={l}>
             {row.old}
           </span>
-          <span class={NUMBER} data-line={r}>
+          <span class={NUMBER[tinted]} data-line={r}>
             {row.new}
           </span>
-          <span class={SIGN}>{row.kind === "added" ? "+" : removed ? "−" : " "}</span>
+          <span class={SIGN[tinted]}>{row.kind === "added" ? "+" : removed ? "−" : " "}</span>
         </span>
         <span role="cell" class={TEXT}>
           <span data-text="">
@@ -842,8 +844,8 @@ const r = stylex.create({
     userSelect: "none",
     left: 0,
   },
-  headAdded: { backgroundImage: `linear-gradient(${colors.diffAddBg}, ${colors.diffAddBg})` },
-  headRemoved: { backgroundImage: `linear-gradient(${colors.diffDelBg}, ${colors.diffDelBg})` },
+  headAdded: { backgroundColor: colors.diffAddHead },
+  headRemoved: { backgroundColor: colors.diffDelHead },
   marked: { backgroundImage: `linear-gradient(${colors.mark}, ${colors.mark})` },
   here: { boxShadow: `inset 3px 0 0 ${colors.accent}` },
   number: {
@@ -856,6 +858,8 @@ const r = stylex.create({
     width: "var(--number)",
   },
   sign: { color: colors.muted, textAlign: "center", width: filesView.sign },
+  onTint: { color: colors.fg },
+  signOnTint: { fontWeight: 600 },
   text: { flexGrow: 1, paddingInlineEnd: 24 },
   // In sight wherever the line is scrolled to, over its end.
   more: {
@@ -896,12 +900,15 @@ const r = stylex.create({
   name: { fontFamily: fonts.mono },
 });
 
+/** Why a file has none. */
+const NO_COLOURS: Record<PullFilePlain, string> = { size: "over 4 MB", time: "they took too long", memory: "they took too much memory" };
+
 /** A line's look by its kind, whether the address names it (+3), and whether `N` went there (+6). */
 const KIND = { same: 0, added: 1, removed: 2 } as const;
 const LINE = cxTable(12, (i) => [r.row, [r.same, r.added, r.removed][i % 3]!]);
 const HEAD = cxTable(12, (i) => [r.head, [null, r.headAdded, r.headRemoved][i % 3]!, i % 6 >= 3 && r.marked, i >= 6 && r.here]);
-const NUMBER = cx(r.number);
-const SIGN = cx(r.sign);
+const NUMBER = cxTable(2, (tinted) => [r.number, tinted === 1 && r.onTint]);
+const SIGN = cxTable(2, (tinted) => [r.sign, tinted === 1 && r.onTint, tinted === 1 && r.signOnTint]);
 const TEXT = cx(r.text);
 const MORE = cx(r.more);
 const BARE = cx(r.bare);
