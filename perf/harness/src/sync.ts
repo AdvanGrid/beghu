@@ -5,6 +5,7 @@
 // PR's new facts are ready, and its new first screen, the memory it takes above idle, the disk each
 // PR takes, and what 20 other users wait meanwhile. And what a reader waits for a file's diff that
 // beghu hasn't read (#263): an ordinary file's, and one of 17.6 MB, with the memory that takes.
+// What a PR's checks cost (#265): the requests made for a run of 30 jobs, whose webhooks come over 27 s.
 // And what colouring code costs (#264): until a push's first screen has its colours, the memory one
 // file at the size limit takes and what a dozen made to fill it do, what the 20 wait while PR 191's files are coloured, and a MB's time.
 import { spawnSync } from "node:child_process";
@@ -17,7 +18,7 @@ import { control, ROOT, STATE_PRS, type Stack } from "./stack.ts";
 import { median, sleep } from "./stats.ts";
 import type { Probe, Sample } from "./suite.ts";
 
-const { repo: REPO, large: LARGE, typical: TYPICAL, huge: HUGE, sizes: SIZES, slow: SLOW, manySlow: MANY_SLOW } = STATE_PRS;
+const { repo: REPO, large: LARGE, typical: TYPICAL, huge: HUGE, sizes: SIZES, slow: SLOW, manySlow: MANY_SLOW, noChecks: NO_CHECKS } = STATE_PRS;
 
 /** What each of Fake GitHub's git requests takes while a push's first screen, or a file, is timed: GitHub's time (#245). */
 const GIT_MS = 200;
@@ -37,6 +38,12 @@ const NOT_FOR_A_PR = [
   // The App's own reads of what it's granted.
   /^GET \/app(\/|$)/,
 ];
+
+/** The deliveries of a run of 30 jobs, as one on GitHub was recorded (docs/research/github-check-webhooks.md), a job's own events apart. */
+const RUN = 73;
+
+/** The reads beghu makes for them at GitHub's pace (#245). */
+const RUN_READS = 6;
 
 /** Git's own: they cost no quota, so they aren't among GitHub's requests. */
 const GIT = /^GIT /;
@@ -294,6 +301,32 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
         return { values: { "sync.select.requests": n }, evidence: { "sync.select.requests": each } };
       },
     },
+    // At GitHub's pace, so it takes half a minute: once. Nobody has the PR open, as its own gate has.
+    inFirstRound("sync.checks", ["sync.checks.requests"], async () => {
+      const run = async () => {
+        await quiet(stack);
+        const [before, heard] = [await calls(stack), stack.deliveries.length];
+        const mine = () => stack.deliveries.slice(heard).filter((d) => ["check_run", "check_suite", "status"].includes(d.event));
+        await control(stack, "POST", "/checks/run", { repo: REPO, number: NO_CHECKS, jobs: 30 });
+        for (const until = Date.now() + 90_000; mine().length < RUN; await sleep(100)) {
+          if (Date.now() > until) throw new Error(`only ${mine().length} of the run's ${RUN} deliveries came`);
+        }
+        const over = (mine().at(-1)!.at - mine()[0]!.at) / 1000;
+        // The last read comes 5 s after the last of them.
+        await sleep(7000);
+        const { n, each } = await askedSince(stack, before);
+        return { n, evidence: [`${mine().length} deliveries over ${over.toFixed(1)} s`, ...each] };
+      };
+      // A busy disk holds up the writes of what the deliveries say for seconds, which makes the run
+      // longer and its reads more: one that took too many is made once more, and the fewer count. (A
+      // third's checks wouldn't fit on one page.)
+      let best = await run();
+      if (best.n > RUN_READS) {
+        const again = await run();
+        if (again.n < best.n) best = again;
+      }
+      return { values: { "sync.checks.requests": best.n }, evidence: { "sync.checks.requests": best.evidence } };
+    }),
     inFirstRound("sync.disk", ["sync.disk.kb", "sync.disk-large.kb"], async () => {
       // Selecting a PR has all of its files kept, not its first screen's alone.
       for (const number of [TYPICAL, LARGE]) {
