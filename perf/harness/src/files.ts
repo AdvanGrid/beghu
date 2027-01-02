@@ -84,10 +84,16 @@ export function filesProbes(c: BrowserCtx): Probe[] {
           await page.goto(`/${repo}/pull/${typical}`);
           await page.locator('[data-perf="open-pr-view"]').waitFor({ timeout: 60_000 });
           await quiet(api, RESTED_MS);
+          const before = api.length;
           const opened = await act(page, first, () => page.keyboard.press("p"));
+          const asked = api.slice(before).map((r) => r.url);
           await quiet(api, RESTED_MS);
           const next = await act(page, second, () => page.keyboard.press("j"));
-          return { values: { "browser.files-open.ms": opened.ms, "browser.files-next.ms": next.ms } };
+          return {
+            values: { "browser.files-open.ms": opened.ms, "browser.files-next.ms": next.ms },
+            // All it needs is here by then. A slow one that asked for something says for what.
+            evidence: { "browser.files-open.ms": [`${opened.ms.toFixed(1)} ms, having asked for ${asked.join(", ") || "nothing"}`] },
+          };
         } finally {
           await page.close();
         }
