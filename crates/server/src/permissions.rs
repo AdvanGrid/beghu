@@ -242,6 +242,9 @@ impl Permissions {
 
 /// `pull_requests` as GitHub's settings write it: `Pull requests`.
 fn title(permission: &str) -> String {
+    if permission == "statuses" {
+        return "Commit statuses".into();
+    }
     let words = permission.replace('_', " ");
     let mut chars = words.chars();
     match chars.next() {
