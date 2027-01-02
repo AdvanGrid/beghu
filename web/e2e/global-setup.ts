@@ -7,7 +7,7 @@
 // leaves only warm loads for the tests.
 import { chromium, type Page } from "@playwright/test";
 import { resetClaims } from "./claims";
-import { APP, status } from "./stack";
+import { APP, control, status } from "./stack";
 
 const READY_WITHIN_MS = 120_000;
 
@@ -46,6 +46,8 @@ export default async function globalSetup(): Promise<void> {
   // No test is running yet: last run's claims and locks are gone with it.
   resetClaims();
   await ready();
+  // A push runs no checks here: a PR's move only when a test moves them.
+  await control("PUT", "/checks", { auto: false, hold: false });
   const browser = await chromium.launch({ channel: "chromium" });
   const page = await browser.newPage({ baseURL: APP });
   const stopped = follow(page);

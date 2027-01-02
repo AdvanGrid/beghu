@@ -142,6 +142,21 @@ Commands:
   fake push REPO --branch B [--commits N] [--force] [--as USER]
                               Someone pushes N commits (default 1) to branch B, which PRs may
                               go to: push follows. --force replaces its last commit.
+  fake check REPO#N NAME STATE [--title T] [--app SLUG] [--event E] [--sha SHA]
+             [--status] [--again]
+                              One check of the PR's head (or of its commit SHA) goes to
+                              STATE: queued, in_progress, waiting, success, failure, skipped
+                              and GitHub's other words. NAME is e2e, or "CI / e2e" for a
+                              workflow's; it's made if it isn't there. From its end a check
+                              goes on as a re-run. --status makes it a commit status
+                              (pending, success, failure, error), and --again another run
+                              of its workflow.
+  fake checks run REPO#N [--jobs 30] [--over S]
+                              Run the PR's checks again, or a new run of that many jobs:
+                              each is queued, runs and ends, all within S seconds (27). A
+                              push does the same, with jobs of its own.
+  fake checks hold | fake checks go
+                              No check moves by itself, or they all go on.
   fake git latency MS | fake git fail N | fake git refuse N
                               GitHub's git: every read of code MS slower (0 for none), the
                               next N failing (502), or the next N requests refused before
@@ -787,8 +802,14 @@ async function fake(args: string[]): Promise<void> {
       "--files",
       "--branch",
       "--commits",
+      "--title",
+      "--app",
+      "--event",
+      "--sha",
+      "--jobs",
+      "--over",
     ],
-    ["--close", "--reopen", "--delete", "--lock", "--unlock", "--force"],
+    ["--close", "--reopen", "--delete", "--lock", "--unlock", "--force", "--status", "--again"],
   );
   const done = (text: string) => print(json, { ok: true }, text);
   switch (sub) {
@@ -882,6 +903,41 @@ async function fake(args: string[]): Promise<void> {
       const body = { repo: m[1], number: Number(m[2]), touch, force: set.has("--force"), login: opts["--as"] };
       const out = (await control("POST", "/push", body)) as { head: string; commits: number };
       return print(json, out, `${pos[0]} is at ${out.head.slice(0, 7)} (${out.commits} commits): its webhook is on the way`);
+    }
+    case "check": {
+      const [target, name, state] = pos;
+      const m = target === undefined ? null : /^([\w.\/-]+)#(\d+)$/.exec(target);
+      if (!m || !name || !state || pos.length !== 3) {
+        throw new Usage("usage: ./dev-ctl fake check REPO#N NAME STATE [--title T] [--app SLUG] [--event E] [--sha SHA] [--status] [--again]");
+      }
+      const out = (await control("POST", "/checks/check", {
+        repo: m[1],
+        number: Number(m[2]),
+        name,
+        state,
+        title: opts["--title"],
+        app: opts["--app"],
+        event: opts["--event"],
+        sha: opts["--sha"],
+        status: set.has("--status"),
+        again: set.has("--again"),
+      })) as { deliveries: number };
+      return print(json, out, `${target}'s ${name} is ${state}: ${out.deliveries} webhook(s) on the way`);
+    }
+    case "checks": {
+      const [what, target] = pos;
+      if ((what === "hold" || what === "go") && pos.length === 1) {
+        await control("PUT", "/checks", { hold: what === "hold" });
+        return done(what === "hold" ? "checks stand still" : "checks go on");
+      }
+      const m = target === undefined ? null : /^([\w.\/-]+)#(\d+)$/.exec(target);
+      const jobs = opts["--jobs"] === undefined ? undefined : Number(opts["--jobs"]);
+      const over = opts["--over"] === undefined ? undefined : Number(opts["--over"]);
+      if (what !== "run" || !m || pos.length !== 2 || (jobs !== undefined && !Number.isInteger(jobs)) || Number.isNaN(over)) {
+        throw new Usage("usage: ./dev-ctl fake checks run REPO#N [--jobs N] [--over S], or fake checks hold|go");
+      }
+      await control("POST", "/checks/run", { repo: m[1], number: Number(m[2]), jobs, over });
+      return done(`${target}'s checks are running: they end within ${over ?? 27} s`);
     }
     case "upload": {
       const [kind] = pos;

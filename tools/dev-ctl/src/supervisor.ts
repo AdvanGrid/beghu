@@ -471,6 +471,9 @@ function commands(fixture: () => string): Commands {
         // the session cookie lives there.
         "--setup-url",
         `${URLS.app}/auth/setup`,
+        // A push runs the PR's checks, as its CI would.
+        "--checks",
+        "auto",
       ],
       {},
     ],

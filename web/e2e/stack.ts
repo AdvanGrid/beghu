@@ -26,3 +26,9 @@ export type Status = {
 export function status(): Status {
   return JSON.parse(devCtl(["status", "--json"])) as Status;
 }
+
+/** Asks Fake GitHub's control port to do something (crates/fake-github/src/control.rs). */
+export async function control(method: "POST" | "PUT", path: string, body: unknown): Promise<void> {
+  const res = await fetch(`${status().urls.control}${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`Fake GitHub's ${path} answered ${res.status}: ${await res.text()}`);
+}
