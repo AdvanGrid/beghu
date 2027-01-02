@@ -550,7 +550,9 @@ test("a push reaches each tab while it's open, and the rows under a pointer wait
     const { commits } = await total();
     await push(TYPICAL);
     await expect.poll(async () => (await total()).commits, SHOWS).toBe(commits + 1);
-    await showsTab(page, "checks");
+    // Nothing runs on what these tests push (global-setup.ts).
+    await expect(page.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", "pull-tab-checks");
+    await expect(page.getByRole("tabpanel")).toContainText("No checks ran on the newest commit", SHOWS);
   });
 
   await test.step("Commits", async () => {
