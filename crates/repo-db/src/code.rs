@@ -412,6 +412,7 @@ impl RepoStores {
                 q::forget_kinds(&tx)?;
                 q::forget_sides(&tx)?;
                 q::forget_code(&tx)?;
+                q::forget_commit_checks(&tx)?;
                 q::forget_commits(&tx)?;
                 q::forget_branches(&tx)?;
                 q::set_erasing(&tx, true)?;
