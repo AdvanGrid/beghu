@@ -32,6 +32,8 @@ Options (each also read from its environment variable):
                        (CONTRACT_REPOS); the write run needs none
   --sandbox OWNER/NAME The only repo written to; the drift issue lives there
                        (CONTRACT_SANDBOX; AdvanGrid/beghu-sandbox)
+  --checks-repo O/NAME The repo whose CI the write run starts, with a PR it closes again
+                       (CONTRACT_CHECKS_REPO; AdvanGrid/beghu-queue-sandbox)
   --client-id ID       The App's OAuth client, for the token endpoint's error shapes
   --client-secret S    (CONTRACT_CLIENT_ID, CONTRACT_CLIENT_SECRET; none: skipped)
                        The machine user's token comes from CONTRACT_USER_TOKEN: the
@@ -86,6 +88,8 @@ async fn main() {
     let mut key_file = env("CONTRACT_APP_KEY_FILE").map(PathBuf::from);
     let mut repos = env("CONTRACT_REPOS");
     let mut sandbox = env("CONTRACT_SANDBOX").unwrap_or_else(|| "AdvanGrid/beghu-sandbox".into());
+    let mut checks_repo =
+        env("CONTRACT_CHECKS_REPO").unwrap_or_else(|| "AdvanGrid/beghu-queue-sandbox".into());
     let mut client_id = env("CONTRACT_CLIENT_ID");
     let mut client_secret = env("CONTRACT_CLIENT_SECRET");
     let mut dir = templates::default_dir();
@@ -110,6 +114,7 @@ async fn main() {
             "--app-key-file" => key_file = Some(PathBuf::from(value)),
             "--repos" => repos = Some(value),
             "--sandbox" => sandbox = value,
+            "--checks-repo" => checks_repo = value,
             "--client-id" => client_id = Some(value),
             "--client-secret" => client_secret = Some(value),
             "--templates" => dir = PathBuf::from(value),
@@ -163,6 +168,7 @@ async fn main() {
                     .filter(|r| !r.is_empty())
                     .collect(),
                 sandbox,
+                checks_repo: Some(checks_repo),
                 user_token: env("CONTRACT_USER_TOKEN"),
                 oauth_client: client_id.zip(client_secret),
                 // beghu writes with user tokens: the machine user's, when there is one.

@@ -739,7 +739,11 @@ impl<'a> About<'a> {
     }
 
     fn app(&self, slug: &str) -> Value {
-        let owner = crate::webhooks::user_json(9_919, "github", None);
+        let owner = crate::webhooks::user_json(
+            9_919,
+            "github",
+            Some("https://avatars.githubusercontent.com/u/9919?v=4"),
+        );
         json!({
             "id": slug.bytes().fold(15_000_i64, |a, b| a * 7 % 1_000_003 + i64::from(b)),
             "client_id": format!("Iv1.{slug}"),

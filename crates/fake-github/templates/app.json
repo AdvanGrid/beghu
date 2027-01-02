@@ -62,7 +62,10 @@
     "request": "GET /app/hook/deliveries",
     "shape": {
       "[]": {
-        "action": "string",
+        "action": [
+          "string",
+          "null"
+        ],
         "delivered_at": "string",
         "duration": "number",
         "event": "string",
@@ -87,7 +90,10 @@
   "app.hook_delivery": {
     "request": "GET /app/hook/deliveries/{delivery_id}",
     "shape": {
-      "action": "string",
+      "action": [
+        "string",
+        "null"
+      ],
       "delivered_at": "string",
       "duration": "number",
       "event": "string",
