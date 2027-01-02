@@ -98,8 +98,14 @@ export class Session {
 
   /** A write to the API from beghu's own page, as the tab on its account. */
   post(path: string, body: unknown): Promise<Answer> {
+    return this.write("POST", path, body);
+  }
+  put(path: string, body: unknown): Promise<Answer> {
+    return this.write("PUT", path, body);
+  }
+  private write(method: string, path: string, body: unknown): Promise<Answer> {
     return this.get(path, {
-      method: "POST",
+      method,
       body: JSON.stringify(body),
       headers: { "content-type": "application/json", origin: this.base, "x-beghu-account": this.account },
     });

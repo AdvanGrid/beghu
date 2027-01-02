@@ -641,7 +641,8 @@ export async function browserProbes(c: BrowserCtx): Promise<Probe[]> {
  * A PR's panel (#260), on PR 191's real commits, in a warm app: a click on its row in the repo's
  * PRs to its whole Brief, then its Commits' first opening, then each of the tabs that loaded once
  * more. The round trips are the reads of the PR sent before the frame: all but its file list,
- * which loads for the Files tab and which the Brief never waits for.
+ * which loads for the Files tab and which the Brief never waits for, and its checks, which Commits
+ * asks for beside its list and never waits for either.
  */
 function prPanelProbe(c: BrowserCtx): Probe {
   const { repo, large } = STATE_PRS;
@@ -660,7 +661,7 @@ function prPanelProbe(c: BrowserCtx): Probe {
         const box = (await row.boundingBox())!;
         const api = watchApi(page);
         const mine = (until: number) =>
-          api.filter((x) => x.at <= until && (x.url.startsWith(`/api/issues/${pr.id}`) || x.url.startsWith(`/api/at/${repo}/${large}`) || (x.url.startsWith(`/api/${repo}/pulls/${large}/`) && !/\/(select$|files\/|diffs\/)/.test(x.url))));
+          api.filter((x) => x.at <= until && (x.url.startsWith(`/api/issues/${pr.id}`) || x.url.startsWith(`/api/at/${repo}/${large}`) || (x.url.startsWith(`/api/${repo}/pulls/${large}/`) && !/\/(select$|checks$|files\/|diffs\/)/.test(x.url))));
         const brief = await act(page, { kind: "brief", id: pr.id }, async () => {
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 1 });
           await page.mouse.down();

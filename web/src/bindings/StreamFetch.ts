@@ -13,6 +13,10 @@ repo: string, number: number,
  */
 path?: string, 
 /**
+ * Whether it's the read of its checks, which nothing else of the PR waits for.
+ */
+checks?: boolean, 
+/**
  * The attempt that comes next, from 2; the last one, once it failed too.
  */
 attempt: number, 

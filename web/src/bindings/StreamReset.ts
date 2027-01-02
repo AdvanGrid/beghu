@@ -7,4 +7,8 @@ export type StreamReset = {
 /**
  * The build the server runs (`X-Beghu-Build`).
  */
-build: string, };
+build: string, 
+/**
+ * The stream's name, for `PUT /api/open`.
+ */
+tab: string, };

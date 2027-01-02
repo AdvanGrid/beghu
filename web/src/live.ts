@@ -2,7 +2,8 @@
 // changed), `defs` (a repo's labels or milestones changed, no row did: what offers them reads
 // again) and `reset` (refetch everything shown); every stream opens with a reset, so a change
 // that landed before the stream was up is never missed. A reset names the build beghu runs
-// (build.ts); a page the back-forward cache restores opens its stream again, and so resets too.
+// (build.ts), and the stream, by which the tab says what PR it shows (opened.ts); a page the
+// back-forward cache restores opens its stream again, and so resets too.
 // Views register a refetch with `onPush` (the list in IssueList.tsx, the open detail in
 // IssuePanel.tsx); `coalesced` keeps a burst of pushes down to one fetch now and one after it.
 //
@@ -49,6 +50,7 @@ import type { StreamReset } from "./bindings/StreamReset";
 import type { StreamStatus } from "./bindings/StreamStatus";
 import type { StreamSwitched } from "./bindings/StreamSwitched";
 import type { SyncStatus } from "./bindings/SyncStatus";
+import { noteTab } from "./opened";
 import { forgetFetch, noteFetch } from "./selecting";
 
 /**
@@ -183,7 +185,9 @@ export function connectLive(): () => void {
       es.close();
     });
     es.addEventListener("reset", (e) => {
-      noteBuild((JSON.parse((e as MessageEvent<string>).data) as Partial<StreamReset>).build);
+      const reset = JSON.parse((e as MessageEvent<string>).data) as Partial<StreamReset>;
+      noteBuild(reset.build);
+      noteTab(reset.tab);
       setImporting(null);
       setSync(null);
       // What was failing may have been read while the stream was away: the refetch says.
@@ -212,7 +216,7 @@ export function connectLive(): () => void {
     });
     es.addEventListener("pull", (e) => {
       const p = JSON.parse((e as MessageEvent<string>).data) as StreamPull;
-      forgetFetch(p.repo, p.number);
+      forgetFetch(p.repo, p.number, p.parts);
       forgetPull(p.repo, p.number);
       for (const fn of [...pullListeners]) fn(p);
     });

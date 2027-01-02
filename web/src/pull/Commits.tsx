@@ -1,6 +1,7 @@
 // The Commits tab: a PR's commits, the newest first, each with its lines. beghu lists them all from
 // the repo's history, up to 10,000. Until it can read the repo's code they're GitHub's own list, the
-// newest 250 and no lines. The end of a list that isn't all of them says so. A commit opens on
+// newest 250 and no lines. Beside each is how its checks went, from the checks' own read (checks.ts),
+// which the list doesn't wait for. The end of a list that isn't all of them says so. A commit opens on
 // GitHub, in the PR.
 import * as stylex from "@stylexjs/stylex";
 import { createMemo, Show, untrack } from "solid-js";
@@ -11,6 +12,8 @@ import { CueLine, cueStyles } from "../cue";
 import type { DetailIntent } from "../HeldDetail";
 import { ago, fullDate } from "../time";
 import { colors, fonts } from "../tokens.stylex";
+import { createChecks } from "./checks";
+import { CommitChecksParts } from "./ChecksParts";
 import { createHeldList, END } from "./held";
 import { commitsOf, followed } from "./lists";
 import { Behind, CommitLines, ListedOnly, many, Nothing, onGitHub, row as rowLook, type Pull } from "./parts";
@@ -40,6 +43,7 @@ export function Commits(props: { d: Pull; digest: string; scroller: HTMLElement;
 
 function CommitList(props: { d: Pull; commits: PullCommits; scroller: HTMLElement; intent: DetailIntent }) {
   let api: RowsApi | undefined;
+  const checks = createChecks(untrack(() => props.d));
   const newestFirst = createMemo(() => [...props.commits.commits].reverse());
   const held = createHeldList<readonly PullCommit[]>({
     target: newestFirst,
@@ -96,6 +100,7 @@ function CommitList(props: { d: Pull; commits: PullCommits; scroller: HTMLElemen
                     </time>
                   </span>
                 </span>
+                <CommitChecksParts of={checks.value()?.commits[c().sha]} />
                 <CommitLines of={c()} />
               </a>
             </div>

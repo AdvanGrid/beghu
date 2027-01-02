@@ -68,6 +68,8 @@ export async function serverProbes(stack: Stack, opts: { quick?: boolean } = {})
     const d = JSON.parse(a.body.toString()) as { id: number; pull: { digest: string } | null };
     if (!d.pull) throw new Error(`the repo store doesn't hold PR ${LARGE}`);
     endpoints.push(["pr-detail", `/api/issues/${d.id}`], ["pr-files", `${path}/files/${d.pull.digest}`]);
+    // Its checks (#265), and how each of its 289 commits' went.
+    endpoints.push(["pr-checks", `${path}/checks`]);
     // Files (#263): the diff of its largest file. The first ask may wait on Fake GitHub's git.
     const files = await pullFiles(s, repo, LARGE);
     if (!files) throw new Error(`beghu serves no diffs of PR ${LARGE}`);

@@ -182,9 +182,14 @@ const unsubscribeAnalysis = onAnalysis((a) => {
   if (openDetail?.pr === prKey(a.repo, a.number)) void refetchOpenIssue([openDetail.id]);
 });
 import.meta.hot?.dispose(unsubscribeAnalysis);
-// A `pull` push naming it does too: its line of facts, or the parts later added to it, changed.
+// A `pull` push naming it does too: its line of facts, or the parts later added to it, changed. Of
+// the detail its checks show on the Brief alone, and they may change each second: while another tab
+// is open the detail waits for the Brief.
+let checksMoved: number | undefined;
 const unsubscribePull = onPull((p) => {
-  if (openDetail?.pr === prKey(p.repo, p.number)) void refetchOpenIssue([openDetail.id]);
+  if (openDetail?.pr !== prKey(p.repo, p.number)) return;
+  if (p.parts.every((part) => part === "checks") && untrack(pullTab) !== "brief") checksMoved = openDetail.id;
+  else void refetchOpenIssue([openDetail.id]);
 });
 import.meta.hot?.dispose(unsubscribePull);
 
@@ -760,6 +765,14 @@ function Body(props: {
   const held = createDetailHeld({ target: () => props.d, scroller: () => scroller, region: (t) => scroller.parentElement?.contains(t) ?? false, shows: () => ({ thread: thread(), brief: isPr() && pullTab() === "brief" }) });
   // Another tab shows what's new at once.
   createEffect(pullTab, () => queueMicrotask(held.release));
+  createEffect(
+    () => pullTab() === "brief" && props.d.id,
+    (id) => {
+      if (id === false) return;
+      if (id === checksMoved) void refetchOpenIssue([id]);
+      checksMoved = undefined;
+    },
+  );
   /** When the read on screen began: the tab's writes show over anything older. */
   const at = () => readAt(held.shown());
   const d = createMemo((): ShownDetail => overlay()?.detailWithWrites(held.shown(), at()) ?? held.shown());

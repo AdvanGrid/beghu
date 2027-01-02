@@ -45,6 +45,8 @@
 //! `installation_repositories` go to the accounts' re-read of their visible repos (repos.rs), which
 //! unsyncs what the App no longer reaches. `github_app_authorization` `revoked` (a user revoked
 //! beghu in GitHub's settings) sends a connected account down the lost-access path (accounts.rs).
+//! What says something of checks (`check_run`, `check_suite`, `status`, `workflow_job`) goes to the
+//! repo store alone (`repo_store/checks/hear.rs`), and a `push` tells it how far behind PRs are.
 //! Other events are acked and dropped until their slices handle them.
 //!
 //! The rare ones (docs/research/issue-edge-cases.md): a transfer comes as `issues.opened` with
@@ -730,6 +732,10 @@ async fn dispatch(
             spawn_settle(&sinks, &in_flight, d.guid);
             continue;
         }
+        if crate::repo_store::about_checks(&d.event) {
+            checks_heard(&sinks, &in_flight, d);
+            continue;
+        }
         let change = match RepoChange::parse(&d.event, &d.payload) {
             Ok(Some(c)) => c,
             Ok(None) => {
@@ -794,6 +800,26 @@ async fn dispatch(
             }
         }
     }
+}
+
+/// A delivery about a commit's checks is the repo store's (`repo_store/checks/hear.rs`), which takes
+/// them in any order: none waits for another.
+fn checks_heard(sinks: &Sinks, in_flight: &Arc<InFlight>, d: Delivery) {
+    let heard = match crate::repo_store::checks_parse(&d.event, &d.payload) {
+        Ok(heard) => heard,
+        Err(e) => {
+            eprintln!("webhooks: {} {} unreadable: {e}", d.event, d.guid);
+            None
+        }
+    };
+    let (Some(app), Some(heard)) = (&sinks.app, heard) else {
+        return spawn_settle(sinks, in_flight, d.guid);
+    };
+    let (control, in_flight) = (sinks.control.clone(), in_flight.clone());
+    app.spawn(move |app| async move {
+        crate::repo_store::checks_heard(&app, heard, d.received_at).await;
+        settle(&control, &in_flight, &d.guid).await;
+    });
 }
 
 fn spawn_settle(sinks: &Sinks, in_flight: &Arc<InFlight>, guid: String) {

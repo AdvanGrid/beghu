@@ -83,6 +83,7 @@ async fn sync(fixture: &Path, server: &Path, work: &Path) -> Result<(), String> 
         webhook_url: None,
         webhook_secret: secret.clone(),
         setup_url: None,
+        auto_checks: false,
     };
     let fake = tokio::task::spawn_blocking(move || Fake::open(cfg))
         .await
@@ -238,15 +239,20 @@ fn open_prs(mirror: &Path) -> rusqlite::Result<BTreeMap<i64, HashSet<i64>>> {
     Ok(all)
 }
 
-/// The PRs the store at `path` has with their commits, first screen and lines; none while it isn't
+/// The PRs the store at `path` has with their commits, first screen, lines and checks; none while it isn't
 /// there yet.
 fn held(path: &Path) -> HashSet<i64> {
-    let whole = || {
+    let whole = || -> rusqlite::Result<Vec<repo_db::q::OpenCodeRow>> {
         let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        repo_db::q::open_code(&c, LINES_OF)
+        let mut all = repo_db::q::open_code(&c, LINES_OF)?;
+        // And what its checks are, on each commit.
+        let mut unread: HashSet<i64> = HashSet::new();
+        unread.extend(repo_db::q::checks_unread(&c)?);
+        unread.extend(repo_db::q::pulls_unchecked(&c)?);
+        all.retain(|p| !p.missing && !unread.contains(&p.number));
+        Ok(all)
     };
-    let all = whole().unwrap_or_default();
-    let all = all.into_iter().filter(|p| !p.missing);
+    let all = whole().unwrap_or_default().into_iter();
     all.map(|p| p.number).collect()
 }
 

@@ -33,8 +33,10 @@ export function Privacy() {
         </li>
         <li>
           <strong>What your synced repos' open pull requests change</strong>: the names of the
-          files, how many lines each adds and removes, and the commits, with their messages and
-          authors. beghu keeps one copy per repo, and shows it only to people who can read the
+          files, how many lines each adds and removes, the commits, with their messages and
+          authors, and the checks that ran on them: each one's name, its result, when it started
+          and ended, the line it gives about its result, and a link to its page. beghu never reads
+          a check's logs. It keeps one copy of all this per repo, and shows it only to people who can read the
           repo on GitHub.
         </li>
         <li>
@@ -108,7 +110,7 @@ export function Privacy() {
           GitHub.
         </li>
         <li>
-          A pull request's files and commits are deleted a day after it closes, and a repo's
+          A pull request's files, commits and checks are deleted a day after it closes, and a repo's
           altogether once nobody who used beghu in the last 30 days syncs it.
         </li>
         <li>

@@ -9,16 +9,17 @@
 // On a page (pages.ts) the tabs are a strip that scrolls sideways if it must, and a swipe moves
 // between them (swipe.ts), the tab beside the open one drawn next to it meanwhile.
 import * as stylex from "@stylexjs/stylex";
-import { createEffect, createMemo, createSignal, Errored, flush, For, Loading, onCleanup, Show, untrack, type Element } from "solid-js";
+import { createEffect, createMemo, createSignal, Errored, flush, For, lazy, Loading, onCleanup, onSettled, Show, untrack, type Element } from "solid-js";
 import type { DetailIntent, Unit } from "../HeldDetail";
 import { Cap } from "../Cap";
+import { ChunkFailure } from "../chunks";
 import { touch, type Action } from "../keys";
 import { detailBars } from "../layout.stylex";
 import { pages } from "../pages";
+import { ChunkFailed } from "../router";
 import { PULL_TABS, pullTab, setPullTab, type PullTab } from "../selecting";
 import { colors, media } from "../tokens.stylex";
 import { Brief } from "./Brief";
-import { Commits } from "./Commits";
 import { PullFacts } from "./Facts";
 import { Files } from "./Files";
 import { hidesPull, showsPull } from "./lists";
@@ -35,6 +36,16 @@ const TABS: Record<PullTab, { name: string; key: Action }> = {
   commits: { name: "Commits", key: "commitsTab" },
   discussion: { name: "Discussion", key: "prTab5" },
 };
+
+/** How long after a panel with tabs is drawn the code of Checks and Commits loads, clear of the Brief's own frames (ms). */
+const LATER_AFTER = 300;
+
+const later = () =>
+  import("./later").catch((e: unknown) => {
+    throw new ChunkFailed(`can't load the tab: ${String(e)}`);
+  });
+const Checks = lazy(later, { export: "Checks" });
+const Commits = lazy(later, { export: "Commits" });
 
 const tabId = (t: PullTab) => `pull-tab-${t}`;
 const TAB_PANEL = "pull-panel";
@@ -66,6 +77,11 @@ export function PullTabs(props: {
   });
   touch("openOnGitHub", () => window.open(untrack(() => onGitHub(props.d)), "_blank", "noopener"));
   createEffect(() => props.d.id, enter);
+  // One that fails is tried again as the tab opens, and says so there.
+  onSettled(() => {
+    const timer = setTimeout(() => void later().catch(() => undefined), LATER_AFTER);
+    return () => clearTimeout(timer);
+  });
   createEffect(
     () => ({ at: { owner: props.d.owner, repo: props.d.repo, number: props.d.number }, digest: props.d.pull?.digest }),
     ({ at, digest }) => showsPull(at, digest),
@@ -176,9 +192,10 @@ export function PullTabs(props: {
     const tab = untrack(() => own.tab);
     if (tab === "checks") {
       return (
-        <a href={onGitHub(props.d, "/checks")} target="_blank" rel="noreferrer external" data-perf="checks-elsewhere" {...stylex.attrs(s.elsewhere)}>
-          Checks on GitHub ↗
-        </a>
+        // Its own reads' failures it shows itself (Checks.tsx).
+        <Tab what="checks" d={props.d}>
+          <Checks d={props.d} scroller={props.scroller()} intent={props.intent} />
+        </Tab>
       );
     }
     return (
@@ -197,6 +214,7 @@ export function PullTabs(props: {
                 openIn(props.d.id, path);
                 setPullTab("files");
               }}
+              allChecks={() => setPullTab("checks")}
               allCommits={() => setPullTab("commits")}
             />
           </Tab>
@@ -223,10 +241,16 @@ export function PullTabs(props: {
   }
 }
 
-/** A tab's content, with its loading and its failure in its own place. */
+/** A tab's content, with its loading and its failure, or its code's, in its own place. */
 function Tab(props: { what: string; d: Pull; children: Element }) {
   return (
-    <Errored fallback={(err, reset) => <TabFailure what={props.what} error={err()} reset={reset} on={() => `${props.d.pull?.digest} ${props.d.pull?.commits_digest}`} />}>
+    <Errored
+      fallback={(err, reset) => (
+        <Show when={err() instanceof ChunkFailed} fallback={<TabFailure what={props.what} error={err()} reset={reset} on={() => `${props.d.pull?.digest} ${props.d.pull?.commits_digest}`} />}>
+          <ChunkFailure error={err()} reset={reset} what={props.what} />
+        </Show>
+      )}
+    >
       <Loading fallback={<div aria-busy="true" data-perf="tab-loading" />}>{props.children}</Loading>
     </Errored>
   );
@@ -319,13 +343,5 @@ const s = stylex.create({
     fontSize: 13,
     paddingBottom: 16,
     paddingTop: 12,
-  },
-  elsewhere: {
-    textDecoration: {
-      default: "none",
-      ":hover": "underline",
-    },
-    alignSelf: "flex-start",
-    color: colors.accent,
   },
 });

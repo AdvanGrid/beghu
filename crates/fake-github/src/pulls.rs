@@ -144,7 +144,7 @@ pub(crate) fn pr_json(c: &Connection, id: i64) -> rusqlite::Result<Value> {
 const FORKS: i64 = 900_000_000;
 
 /// Whose fork PR `number` of `r` comes from, if it does: a state PR's.
-fn fork(r: &q::RepoRow, number: i64) -> Option<&'static str> {
+pub(crate) fn fork(r: &q::RepoRow, number: i64) -> Option<&'static str> {
     let is_it = format!("{}/{}", r.owner, r.name) == fixture::recorded::REPO;
     let state = fixture::state::STATE_PRS.iter();
     let state = state.filter(|_| is_it).find(|p| p.number == number);
@@ -504,8 +504,8 @@ impl From<rusqlite::Error> for Refused {
 #[derive(Deserialize)]
 pub(crate) struct Push {
     /// `owner/name`, or a name that is unique.
-    repo: String,
-    number: i64,
+    pub(crate) repo: String,
+    pub(crate) number: i64,
     /// The new head, made elsewhere: a commit this clone holds, or one it doesn't (then the PR's
     /// commits and files are only what the pushes say).
     sha: Option<String>,
@@ -638,6 +638,8 @@ pub(crate) fn push(
     };
     let sender =
         crate::webhooks::user_json(by.user.id, &by.user.login, by.user.avatar_url.as_deref());
+    let had = q::pull_commits(tx, id, i64::MAX, 0)?;
+    crate::checks::keep(tx, i.repo_id, &before.sha)?;
     let mut sent = Vec::new();
     if named {
         push_named(tx, p, id, &before, &by)?;
@@ -667,6 +669,7 @@ pub(crate) fn push(
             sent.push(moved.delivery(&r, &sender, &git)?);
         }
     }
+    crate::checks::pushed(tx, i.repo_id, id, &had)?;
     q::touch_pull(tx, id, at)?;
     let after = head(tx, id)?;
     let totals = q::diff_totals(tx, after.diff_id)?;

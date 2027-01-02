@@ -1446,6 +1446,19 @@ impl GitHub {
         query: &str,
         variables: serde_json::Value,
     ) -> Result<(serde_json::Value, Option<Quota>), CallError> {
+        let a = self.graphql_answer(token, operation, query, variables);
+        let a = a.await?;
+        Ok((a.data, a.quota))
+    }
+
+    /// The same, with the errors GitHub put beside the data.
+    pub async fn graphql_answer(
+        &self,
+        token: &str,
+        operation: &str,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<Answered, CallError> {
         let res =
             self.send(self.api(reqwest::Method::POST, "/graphql", token).json(
                 &serde_json::json!({
@@ -1468,7 +1481,11 @@ impl GitHub {
             }));
         }
         match body.get_mut("data").map(serde_json::Value::take) {
-            Some(data) if !data.is_null() => Ok((data, quota)),
+            Some(data) if !data.is_null() => Ok(Answered {
+                data,
+                quota,
+                errors,
+            }),
             _ => Err(CallError::GraphQl(
                 errors
                     .first()
@@ -1626,6 +1643,14 @@ pub enum Fetched {
     },
     /// 304: unchanged since the ETag asked with.
     NotModified,
+}
+
+/// A GraphQL answer that has data.
+pub struct Answered {
+    pub data: serde_json::Value,
+    pub quota: Option<Quota>,
+    /// What the nulls in it are for, where GitHub says.
+    pub errors: Vec<serde_json::Value>,
 }
 
 /// A primary rate limit as GitHub reports it: of `limit`, `remaining` left until `reset` (Unix

@@ -98,8 +98,24 @@ export function createSwipe(o: { scroller: () => HTMLElement; track: () => HTMLE
     if (was?.from !== undefined) settle();
   };
 
+  /** What the finger came down on, listened to itself. */
+  let under: EventTarget | undefined;
+  // A touch's events go to what it began on, and once the page has taken that away (a tab's list came
+  // in its place), no further.
+  const gone = (to: (e: TouchEvent) => void) => (e: Event) => {
+    if (!o.scroller().contains(e.currentTarget as Node)) to(e as TouchEvent);
+  };
+  const follow = (el: EventTarget | undefined) => {
+    for (const [name, on] of lost) {
+      under?.removeEventListener(name, on);
+      el?.addEventListener(name, on, { passive: false });
+    }
+    under = el;
+  };
+
   const start = (e: TouchEvent) => {
     finish();
+    follow(e.target!);
     theirs = undefined;
     // A second finger is a pinch.
     if (e.touches.length > 1) return back();
@@ -162,6 +178,12 @@ export function createSwipe(o: { scroller: () => HTMLElement; track: () => HTMLE
     settle();
   };
 
+  const lost: [string, (e: Event) => void][] = [
+    ["touchmove", gone(move)],
+    ["touchend", gone(end)],
+    ["touchcancel", gone(back)],
+  ];
+
   createEffect(pages, (on, was) => {
     // Beside the list there's no swiping: a finger that was down moves nothing any more.
     if (!on) return void (was && drop());
@@ -172,6 +194,7 @@ export function createSwipe(o: { scroller: () => HTMLElement; track: () => HTMLE
     el.addEventListener("touchend", end);
     el.addEventListener("touchcancel", back);
     return () => {
+      follow(undefined);
       el.removeEventListener("touchstart", start);
       el.removeEventListener("touchmove", move);
       el.removeEventListener("touchend", end);

@@ -19,12 +19,14 @@ const STATE_CLOSE: &str = " -->";
 
 /// Webhook events and actions neither real traffic nor the write run can produce
 /// (docs/research/contract-check-shapes.md, "none"): deleting or transferring an issue,
-/// archiving or renaming a repo, revoking a grant, and installing the App. Their templates are
+/// archiving or renaming a repo, changing its rules, revoking a grant, and installing the App. Their templates are
 /// recorded by hand before releases, so going unseen isn't a gap.
-pub const BY_HAND: [&str; 6] = [
+pub const BY_HAND: [&str; 8] = [
     "issues.deleted",
     "issues.transferred",
     "repository.",
+    "repository_ruleset.",
+    "branch_protection_rule.",
     "github_app_authorization.",
     "installation.",
     "installation_repositories.",

@@ -47,6 +47,7 @@ async fn start() -> Fake {
         webhook_url: Some("http://127.0.0.1:9/webhook".into()),
         webhook_secret: "test-webhook-secret".into(),
         setup_url: None,
+        auto_checks: false,
     };
     let fake = tokio::task::spawn_blocking(move || fake_github::Fake::open(cfg))
         .await
@@ -148,7 +149,17 @@ async fn the_read_run_passes_on_the_fake_and_lists_unseen_webhooks_under_coverag
     let fake = start().await;
     fake.edit(json!({ "repo": "web", "number": 1, "title": "Seen tonight" }))
         .await;
-    let setup = fake.setup().await;
+    // A PR's CI from queued to finished, and a commit status, with the webhooks of each step.
+    let run = json!({ "repo": "beghu", "number": 9117, "jobs": 2, "over": 1 });
+    fake.control(reqwest::Method::POST, "/checks/run", run)
+        .await;
+    let status = json!({ "repo": "beghu", "number": 9117, "name": "ci/deploy", "state": "success", "status": true });
+    fake.control(reqwest::Method::POST, "/checks/check", status)
+        .await;
+    tokio::time::sleep(fake_github::WEBHOOK_DELAY + Duration::from_secs(4)).await;
+    let mut setup = fake.setup().await;
+    // Whose PRs have code, and so checks.
+    setup.repos.push("AdvanGrid/beghu".into());
     let out = contract::run(Kind::Read, &setup, &templates::default_dir(), true)
         .await
         .unwrap();
@@ -162,7 +173,16 @@ async fn the_read_run_passes_on_the_fake_and_lists_unseen_webhooks_under_coverag
         "graphql.ImportIssues",
         "graphql.SweepCounts",
         "app.hook_delivery",
+        "graphql.PullChecks",
+        "graphql.SweepPullChecks",
         "webhook.issues.edited",
+        "webhook.check_run.created",
+        "webhook.check_run.completed",
+        "webhook.check_suite.completed",
+        "webhook.status",
+        "webhook.workflow_job.queued",
+        "webhook.workflow_job.in_progress",
+        "webhook.workflow_job.completed",
         "user.repo",
         "oauth.bad_code",
     ] {

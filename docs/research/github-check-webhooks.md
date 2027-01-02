@@ -9,8 +9,8 @@ sandbox appear only as counts.
 The probes are in [`github-app/probe/`](../../github-app/probe/): `toms.mjs` (App and
 installation calls), `hooks.mjs` (the deliveries since a time, with payloads, as a timeline) and
 `mergestate.mjs` (every open sandbox PR's merge state and behind count). The raw deliveries are in
-`.dev/probe/235/` (gitignored). The payload shapes are recorded as Fake GitHub templates in
-[`github-check-webhooks.templates.json`](github-check-webhooks.templates.json) (see "Templates").
+`.dev/probe/235/` (gitignored). The payload shapes are among Fake GitHub's templates (see
+"Templates"). "Jobs, re-runs and what a read costs" was added on 2027-01-02 for #265.
 
 "Verified" means observed here, "documented" means a GitHub page says it, and "inferred" is
 reasoning. Times come from the delivery log's `delivered_at`, measured against the payload's own
@@ -136,19 +136,43 @@ browser](https://github.com/AdvanGrid/beghu/issues/242).
   deliveries alone: something has to read after a base push or a ruleset change, even with no
   delivery naming the PR.
 
+## Jobs, re-runs and what a read costs
+
+Recorded on `AdvanGrid/beghu-queue-sandbox` (public, its Actions run) with a PR opened and closed
+for it, and read on both sandboxes, for #265.
+
+- **The dev App isn't subscribed to `workflow_job`, so nothing came of a started job.** The event
+  needs Actions: read and a subscription, which installations have to approve. The manifest asks
+  for both. Its templates are GitHub's documented shape, not a recording, and the contract check
+  lists it as never seen until an App has it. Without it a check shows as queued until it finishes,
+  except that beghu reads the rollup every 30 s while someone has its PR open.
+- `workflow_job.id` is the check run's id (documented, and the ids in a run's URLs agree). The
+  event has no suite id; `run_id`, `workflow_name` and `head_sha` tell its workflow.
+- A re-run is a new check run id in the same suite, and the rollup lists only that suite's newest
+  attempt. A second trigger on the same head is a new suite, and the rollup lists both: beghu shows
+  the newest run of each App, workflow, event and name.
+- A queued check's `startedAt` is when it was queued.
+- `check_suite.completed` came before its suite's last `check_run.completed` again, so beghu takes
+  nothing from it but "something changed here".
+- Deliveries came 1.4 to 3.7 s after the change.
+- **Every read costs 1 point.** The whole rollup of 1 PR: 0.4 s, 12 KB. Of 10 PRs in one query:
+  1.0 s; 20: 1.4 s; 40: 2.6 s. The counts of 20, 50 and 100 commits: 0.9, 1.3 and 2.1 s.
+- What a token needs, by what's taken away: without Checks every check run is `null` with a
+  `FORBIDDEN` error, without Commit statuses every status is, and without both the rollup itself
+  is. Without Actions each `workflowRun` is. `isRequired` needs nothing more, and a PR's rollup
+  needs no Contents, while a commit's own (`object(oid:)`) does on a private repo.
+- `CheckRun.permalink` is the webhook's `html_url`.
+
 ## Templates
 
-`github-check-webhooks.templates.json` holds the shape of each new event and action, recorded by
-`contract record read` from these deliveries, in the format of
-`crates/fake-github/templates/webhook.json`: `check_run.created`, `check_run.completed`,
-`check_suite.completed`, `status`, `push`, `pull_request.opened`, `pull_request.labeled`,
-`pull_request.unlabeled`, `pull_request.auto_merge_enabled`, `pull_request.auto_merge_disabled`,
-`repository_ruleset.edited`, `branch_protection_rule.edited` and `installation.new_permissions_accepted`.
-They're kept out of Fake GitHub's own templates on purpose: the nightly contract run would list
-every template it doesn't see in 14 days as a gap, and the production App doesn't subscribe to
-these events yet. The build slice that teaches Fake GitHub checks moves them in.
+The shapes of these events are in `crates/fake-github/templates/webhook.json`, recorded from
+these deliveries: `check_run.created` and `.completed`, `check_suite.completed`, `status`, and
+`pull_request`'s `opened`, `labeled`, `unlabeled`, `auto_merge_enabled` and
+`auto_merge_disabled`, and, for the slices that read a repo's rules, `repository_ruleset.edited`
+and `branch_protection_rule.edited`. `workflow_job`'s three are GitHub's documented shape. The contract check's
+write run opens a PR on the public sandbox each week, whose checks give the read run fresh ones.
 
-Behaviours a template can't hold, for that slice:
+Behaviours a template can't hold, which Fake GitHub has in its code:
 
 - `check_run` sends only `created` and `completed`. An Actions job is created `queued`.
 - A re-run makes a new check run in the old suite, and the suite completes again.

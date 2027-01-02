@@ -163,7 +163,11 @@ async fn the_detail_has_the_busiest_folders_and_the_last_commits() {
     ];
     push(&s, &pr, json!({ "files": changed, "commits": 4 })).await;
     until_section(&s, &b, &pr, "the push", |p| {
-        p["files"] == 9 && p["updating"].is_null() && p["last_commits"][0]["additions"].is_i64()
+        let last = p["last_commits"].as_array().unwrap();
+        let counted = last
+            .iter()
+            .all(|c| c["additions"].is_i64() && c["checks"].is_object());
+        p["files"] == 9 && p["updating"].is_null() && last.len() == 3 && counted
     })
     .await;
     let p = until_read(&s, &b, &pr).await;
@@ -186,10 +190,10 @@ async fn the_detail_has_the_busiest_folders_and_the_last_commits() {
         paths(p["busiest"].as_array().unwrap())[..]
     );
 
-    // The last three commits, newest first, each with its message's first line only.
+    // The last three commits, newest first, each with its message's first line only. Nothing ran on them.
     let (_, all) = s.api(&mut b.clone(), &commits_at(&pr, &p)).await;
     let newest: Vec<Value> = (all["commits"].as_array().unwrap().iter().rev().take(3))
-        .map(|c| json!({ "sha": c["sha"], "title": c["message"].as_str().unwrap().lines().next().unwrap(), "author": c["author"], "at": c["at"], "additions": c["additions"], "deletions": c["deletions"] }))
+        .map(|c| json!({ "sha": c["sha"], "title": c["message"].as_str().unwrap().lines().next().unwrap(), "author": c["author"], "at": c["at"], "additions": c["additions"], "deletions": c["deletions"], "checks": { "total": 0, "run": 0, "failed": 0 } }))
         .collect();
     assert_eq!(newest.len(), 3);
     assert_eq!(newest[0]["sha"], p["head"]);

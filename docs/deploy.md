@@ -494,7 +494,9 @@ no repo that matters. Reads run nightly on both with read-only installation toke
 (what a repo's branches are at, its history without files, and files by their SHA) with a token
 that has Contents and nothing else, and read webhook payloads back from the App's delivery log.
 Writes run weekly, on `workflow_dispatch`, and on pushes to `main` that touch the fake's templates
-or beghu's GitHub client, all on `AdvanGrid/beghu-sandbox`, each undone in the same run. What only
+or beghu's GitHub client, on `AdvanGrid/beghu-sandbox`, each undone in the same run. The write run
+also opens a PR on `AdvanGrid/beghu-queue-sandbox`, whose Actions run, reads its checks until they
+finish, closes it and deletes its branch (`CONTRACT_CHECKS_REPO`). What only
 busy repos have is read by hand with a dev App before a release. Run it by hand (`workflow_dispatch`, `both`) before each release.
 Drift fails the run and is commented on the one "Contract drift" issue on the sandbox. Webhook
 events unseen for 14 days go on the same issue under "Coverage gaps". It never runs on pull

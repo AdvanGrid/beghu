@@ -527,6 +527,136 @@
     },
     "status": 200
   },
+  "graphql.PullChecks": {
+    "request": "POST /graphql PullChecks",
+    "shape": {
+      "data": {
+        "repository": {
+          "c0": {
+            "statusCheckRollup": [
+              {
+                "contexts": {
+                  "checkRunCountsByState": {
+                    "[]": {
+                      "count": "number",
+                      "state": "string"
+                    }
+                  },
+                  "nodes": {
+                    "[]": {
+                      "__typename": "string",
+                      "checkSuite?": {
+                        "app": {
+                          "slug": "string"
+                        },
+                        "databaseId": "number",
+                        "workflowRun": [
+                          {
+                            "event": "string",
+                            "workflow": {
+                              "name": "string"
+                            }
+                          },
+                          "null"
+                        ]
+                      },
+                      "conclusion?": [
+                        "string",
+                        "null"
+                      ],
+                      "context?": "string",
+                      "databaseId?": "number",
+                      "name?": "string",
+                      "state?": "string",
+                      "status?": "string"
+                    }
+                  },
+                  "pageInfo": {
+                    "hasNextPage": "boolean"
+                  },
+                  "statusContextCountsByState": {
+                    "[]": {
+                      "count": "number",
+                      "state": "string"
+                    }
+                  }
+                }
+              },
+              "null"
+            ]
+          },
+          "p0": {
+            "headRefOid": "string",
+            "statusCheckRollup": [
+              {
+                "contexts": {
+                  "nodes": {
+                    "[]": {
+                      "__typename": "string",
+                      "checkSuite?": {
+                        "app": {
+                          "slug": "string"
+                        },
+                        "databaseId": "number",
+                        "workflowRun": [
+                          {
+                            "databaseId": "number",
+                            "event": "string",
+                            "workflow": {
+                              "name": "string"
+                            }
+                          },
+                          "null"
+                        ]
+                      },
+                      "completedAt?": [
+                        "string",
+                        "null"
+                      ],
+                      "conclusion?": [
+                        "string",
+                        "null"
+                      ],
+                      "context?": "string",
+                      "createdAt?": "string",
+                      "databaseId?": "number",
+                      "description?": [
+                        "string",
+                        "null"
+                      ],
+                      "isRequired": "boolean",
+                      "name?": "string",
+                      "permalink?": "string",
+                      "startedAt?": "string",
+                      "state?": "string",
+                      "status?": "string",
+                      "targetUrl?": [
+                        "string",
+                        "null"
+                      ],
+                      "title?": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "pageInfo": {
+                    "endCursor": [
+                      "string",
+                      "null"
+                    ],
+                    "hasNextPage": "boolean"
+                  }
+                }
+              },
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "status": 200
+  },
   "graphql.PullReadBack": {
     "request": "POST /graphql PullReadBack",
     "shape": {
@@ -715,6 +845,50 @@
               "hasNextPage": "boolean"
             },
             "totalCount": "number"
+          }
+        }
+      }
+    },
+    "status": 200
+  },
+  "graphql.SweepPullChecks": {
+    "request": "POST /graphql SweepPullChecks",
+    "shape": {
+      "data": {
+        "repository": {
+          "pullRequests": {
+            "nodes": {
+              "[]": {
+                "headRefOid": "string",
+                "number": "number",
+                "statusCheckRollup": [
+                  {
+                    "contexts": {
+                      "checkRunCountsByState": {
+                        "[]": {
+                          "count": "number",
+                          "state": "string"
+                        }
+                      },
+                      "statusContextCountsByState": {
+                        "[]": {
+                          "count": "number",
+                          "state": "string"
+                        }
+                      }
+                    }
+                  },
+                  "null"
+                ]
+              }
+            },
+            "pageInfo": {
+              "endCursor": [
+                "string",
+                "null"
+              ],
+              "hasNextPage": "boolean"
+            }
           }
         }
       }

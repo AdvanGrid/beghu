@@ -325,6 +325,7 @@ async fn start_seeded(
         webhook_url: None,
         webhook_secret: WEBHOOK_SECRET.into(),
         setup_url: None,
+        auto_checks: false,
     };
     let fake = tokio::task::spawn_blocking(move || fake_github::Fake::open(fake_cfg))
         .await
@@ -1089,7 +1090,7 @@ impl Stream {
 
     /// Reads a `reset` and the status slot's state, which follows every one (a stream opens with
     /// both).
-    pub async fn reset(&mut self) {
+    pub async fn reset(&mut self) -> String {
         let wait = Duration::from_secs(1);
         let first = self.event_within(wait).await;
         assert_eq!(
@@ -1103,6 +1104,8 @@ impl Stream {
             Some("status"),
             "{second:?}"
         );
+        let reset: Value = serde_json::from_str(&first.unwrap().data).unwrap();
+        reset["tab"].as_str().unwrap().to_owned()
     }
 
     /// Every event (heartbeats aside) that arrives within `wait`.

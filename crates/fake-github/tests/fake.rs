@@ -44,6 +44,7 @@ async fn start() -> Fake {
         webhook_url: None,
         webhook_secret: WEBHOOK_SECRET.into(),
         setup_url: None,
+        auto_checks: false,
     };
     let fake = tokio::task::spawn_blocking(move || fake_github::Fake::open(cfg))
         .await
@@ -6241,4 +6242,19 @@ async fn a_push_is_told_for_each_branch_of_the_repo_it_moved() {
     let head = got[0].payload()["pull_request"]["head"].clone();
     assert_eq!(head["repo"]["fork"], true, "{head}");
     assert_ne!(head["repo"]["full_name"], RECORDED_REPO);
+}
+
+#[tokio::test]
+async fn clearing_the_faults_leaves_whether_a_push_runs_checks() {
+    // It starts with that off.
+    let fake = start().await;
+    let mut rx = receiver(&fake).await;
+    fake.control(reqwest::Method::PUT, "/checks", json!({ "auto": true }))
+        .await;
+    fake.control(reqwest::Method::DELETE, "/faults", json!({}))
+        .await;
+    let push = json!({ "repo": RECORDED_REPO, "number": fixture::state::TYPICAL });
+    fake.control(reqwest::Method::POST, "/push", push).await;
+    let got = received_for(&mut rx, Duration::from_secs(3)).await;
+    assert!(got.iter().any(|r| r.event == "check_run"), "no run");
 }

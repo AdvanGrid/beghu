@@ -1,7 +1,8 @@
 //! The two runs. The read run sends the read side of Fake GitHub's request set (the App's own
 //! calls, REST, GraphQL and git reads with read-only installation tokens, the App's webhook
 //! deliveries, and the user-token half) to the sandboxes. The write run makes each of beghu's writes
-//! on the sandbox and undoes it in the same run, then checks the sandbox is as it found it.
+//! on the sandbox and undoes it in the same run, then checks the sandbox is as it found it. It also
+//! opens a PR on the public sandbox, whose Actions run, and follows its checks to their end.
 
 use crate::check::{Checker, Mode};
 
@@ -28,6 +29,9 @@ pub struct Setup {
     pub repos: Vec<String>,
     /// `owner/name` of the sandbox: the only repo written to, where the drift issue lives.
     pub sandbox: String,
+    /// `owner/name` of the repo whose CI the write run starts with a PR of its own, closed in the same
+    /// run (none: skipped; Fake GitHub takes pushes on its control port alone).
+    pub checks_repo: Option<String>,
     /// The machine user's token, for the user-token half (none: skipped).
     pub user_token: Option<String>,
     /// The App's OAuth client, for the token endpoint's error shapes (none: skipped).
@@ -64,6 +68,7 @@ impl Setup {
             app_key: include_str!("../../fake-github/src/dev-app-key.pem").into(),
             repos: vec!["acme/web".into(), "acme/api".into()],
             sandbox: "acme/web".into(),
+            checks_repo: None,
             user_token: Some(token.clone()),
             oauth_client: Some((client.0.into(), client.1.into())),
             write_token: Some(token),
@@ -82,6 +87,8 @@ pub const CHILD_TITLES: [&str; 2] = ["[contract] fixture child 1", "[contract] f
 pub const CREATED_PREFIX: &str = "[contract] created";
 /// The prefix of the label each write run asks for that the repo doesn't have.
 const UNKNOWN_LABEL: &str = "contract-check-";
+/// The prefix of the branch each write run pushes for its checks, then deletes.
+const CHECKS_BRANCH: &str = "contract-checks-";
 /// What marks the comment each write run posts, then deletes.
 const COMMENT_MARK: &str = "<!-- beghu contract check -->";
 
@@ -321,6 +328,9 @@ pub async fn read(setup: &Setup, c: &mut Checker) -> Result<(), String> {
     picked.repo_node = user_half(&http, c, setup).await?;
     graphql_reads(&http, c, &first, &token, &picked).await?;
     git_reads(&app, c, &first).await?;
+    for full in &setup.repos {
+        checks_reads(&app, c, full).await?;
+    }
     deliveries(&http, &app, c, setup.deliveries_for).await?;
     Ok(())
 }
@@ -579,6 +589,8 @@ async fn graphql_reads(
             },
             // With git's reads, whose token may read code.
             "CommitLines" | "BlobSizes" => continue,
+            // With a token that may read checks (`checks_reads`).
+            "PullChecks" | "SweepPullChecks" => continue,
             // After ImportComments, from the page it handed back.
             "ImportMoreComments" => continue,
             other => {
@@ -734,6 +746,65 @@ async fn git_reads(app: &App<'_>, c: &mut Checker, full: &str) -> Result<(), Str
             graphql(c, "BlobSizes", id).await?;
         }
         None => c.note("no file at the top of the repo to fetch by its SHA"),
+    }
+    Ok(())
+}
+
+/// The GraphQL document `op`.
+fn document(op: &str) -> &'static str {
+    let docs: BTreeMap<&str, &'static str> = beghu_server::GRAPHQL_DOCUMENTS.into_iter().collect();
+    docs[op]
+}
+
+/// What beghu reads of PRs' checks, of the repo `full`: every open PR's counts, and the whole rollup
+/// of the PRs with the most.
+async fn checks_reads(app: &App<'_>, c: &mut Checker, full: &str) -> Result<(), String> {
+    let (owner, name) = split(full)?;
+    let installation = app.installation(c, full).await?;
+    // Apart from the other reads: an App without one of them fails this alone.
+    let may = json!({
+        "checks": "read", "statuses": "read", "actions": "read", "contents": "read", "pull_requests": "read",
+    });
+    let token = match app.token(c, installation, &[name], may).await {
+        Ok(t) => t,
+        Err(e) => {
+            c.failed("graphql.PullChecks", "a token that reads checks", &e);
+            return Ok(());
+        }
+    };
+    let vars = json!({ "owner": owner, "name": name, "after": null });
+    let a = app
+        .http
+        .graphql(&token, document("SweepPullChecks"), vars)
+        .await?;
+    c.graphql("SweepPullChecks", &a);
+    let count = |pr: &Value| -> i64 {
+        let contexts = &pr["statusCheckRollup"]["contexts"];
+        ["checkRunCountsByState", "statusContextCountsByState"]
+            .into_iter()
+            .flat_map(|k| contexts[k].as_array().into_iter().flatten())
+            .filter_map(|n| n["count"].as_i64())
+            .sum()
+    };
+    let nodes = &a.body["data"]["repository"]["pullRequests"]["nodes"];
+    let mut prs: Vec<&Value> = nodes.as_array().into_iter().flatten().collect();
+    prs.retain(|pr| count(pr) > 0);
+    prs.sort_by_key(|pr| std::cmp::Reverse(count(pr)));
+    if prs.is_empty() {
+        c.note(format!(
+            "no open PR of {} has checks: PullChecks wasn't read there",
+            shown(app.setup, full)
+        ));
+    }
+    for pr in prs.iter().take(3) {
+        let vars = json!({
+            "owner": owner, "name": name, "n0": pr["number"], "a0": null, "c0": pr["headRefOid"],
+        });
+        let a = app
+            .http
+            .graphql(&token, document("PullChecks"), vars)
+            .await?;
+        c.graphql("PullChecks", &a);
     }
     Ok(())
 }
@@ -1302,6 +1373,9 @@ pub async fn write(setup: &Setup, c: &mut Checker) -> Result<(), String> {
     );
 
     relationship_writes(&http, c, t, &issue, child, other).await?;
+    if let Some(repo) = &setup.checks_repo {
+        pushed_checks(&App { setup, http: &http }, c, repo).await?;
+    }
 
     let after = snapshot(&http, t, &setup.sandbox, fixture).await?;
     if before != after {
@@ -1312,6 +1386,102 @@ pub async fn write(setup: &Setup, c: &mut Checker) -> Result<(), String> {
                     .push(format!("{k}: was {was}, now {}", after[k]));
             }
         }
+    }
+    Ok(())
+}
+
+/// A PR of one commit on `repo`, whose CI runs: its checks read from queued to finished, as beghu
+/// reads them. Then the PR is closed and its branch deleted. Their webhooks are in the App's
+/// deliveries, which the next read run checks.
+async fn pushed_checks(app: &App<'_>, c: &mut Checker, repo: &str) -> Result<(), String> {
+    const WHAT: &str = "a push's checks, from queued to finished";
+    let (owner, name) = split(repo)?;
+    let may = json!({
+        "checks": "read", "statuses": "read", "actions": "read", "contents": "write", "pull_requests": "write",
+    });
+    let installation = match app.installation(c, repo).await {
+        Ok(i) => i,
+        Err(e) => {
+            c.failed("graphql.PullChecks", WHAT, &e);
+            return Ok(());
+        }
+    };
+    let token = match app.token(c, installation, &[name], may).await {
+        Ok(t) => t,
+        Err(e) => {
+            c.failed("graphql.PullChecks", WHAT, &e);
+            return Ok(());
+        }
+    };
+    let base = format!("/repos/{owner}/{name}");
+    let send = |method: Method, path: String, body: Value| {
+        let (http, token) = (app.http, &token);
+        async move {
+            let b = (!body.is_null()).then_some(body);
+            let extra = Extra {
+                body: b.as_ref(),
+                ..Extra::default()
+            };
+            http.call(method, &path, Some(token), extra).await
+        }
+    };
+    let branch = format!("{CHECKS_BRANCH}{}", now());
+    let at = format!("{base}/git/ref/heads/main");
+    let main = app.http.get(&at, &token).await?.body["object"]["sha"].clone();
+    let made = send(
+        Method::POST,
+        format!("{base}/git/refs"),
+        json!({ "ref": format!("refs/heads/{branch}"), "sha": main }),
+    )
+    .await?;
+    if made.status != 201 {
+        let why = format!("making the branch answered {}", made.status);
+        c.failed("graphql.PullChecks", WHAT, &why);
+        return Ok(());
+    }
+    // From here on the branch is there, so whatever happens it goes.
+    let ran = async {
+        let file = format!("{base}/contents/q/{branch}.txt");
+        let text = "MQo="; // "1\n"
+        let body = json!({ "message": "Run the checks", "content": text, "branch": branch });
+        let head = send(Method::PUT, file, body).await?.body["commit"]["sha"].clone();
+        let body = "Opened by beghu's contract check for its checks, and closed by it.";
+        let new =
+            json!({ "title": "[contract] checks", "head": branch, "base": "main", "body": body });
+        let pr = send(Method::POST, format!("{base}/pulls"), new).await?;
+        let number = pr.body["number"].as_i64();
+        let number = number.ok_or_else(|| format!("opening the PR answered {}", pr.status))?;
+        let mut finished = Err("its checks never finished".to_owned());
+        for _ in 0..60 {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            let vars =
+                json!({ "owner": owner, "name": name, "n0": number, "a0": null, "c0": head });
+            let a = app
+                .http
+                .graphql(&token, document("PullChecks"), vars)
+                .await?;
+            c.graphql("PullChecks", &a);
+            let pr = &a.body["data"]["repository"]["p0"];
+            let all = pr["statusCheckRollup"]["contexts"]["nodes"].as_array();
+            let over = |n: &Value| n["status"] == "COMPLETED" || n["state"] == "SUCCESS";
+            if pr["headRefOid"] == head && all.is_some_and(|all| all.iter().all(over)) {
+                finished = Ok(());
+                break;
+            }
+        }
+        let close = json!({ "state": "closed" });
+        send(Method::PATCH, format!("{base}/pulls/{number}"), close).await?;
+        finished
+    };
+    let ran: Result<(), String> = ran.await;
+    let at = format!("{base}/git/refs/heads/{branch}");
+    let gone = send(Method::DELETE, at, Value::Null).await?;
+    if gone.status != 204 {
+        let left = format!("the branch {branch} of {repo} is still there");
+        c.found.left_changed.push(left);
+    }
+    if let Err(why) = ran {
+        c.failed("graphql.PullChecks", WHAT, &why);
     }
     Ok(())
 }

@@ -275,10 +275,10 @@ measured = 1.22
 reason = "A PR's detail with its code (PR 191's: the mirror's answer, and the repo store's totals, list digest, busiest folders and last commits): its answer time, median of 10. Measured on CI, the slower of two runs."
 
 [gates."server.pr-detail.kb"]
-max = 1.1
-measured = 1.05
+max = 1.22
+measured = 1.16
 target = 14
-reason = "A PR's detail with its Brief (its totals, five busiest folders and last three commits, #260): its answer gzip as sent. The sections later slices add share the 14 KB (#245)."
+reason = "Recalibrated +5% for how its checks stand and how each of its last commits' went (#265), from 1.05. A PR's detail with its Brief (its totals, five busiest folders and last three commits, #260): its answer gzip as sent. The sections later slices add share the 14 KB (#245)."
 
 [gates."server.pr-detail.scan"]
 max = 0
@@ -300,6 +300,21 @@ reason = "Recalibrated +5% for each file's blob before the PR, which names its d
 max = 0
 measured = 0
 reason = "PR 191's file list: rows its statements stepped through with no index to seek on (x-beghu-scan-steps), the repo store's counted too: none."
+
+[gates."server.pr-checks.ms"]
+max = 0.9
+measured = 0.7
+reason = "PR 191's checks and how each of its 289 commits' went (#265), asked for as the Checks or the Commits tab opens: its answer time, median of 10. The slowest of four CI runs."
+
+[gates."server.pr-checks.kb"]
+max = 8.12
+measured = 7.73
+reason = "PR 191's checks and how each of its 289 commits' went: its answer gzip as sent, most of it the commits' SHAs, which nothing compresses."
+
+[gates."server.pr-checks.scan"]
+max = 0
+measured = 0
+reason = "PR 191's checks: rows its statements stepped through with no index to seek on (x-beghu-scan-steps), the repo store's counted too: none."
 
 [gates."server.file-diff.ms"]
 max = 32.7
@@ -418,10 +433,10 @@ reason = "What opening Files downloads (#263), gzip as served: the PR view's she
 # The timings are from CI: the slowest of its runs, +15% (#245).
 
 [gates."browser.pr-panel.kb"]
-max = 17.5
-measured = 16.7
+max = 19.7
+measured = 18.7
 target = 20
-reason = "Recalibrated +5% for what the panel loads ahead for Files, its rows' way there and the diffs' addresses (#263, web/src/pull/diffs.ts), from 14.28, and before that for the lines that say what's missing of a PR's code and who can change that, and how far it's behind (#262, web/src/pull/Missing.tsx), from 13.73. What a PR's panel adds to an issue's, gzip as served: src/Pull.tsx's chunk, its tabs in src/pull/ included, and later the merge controls (#245). The Analyse chunk and the key names, which the PR view loads too, are counted in browser.pr-view.kb."
+reason = "Recalibrated for how a PR's checks stand, on the Brief and on each commit (#265, web/src/pull/ChecksParts.tsx), from 17.5 (measured 16.7): the Checks and Commits tabs are a chunk of their own (web/src/pull/later.ts), loaded after the Brief, and aren't counted here. What the next slices add to a tab belongs there too. Before that, +5% for what the panel loads ahead for Files, its rows' way there and the diffs' addresses (#263, web/src/pull/diffs.ts), from 14.28, and before that for the lines that say what's missing of a PR's code and who can change that, and how far it's behind (#262, web/src/pull/Missing.tsx), from 13.73. What a PR's panel adds to an issue's, gzip as served: src/Pull.tsx's chunk, its tabs in src/pull/ included, and later the merge controls (#245). The Analyse chunk and the key names, which the PR view loads too, are counted in browser.pr-view.kb."
 
 [gates."browser.pr-brief.ms"]
 max = 41.1
@@ -710,10 +725,10 @@ reason = "Every block open at 3x: its area (11,033.5 x 9,545.2 px, 40 px wider s
 # ---- sync: what keeping PRs' code ready costs (perf/harness/src/sync.ts) ----
 
 [gates."sync.push.requests"]
-max = 4
-measured = 4
+max = 5
+measured = 5
 target = 6
-reason = "GitHub requests for a push to a typical PR (7 files, 2 commits): its files, its new commits' lines, and the mirror's two read-backs of the PR. Its commits and its code come over git, which costs no quota and isn't counted here. #245 allows 6: later slices' reads use the rest."
+reason = "GitHub requests for a push to a typical PR (7 files, 2 commits): its files, its new commits' lines, its checks at the new head (#265), and the mirror's two read-backs of the PR. Its commits and its code come over git, which costs no quota and isn't counted here. #245 allows 6: later slices' reads use the rest."
 
 [gates."sync.push.ready.ms"]
 max = 24.2
@@ -725,7 +740,7 @@ reason = "A push to a typical PR: from its webhook's arrival to the event that i
 max = 17
 measured = 15
 target = 17
-reason = "GitHub requests for a push to PR 191 (332 files, 289 commits): 12 pages of files, its new commit's lines, and the mirror's two read-backs of the PR. It was 17 while the commits took 3 pages of their own: they come over git since #262. #245 worked out 17."
+reason = "GitHub requests for a push to PR 191 (332 files, 289 commits): 12 pages of files, its new commit's lines, its checks at the new head (#265), and the mirror's two read-backs of the PR. It was 17 while the commits took 3 pages of their own: they come over git since #262. #245 worked out 17."
 
 [gates."sync.push-code.ms"]
 max = 485.3
@@ -779,10 +794,22 @@ target = 512
 reason = "beghu's memory at its most (Linux's VmHWM) while that file is read, above what it was just before. Measured on CI, the slowest of its runs."
 
 [gates."sync.select.requests"]
-max = 1
-measured = 1
+max = 2
+measured = 2
 target = 3
-reason = "GitHub requests for selecting a PR whose code is ready: the PR itself, to learn whether anything moved. #245 allows 3: later slices' reads use the rest."
+reason = "GitHub requests for selecting a PR whose code is ready: the PR itself, to learn whether anything moved, and its checks (#265). #245 allows 3: later slices' reads use the rest."
+
+[gates."sync.checks.requests"]
+max = 6
+measured = 6
+target = 6
+reason = "GitHub requests for a run of 30 jobs on a PR nobody looks at: 73 deliveries over 27 s, as GitHub's were recorded (docs/research/github-check-webhooks.md). Its checks are read at most every 5 s and once after the last, exact (#245, #265). A host that stretches the run past that gets a read more for every 5 s, which aren't counted and are in the evidence."
+
+[gates."sync.checks-three.requests"]
+max = 6
+measured = 6
+target = 6
+reason = "As sync.checks.requests, for three PRs' runs at once, one of them open: 219 deliveries. A repo's checks are read as often as one PR's, whoever looks, exact (#245, #265)."
 
 [gates."sync.disk.kb"]
 max = 50.3

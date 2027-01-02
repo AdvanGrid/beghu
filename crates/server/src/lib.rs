@@ -59,7 +59,7 @@ pub use installations::app_jwt;
 /// The GraphQL documents beghu sends GitHub, by operation name. The contract check
 /// (`crates/contract`) sends each to GitHub and to Fake GitHub and diffs the answers' shapes with
 /// Fake GitHub's recorded templates, so a query changed here is checked as it now is.
-pub const GRAPHQL_DOCUMENTS: [(&str, &str); 19] = [
+pub const GRAPHQL_DOCUMENTS: [(&str, &str); 21] = [
     ("ImportIssues", import::shapes::IMPORT_ISSUES),
     ("ImportRelationships", import::shapes::IMPORT_RELATIONSHIPS),
     ("ImportRelatesTo", import::shapes::IMPORT_RELATES_TO),
@@ -79,6 +79,8 @@ pub const GRAPHQL_DOCUMENTS: [(&str, &str); 19] = [
     ("BodyHistory", history::QUERY),
     ("CommitLines", repo_store::LINES_QUERY),
     ("BlobSizes", repo_store::SIZES_QUERY),
+    ("PullChecks", repo_store::CHECKS_QUERY),
+    ("SweepPullChecks", repo_store::CHECKS_SWEEP),
 ];
 
 use axum::Router;
@@ -86,7 +88,7 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use control_db::Control;
 use mirror_db::Mirrors;
 use std::future::IntoFuture as _;
@@ -610,6 +612,7 @@ pub fn router(app: App) -> Router {
         .route("/ops", post(ops::post))
         .route("/resync", post(reconcile::resync))
         .route("/prefs", patch(prefs::patch))
+        .route("/open", put(repo_store::open))
         .route(
             "/{owner}/{repo}/pulls/{number}/runs",
             post(analyses::runs::start_button),
@@ -637,6 +640,10 @@ pub fn router(app: App) -> Router {
         .route(
             "/{owner}/{repo}/pulls/{number}/commits/{digest}",
             get(repo_store::commits),
+        )
+        .route(
+            "/{owner}/{repo}/pulls/{number}/checks",
+            get(repo_store::checks),
         )
         .route(
             "/{owner}/{repo}/pulls/{number}/diffs/{old}/{new}/{version}",

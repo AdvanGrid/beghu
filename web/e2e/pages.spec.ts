@@ -12,6 +12,8 @@ import { test } from "./test";
 /** The state PRs (`./dev-ctl fake prs`): 332 files in 289 commits; and 7 files. */
 const LARGE = "/AdvanGrid/beghu/pull/9101";
 const TYPICAL = "/AdvanGrid/beghu/pull/9102";
+/** A matrix of 30 checks, one failed. */
+const THIRTY_JOBS = "/AdvanGrid/beghu/pull/9117";
 /** A PR whose description has a line of code wider than a phone. */
 const CODE = "/acme/infra/pull/28";
 /** The PR with an analysis. */
@@ -227,7 +229,7 @@ test.describe("a PR's tabs", () => {
     await tab(page, "checks").click();
     await showsTab(page, "checks");
     expect((await by(page, "pull-tabs").boundingBox())!.y).toBe(bar.y + bar.height);
-    await expect(by(page, "checks-elsewhere")).toBeInViewport({ ratio: 1 });
+    await expect(by(page, "checks-head")).toBeInViewport({ ratio: 1 });
   });
 
   test("fit the window, however wide a line of code or a count is", async ({ page }) => {
@@ -240,6 +242,18 @@ test.describe("a PR's tabs", () => {
         expect(await detail(page).evaluate((el) => el.scrollWidth - el.clientWidth), `${path}, ${t}`).toBe(0);
       }
     }
+  });
+
+  test("the checks take a thumb: each a row 44 px tall, its failures beside a commit, and no run count there", async ({ page }) => {
+    await openPr(page, THIRTY_JOBS);
+    await expect(by(page, "checks-head")).toContainText("30 checks");
+    await expect(by(page, "last-commit").first().locator('[data-perf="commit-checks"]')).toContainText("1 failed");
+    await expect(by(page, "last-commit").first().getByText("30/30 run")).toBeHidden();
+    await tab(page, "checks").click();
+    const row = by(page, "check-list").getByRole("link").first();
+    await expect(row).toContainText("Matrix / test (17)");
+    expect((await row.boundingBox())!.height).toBe(44);
+    expect(await detail(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   });
 
   test("a swipe past a third of the width opens the next, which follows the finger beside it; the last gives a little", async ({ page }) => {
@@ -325,6 +339,30 @@ test.describe("a PR's tabs", () => {
     await showsTab(page, "checks");
   });
 
+  test("a swipe from what its tab had while it loaded ends as any, though that's gone by then", async ({ page }) => {
+    let answer!: () => void;
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route("**/pulls/9117/checks", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(THIRTY_JOBS);
+    await expect(tab(page, "brief")).toBeVisible();
+    await tab(page, "checks").click();
+    await expect(by(page, "tab-loading")).toHaveCount(1);
+    // The finger comes down in the empty tab, on what the list takes the place of.
+    const at = (await by(page, "tab-loading").boundingBox())!;
+    await by(page, "tab-loading").evaluate((el) => ((el as HTMLElement).style.height = "200px"));
+    const finger = await press(page, { x: 330, y: at.y + 50 });
+    answer();
+    await expect(by(page, "check-list")).toBeVisible();
+    await finger.move({ x: 100, y: at.y + 50 });
+    await expect(by(page, "pull-beside")).toHaveAttribute("data-tab", "commits");
+    finger.rest(400);
+    await finger.lift();
+    await showsTab(page, "commits");
+  });
+
   test("a swipe keeps each tab's place once the title has scrolled away", async ({ page }) => {
     await openPr(page, LARGE, "commits");
     await expect(by(page, "commit").first()).toBeVisible();
@@ -332,7 +370,7 @@ test.describe("a PR's tabs", () => {
     await expect(by(page, "commit").first()).not.toBeInViewport();
     await swipe(page, { x: 60, y: 400 }, { x: 260, y: 400 }, { rest: 400 });
     await showsTab(page, "checks");
-    await expect(by(page, "checks-elsewhere")).toBeInViewport({ ratio: 1 });
+    await expect(by(page, "checks-head")).toBeInViewport({ ratio: 1 });
     const finger = await press(page, { x: 330, y: 400 });
     await finger.move({ x: 100, y: 400 });
     // It's drawn where it was left, before it's opened.

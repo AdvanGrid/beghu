@@ -5,6 +5,7 @@
 // PR's new facts are ready, and its new first screen, the memory it takes above idle, the disk each
 // PR takes, and what 20 other users wait meanwhile. And what a reader waits for a file's diff that
 // beghu hasn't read (#263): an ordinary file's, and one of 17.6 MB, with the memory that takes.
+// What a PR's checks cost (#265): the requests made for a run of 30 jobs, whose webhooks come over 27 s.
 // And what colouring code costs (#264): until a push's first screen has its colours, the memory one
 // file at the size limit takes and what a dozen made to fill it do, what the 20 wait while PR 191's files are coloured, and a MB's time.
 import { spawnSync } from "node:child_process";
@@ -17,7 +18,7 @@ import { control, ROOT, STATE_PRS, type Stack } from "./stack.ts";
 import { median, sleep } from "./stats.ts";
 import type { Probe, Sample } from "./suite.ts";
 
-const { repo: REPO, large: LARGE, typical: TYPICAL, huge: HUGE, sizes: SIZES, slow: SLOW, manySlow: MANY_SLOW } = STATE_PRS;
+const { repo: REPO, large: LARGE, typical: TYPICAL, huge: HUGE, sizes: SIZES, slow: SLOW, manySlow: MANY_SLOW, noChecks: NO_CHECKS } = STATE_PRS;
 
 /** What each of Fake GitHub's git requests takes while a push's first screen, or a file, is timed: GitHub's time (#245). */
 const GIT_MS = 200;
@@ -37,6 +38,15 @@ const NOT_FOR_A_PR = [
   // The App's own reads of what it's granted.
   /^GET \/app(\/|$)/,
 ];
+
+/** The deliveries of a run of 30 jobs, as one on GitHub was recorded (docs/research/github-check-webhooks.md), a job's own events apart. */
+const RUN = 73;
+
+/** What beghu may read a repo's checks for deliveries that came over `s` seconds: once every 5, and once after the last (#245). */
+const readsOver = (s: number) => Math.floor(s / 5) + 1;
+
+/** And for a run, which takes 27 s. */
+const RUN_READS = readsOver(27);
 
 /** Git's own: they cost no quota, so they aren't among GitHub's requests. */
 const GIT = /^GIT /;
@@ -148,7 +158,9 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
   type Part = "head" | "code";
   type Changed = { path: string; text: string };
   const ready: { number: number; parts: string[]; at: number }[] = [];
+  let tab = "";
   await s.stream(abort.signal, (event, data, at) => {
+    if (event === "reset") tab = (JSON.parse(data) as { tab: string }).tab;
     if (event === "pull") ready.push({ ...(JSON.parse(data) as { number: number; parts: string[] }), at });
   });
 
@@ -190,6 +202,37 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
   const select = async (number: number): Promise<void> => {
     const a = await s.post(`/api/${REPO}/pulls/${number}/select`, {});
     if (a.status !== 204) throw new Error(`selecting: ${a.status} ${a.body.toString().slice(0, 200)}`);
+  };
+
+  /** Says which PR the tab whose stream this is has open, as the browser does. */
+  const shows = async (number: number | null): Promise<void> => {
+    const [owner, repo] = REPO.split("/");
+    const a = await s.put("/api/open", { tab, pull: number === null ? null : { owner, repo, number } });
+    if (a.status !== 204) throw new Error(`saying what's open: ${a.status} ${a.body.toString().slice(0, 200)}`);
+  };
+
+  /**
+   * What a run of 30 jobs on each of `numbers`, all at once, asks of GitHub. A busy host can stretch
+   * the run past its 27 s, and every 5 s more is another read: those aren't counted, and the evidence
+   * says so. No more than that is let off.
+   */
+  const runs = async (gate: string, numbers: number[]): Promise<Sample> => {
+    await quiet(stack);
+    const [before, heard, all] = [await calls(stack), stack.deliveries.length, RUN * numbers.length];
+    const mine = () => stack.deliveries.slice(heard).filter((d) => ["check_run", "check_suite", "status"].includes(d.event));
+    await Promise.all(numbers.map((number) => control(stack, "POST", "/checks/run", { repo: REPO, number, jobs: 30 })));
+    for (const until = Date.now() + 90_000; mine().length < all; await sleep(100)) {
+      if (Date.now() > until) throw new Error(`only ${mine().length} of the runs' ${all} deliveries came`);
+    }
+    const over = (mine().at(-1)!.at - mine()[0]!.at) / 1000;
+    // The last read comes 5 s after the last of them.
+    await sleep(7000);
+    const { n, each } = await askedSince(stack, before);
+    const allowed = Math.max(RUN_READS, readsOver(over));
+    const stretched = Math.max(0, Math.min(n, allowed) - RUN_READS);
+    const why = `${all} deliveries over ${over.toFixed(1)} s, which allows ${allowed} reads: ${n} made${stretched ? `, ${stretched} of them not counted, as the run took longer than 27 s` : ""}`;
+    console.log(`${gate}: ${why}`);
+    return { values: { [gate]: n - stretched }, evidence: { [gate]: [why, ...each] } };
   };
 
   /** Fake GitHub's git as slow as GitHub's while `measure` runs. */
@@ -294,6 +337,8 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
         return { values: { "sync.select.requests": n }, evidence: { "sync.select.requests": each } };
       },
     },
+    // At GitHub's pace, so it takes half a minute: once. Nobody has the PR open.
+    inFirstRound("sync.checks", ["sync.checks.requests"], () => runs("sync.checks.requests", [NO_CHECKS])),
     inFirstRound("sync.disk", ["sync.disk.kb", "sync.disk-large.kb"], async () => {
       // Selecting a PR has all of its files kept, not its first screen's alone.
       for (const number of [TYPICAL, LARGE]) {
@@ -309,6 +354,15 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
     inFirstRound("sync.memory", ["sync.memory.mb"], async () => {
       await push(LARGE);
       return { values: { "sync.memory.mb": resident(stack, "VmHWM") - idle } };
+    }),
+    // And three PRs' at once, one of them open: the repo's reads are as many. After `sync.disk`, as
+    // another PR's selection lets go of what's kept of the one selected before.
+    inFirstRound("sync.checks-three", ["sync.checks-three.requests"], async () => {
+      await select(NO_CHECKS);
+      await shows(NO_CHECKS);
+      const sample = await runs("sync.checks-three.requests", [NO_CHECKS, SLOW, MANY_SLOW]);
+      await shows(null);
+      return sample;
     }),
     // Last: its peak would be the other's.
     inFirstRound("sync.file-huge", ["sync.file-huge.ms", "sync.file-huge.git", "sync.file-huge.mb"], async () => {

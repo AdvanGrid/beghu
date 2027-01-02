@@ -3,11 +3,12 @@
 //! - `ids` (`{"ids":[…]}`): one per mirror transaction that changed what the account sees.
 //! - `defs` (`{}`): a repo's labels or milestones changed while no item carrying them did: what
 //!   offers them (the filter bar, the detail's pickers) reads again; rows needn't.
-//! - `reset` (`{"build":…}`): refetch everything shown. Every stream opens with one, so a change
+//! - `reset` (`{"build":…,"tab":…}`): refetch everything shown. Every stream opens with one, so a change
 //!   that landed between the tab's data response and the stream opening is never missed; a
 //!   stream that falls more than [`BUFFER`] events behind gets one in place of what it missed. It
 //!   names the server's build, as `X-Beghu-Build` does (which an `EventSource` can't read): a tab
-//!   whose stream reconnects to a new build after a deploy hears so at once.
+//!   whose stream reconnects to a new build after a deploy hears so at once. `tab` is the
+//!   stream's own name, by which the tab says what PR it shows (below).
 //! - `status` (`{"import":…,"sync":…}`): what the status slot shows, whenever it changes: the
 //!   import's phase and progress, `null` once it's done; and the sync state ("sync degraded ·
 //!   Resync", "resyncing…"), `null` while sync is healthy. Every `reset` is followed by the
@@ -42,6 +43,12 @@
 //! - An open stream is its account's use: it moves `last_active_at` hourly, so an account with a
 //!   tab open never goes dormant (accounts.rs).
 //!
+//! **Which PRs are open** ([`Hub::open_pulls`]): those a tab shows now, in the panel, on a page or
+//! in the PR view. A tab says so with `PUT /api/open` as that changes, in the name its stream gave
+//! it, and with nothing while it's in the background. It's forgotten as the stream ends, and every
+//! stream opens with a `reset`, on which the tab says it again: so after a reconnect or a restart
+//! beghu knows within a second or two, and it never takes a PR someone once looked at for an open one.
+//!
 //! Each account has one broadcast channel, created with its first stream and dropped with its
 //! last, so a mirror write fans out to that account's streams and no one else's. Each browser
 //! session has one too, for `switched`; a sign-in, which gives the session a new id, moves the
@@ -57,7 +64,7 @@ use axum::http::{HeaderMap, HeaderValue};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
@@ -106,7 +113,7 @@ pub struct StreamPull {
     pub repo: String,
     pub number: i64,
     /// What changed: `head` (the totals and the file list), `commits`, `code` (its first
-    /// screen is stored, or how far behind its base branch it is changed).
+    /// screen is stored, or how far behind its base branch it is changed), `checks`.
     pub parts: Vec<String>,
 }
 
@@ -121,6 +128,10 @@ pub struct StreamFetch {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub path: Option<String>,
+    /// Whether it's the read of its checks, which nothing else of the PR waits for.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub checks: bool,
     /// The attempt that comes next, from 2; the last one, once it failed too.
     pub attempt: u32,
     /// How many attempts there are.
@@ -181,11 +192,14 @@ pub struct StreamStatus {
 pub struct StreamReset {
     /// The build the server runs (`X-Beghu-Build`).
     pub build: String,
+    /// The stream's name, for `PUT /api/open`.
+    pub tab: String,
 }
 
-fn reset_event(app: &App) -> Event {
+fn reset_event(app: &App, tab: &str) -> Event {
     let reset = StreamReset {
         build: app.cfg().build_id.clone(),
+        tab: tab.to_owned(),
     };
     Event::default()
         .event("reset")
@@ -235,6 +249,14 @@ pub struct Hub {
     accounts: Mutex<HashMap<i64, broadcast::Sender<Push>>>,
     /// By the session id's hash.
     sessions: Mutex<HashMap<Vec<u8>, SessionChannel>>,
+    /// The tabs with a stream, by its name.
+    tabs: Mutex<HashMap<String, Tab>>,
+}
+
+struct Tab {
+    account: i64,
+    /// The PR it shows: its repo's id, and its number.
+    open: Option<(i64, i64)>,
 }
 
 impl Hub {
@@ -255,13 +277,41 @@ impl Hub {
                 .clone();
             (channel.subscribe(), channel)
         };
+        // Random, so that no tab of an earlier server's has it.
+        let tab = crate::crypto::random_token(16);
+        let none = Tab {
+            account,
+            open: None,
+        };
+        self.tabs().insert(tab.clone(), none);
         Subscription {
+            tab,
             rx: Some(rx),
             session_rx: Some(session_rx),
             session: channel,
             hub: self.clone(),
             account,
         }
+    }
+
+    fn tabs(&self) -> std::sync::MutexGuard<'_, HashMap<String, Tab>> {
+        self.tabs.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The tab `tab` of `account` shows this PR now, or none; whether it has a stream here.
+    pub fn opened(&self, account: i64, tab: &str, pr: Option<(i64, i64)>) -> bool {
+        match self.tabs().get_mut(tab).filter(|t| t.account == account) {
+            Some(t) => {
+                t.open = pr;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The PRs (a repo's id and a number) some tab shows now, each once.
+    pub fn open_pulls(&self) -> HashSet<(i64, i64)> {
+        self.tabs().values().filter_map(|t| t.open).collect()
     }
 
     /// Whether `account` has a stream open.
@@ -311,6 +361,8 @@ impl Hub {
 /// One stream's place in its account's channel and its browser session's. Dropping the last
 /// one of either drops that channel.
 pub struct Subscription {
+    /// The stream's name.
+    tab: String,
     /// Always `Some` until the drop takes it.
     rx: Option<broadcast::Receiver<Push>>,
     /// Always `Some` until the drop takes it.
@@ -343,6 +395,7 @@ impl Subscription {
 
 impl Drop for Subscription {
     fn drop(&mut self) {
+        self.hub.tabs().remove(&self.tab);
         {
             let mut all = self.hub.accounts.lock().unwrap_or_else(|e| e.into_inner());
             // Dropped under the lock, so two streams closing at once can't each count the other.
@@ -494,7 +547,10 @@ pub async fn stream(
             let imports = imports.clone();
             async move {
                 let (ev, next) = match step {
-                    Step::Reset => (reset_event(&imports), Step::Status { opening: true }),
+                    Step::Reset => (
+                        reset_event(&imports, &sub.tab),
+                        Step::Status { opening: true },
+                    ),
                     Step::Status { opening } => (
                         status_event(&imports, account, None).await,
                         fetches(imports.repo_store().failing_for(account), opening),
@@ -526,9 +582,10 @@ pub async fn stream(
                             Some(Push::Sync) => {
                                 (status_event(&imports, account, None).await, Step::Live)
                             }
-                            Some(Push::Reset) => {
-                                (reset_event(&imports), Step::Status { opening: false })
-                            }
+                            Some(Push::Reset) => (
+                                reset_event(&imports, &sub.tab),
+                                Step::Status { opening: false },
+                            ),
                             // The tab's own account signed in again, or became active again:
                             // nothing changed for it.
                             Some(Push::Switched(sw))
