@@ -39,7 +39,6 @@ import { createEffect, createMemo, createSignal, flush, onCleanup, onSettled, un
 import { mergeRefs, readAt, stamp, type Comment, type IssueDetail } from "./api";
 import { createCueTimer, createHidden, EASE, TINT_MS, type BodyMarks, type Span } from "./cue";
 import type { CheckCounts } from "./bindings/CheckCounts";
-import { totalOf } from "./pull/checks";
 import { createIntent } from "./held";
 import type { Md } from "./md/ast";
 import { overlay, type ShownComment, type ShownDetail } from "./overlay";
@@ -106,7 +105,7 @@ const ends = (xs: readonly { owner: string; repo: string; number: number }[]) =>
 const sorted = (xs: readonly string[]) => [...xs].sort().join(" ");
 
 /** What a PR's counts of its checks draw: nothing until they're read, a line, or a line and a bar. */
-const briefly = (n: CheckCounts | undefined) => (n ? (totalOf(n) > 0 ? "some" : "none") : "");
+const briefly = (n: CheckCounts | undefined) => (n ? (Object.values(n).some((k) => k > 0) ? "some" : "none") : "");
 
 /** A unit: what decides whether it moves layout, when it's empty, its line's label, and how it's held. */
 type UnitDef = {

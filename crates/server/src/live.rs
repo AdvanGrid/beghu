@@ -121,6 +121,10 @@ pub struct StreamFetch {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub path: Option<String>,
+    /// Whether it's the read of its checks, which nothing else of the PR waits for.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub checks: bool,
     /// The attempt that comes next, from 2; the last one, once it failed too.
     pub attempt: u32,
     /// How many attempts there are.

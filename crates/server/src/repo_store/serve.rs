@@ -498,7 +498,8 @@ pub async fn select(
     let store = app.repo_store();
     store.note_selected(s.account, (id, number));
     // It's being retried already: they hear of the wait it's in.
-    if let Some(f) = store.failing(id, number).filter(|f| f.wait.is_some()) {
+    let failing = store.failing(id, number);
+    for f in failing.into_iter().filter(|f| f.wait.is_some()) {
         app.hub().publish(s.account, Push::Fetch(f));
     }
     // Kept in the store by a job: a repo whose writer is busy holds nobody up.

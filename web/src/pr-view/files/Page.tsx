@@ -587,7 +587,7 @@ function Whole(props: { run: () => void }) {
 /** What the pane waits for, once it has waited a while. */
 function Waits(props: { at: At; path: string }) {
   const waiting = createWaiting(
-    () => fetchOf(props.at, props.path) ?? fetchOf(props.at),
+    () => fetchOf(props.at, { path: props.path }) ?? fetchOf(props.at),
     () => "Loading from GitHub…",
     "send this file",
   );

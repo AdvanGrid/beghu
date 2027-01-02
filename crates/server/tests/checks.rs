@@ -650,6 +650,8 @@ async fn a_failed_read_is_made_again_and_says_so() {
     select(&s, &b, &pr).await;
     let ev = told(&mut tab, "fetch", &pr).await;
     assert_eq!(ev["attempt"], 2, "{ev}");
+    // Apart from what the PR's files wait for.
+    assert_eq!(ev["checks"], true, "{ev}");
     until(WAIT, "the second attempt", || async {
         (reads(&s).await > asked).then_some(())
     })

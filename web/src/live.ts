@@ -212,7 +212,7 @@ export function connectLive(): () => void {
     });
     es.addEventListener("pull", (e) => {
       const p = JSON.parse((e as MessageEvent<string>).data) as StreamPull;
-      forgetFetch(p.repo, p.number);
+      forgetFetch(p.repo, p.number, p.parts);
       forgetPull(p.repo, p.number);
       for (const fn of [...pullListeners]) fn(p);
     });

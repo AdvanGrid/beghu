@@ -327,6 +327,7 @@ async fn attempts(app: &App, t: Target, file: (Pair, Langs), path: String) -> Ca
             repo: format!("{}/{}", t.owner, t.name),
             number: t.number,
             path: Some(path.clone()),
+            checks: false,
             attempt,
             of,
             wait: wait.map(|w| w.as_secs_f64().ceil() as u64),

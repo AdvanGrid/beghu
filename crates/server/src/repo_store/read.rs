@@ -203,6 +203,7 @@ pub(super) fn tell_failed(
         repo: format!("{}/{}", t.owner, t.name),
         number: t.number,
         path: None,
+        checks: matches!(from, Source::Checks),
         attempt,
         of,
         wait: wait.map(|w| w.as_secs_f64().ceil() as u64),
@@ -820,7 +821,8 @@ pub(super) fn tell(app: &App, t: &Target, parts: &[&'static str]) {
         // A tab forgets a failing read as its PR changes. One beghu gave up on is still that: its
         // tabs would wait for what nothing brings.
         let s = app.repo_store();
-        if let Some(f) = s.failing(key.0, key.1).filter(|f| f.wait.is_none()) {
+        let failing = s.failing(key.0, key.1);
+        for f in failing.into_iter().filter(|f| f.wait.is_none()) {
             for account in s.selecting(key.0, key.1) {
                 app.hub().publish(account, Push::Fetch(f.clone()));
             }

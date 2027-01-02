@@ -274,16 +274,16 @@ impl RepoStore {
         let selected = self.selected.lock().unwrap_or_else(|e| e.into_inner());
         let failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
         let prs = selected.by_account.get(&account).into_iter().flatten();
-        prs.filter_map(|s| failing_of(&failing, s.pr)).collect()
+        prs.flat_map(|s| failing_of(&failing, s.pr)).collect()
     }
 
-    /// The PR's failing read, if GitHub is failing one.
-    fn failing(&self, repo: i64, number: i64) -> Option<StreamFetch> {
+    /// The PR's failing reads: of what it changes, and of its checks.
+    fn failing(&self, repo: i64, number: i64) -> Vec<StreamFetch> {
         let failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
         failing_of(&failing, (repo, number))
     }
 
-    /// The same of what its totals, files, commits and code come from.
+    /// The one that what its totals, files, commits and code come from waits for.
     fn failing_lists(&self, repo: i64, number: i64) -> Option<StreamFetch> {
         let failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
         let of = |from| failing.get(&(repo, number, from));
@@ -316,14 +316,15 @@ impl RepoStore {
     }
 }
 
-/// What GitHub is failing of `pr`: its own read first, which the others wait for, and its checks last.
+/// What GitHub is failing of `pr`: its own read, or the code's, which waits for it; and its checks.
 fn failing_of(
     failing: &HashMap<(i64, i64, Source), Failing>,
     (repo, number): (i64, i64),
-) -> Option<StreamFetch> {
+) -> Vec<StreamFetch> {
     let of = |from| failing.get(&(repo, number, from));
-    let first = of(Source::Api).or(of(Source::Git));
-    first.or(of(Source::Checks)).map(Failing::event)
+    let code = of(Source::Api).or(of(Source::Git));
+    let both = code.into_iter().chain(of(Source::Checks));
+    both.map(Failing::event).collect()
 }
 
 /// The jobs: what a repo's store is missing is found at startup, for a store made empty, and

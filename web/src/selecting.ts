@@ -12,8 +12,8 @@
 // `pullTab` is the tab a PR's panel shows, kept from PR to PR for the page's life.
 //
 // `fetchOf` is what beghu last said of a selected PR's read that GitHub is failing (a `fetch`
-// event, live.ts), until the PR's facts arrive (`pull`). A read beghu gave up on is said again
-// right after those.
+// event, live.ts), until the PR's facts arrive (`pull`). Its checks' read is told apart, as nothing
+// else waits for it. A read beghu gave up on is said again right after those.
 import { createSignal, untrack } from "solid-js";
 import { accountHeaders } from "./account";
 import { atOfPath, atString, type At } from "./at";
@@ -37,18 +37,21 @@ export type Fetching = {
 
 const [fetching, setFetching] = createSignal<ReadonlyMap<string, Fetching>>(new Map());
 
-/** A PR, or a file of it. */
-const keyOf = (repo: string, number: number, path?: string) => `${repo}/${number}`.toLowerCase() + (path === undefined ? "" : `:${path}`);
+/** What of a PR is being read: a file, or its checks. */
+type Part = { path: string } | "checks";
 
-/** The failing read of the PR at `a`, or of one file of it, if beghu says there's one. */
-export function fetchOf(a: At, path?: string): Fetching | undefined {
-  return fetching().get(keyOf(`${a.owner}/${a.repo}`, a.number, path));
+/** A PR, or a part of it. */
+const keyOf = (repo: string, number: number, part?: Part) => `${repo}/${number}`.toLowerCase() + (part === undefined ? "" : part === "checks" ? "?checks" : `:${part.path}`);
+
+/** The failing read of the PR at `a`, or of a part of it, if beghu says there's one. */
+export function fetchOf(a: At, part?: Part): Fetching | undefined {
+  return fetching().get(keyOf(`${a.owner}/${a.repo}`, a.number, part));
 }
 
 /** A `fetch` event. */
 export function noteFetch(f: StreamFetch): void {
   const next = new Map(untrack(fetching));
-  next.set(keyOf(f.repo, f.number, f.path), {
+  next.set(keyOf(f.repo, f.number, f.checks ? "checks" : f.path === undefined ? undefined : { path: f.path }), {
     attempt: f.attempt,
     of: f.of,
     wait: f.wait ?? 0,
@@ -60,17 +63,24 @@ export function noteFetch(f: StreamFetch): void {
 /** The file arrived, or failed: nothing of it is retried now. */
 export function forgetFileFetch(a: At, path: string): void {
   const next = new Map(untrack(fetching));
-  if (next.delete(keyOf(`${a.owner}/${a.repo}`, a.number, path))) setFetching(next);
+  if (next.delete(keyOf(`${a.owner}/${a.repo}`, a.number, { path }))) setFetching(next);
 }
 
-/** The PR's facts arrived, or (with no PR named) the stream missed whatever came. */
-export function forgetFetch(repo?: string, number?: number): void {
+/**
+ * `parts` of the PR arrived (all of them if none is named), or, with no PR named, the stream missed
+ * whatever came.
+ */
+export function forgetFetch(repo?: string, number?: number, parts?: readonly string[]): void {
   if (repo === undefined || number === undefined) {
     setFetching(new Map());
     return;
   }
   const next = new Map(untrack(fetching));
-  if (next.delete(keyOf(repo, number))) setFetching(next);
+  // Its checks come on their own, and say nothing of the rest.
+  const code = parts === undefined || parts.some((p) => p !== "checks");
+  const checks = parts === undefined || parts.includes("checks");
+  const went = [code && next.delete(keyOf(repo, number)), checks && next.delete(keyOf(repo, number, "checks"))];
+  if (went.includes(true)) setFetching(next);
 }
 
 /** The tabs of a PR's panel, in order: a digit's key is the nth (keys.ts). */

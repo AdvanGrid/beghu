@@ -20,7 +20,7 @@ const ROW_H = 44;
 export function Checks(props: { d: Pull; scroller: HTMLElement; intent: DetailIntent }) {
   const checks = createChecks(untrack(() => props.d));
   const waiting = createWaiting(
-    () => fetchOf(props.d),
+    () => fetchOf(props.d, "checks") ?? fetchOf(props.d),
     () => "Reading the checks from GitHub…",
     "answer",
   );
