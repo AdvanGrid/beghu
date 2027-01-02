@@ -337,12 +337,12 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
       },
     },
     // At GitHub's pace, so each takes half a minute: once. One PR that nobody has open, and three at
-    // once, one of them open: the repo's reads are as many.
+    // once, one of them open: the repo's reads are as many. None is TYPICAL, whose disk `sync.disk` has.
     inFirstRound("sync.checks", ["sync.checks.requests"], () => runs("sync.checks.requests", [NO_CHECKS])),
     inFirstRound("sync.checks-three", ["sync.checks-three.requests"], async () => {
-      await select(TYPICAL);
-      await shows(TYPICAL);
-      const sample = await runs("sync.checks-three.requests", [TYPICAL, SLOW, MANY_SLOW]);
+      await select(NO_CHECKS);
+      await shows(NO_CHECKS);
+      const sample = await runs("sync.checks-three.requests", [NO_CHECKS, SLOW, MANY_SLOW]);
       await shows(null);
       return sample;
     }),

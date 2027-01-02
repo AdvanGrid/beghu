@@ -302,9 +302,9 @@ measured = 0
 reason = "PR 191's file list: rows its statements stepped through with no index to seek on (x-beghu-scan-steps), the repo store's counted too: none."
 
 [gates."server.pr-checks.ms"]
-max = 4.8
-measured = 4.14
-reason = "PR 191's checks and how each of its 289 commits' went (#265), asked for as the Checks or the Commits tab opens: its answer time, median of 10. To be calibrated from CI: measured on a busy host, where server.pr-detail.ms was four times CI's."
+max = 0.9
+measured = 0.7
+reason = "PR 191's checks and how each of its 289 commits' went (#265), asked for as the Checks or the Commits tab opens: its answer time, median of 10. The slowest of four CI runs."
 
 [gates."server.pr-checks.kb"]
 max = 8.12
@@ -433,10 +433,10 @@ reason = "What opening Files downloads (#263), gzip as served: the PR view's she
 # The timings are from CI: the slowest of its runs, +15% (#245).
 
 [gates."browser.pr-panel.kb"]
-max = 20
-measured = 19.12
+max = 19.7
+measured = 18.7
 target = 20
-reason = "Recalibrated to its target for how a PR's checks stand, on the Brief, the Commits and the tab's own line (#265, web/src/pull/ChecksParts.tsx), from 16.7: the Checks tab itself is a chunk of its own (2.4 KB), loaded after the Brief, and isn't counted here. What the next slices add to a tab has to be one too. Before that, +5% for what the panel loads ahead for Files, its rows' way there and the diffs' addresses (#263, web/src/pull/diffs.ts), from 14.28, and before that for the lines that say what's missing of a PR's code and who can change that, and how far it's behind (#262, web/src/pull/Missing.tsx), from 13.73. What a PR's panel adds to an issue's, gzip as served: src/Pull.tsx's chunk, its tabs in src/pull/ included, and later the merge controls (#245). The Analyse chunk and the key names, which the PR view loads too, are counted in browser.pr-view.kb."
+reason = "Recalibrated for how a PR's checks stand, on the Brief and on each commit (#265, web/src/pull/ChecksParts.tsx), from 17.5 (measured 16.7): the Checks and Commits tabs are a chunk of their own (web/src/pull/later.ts), loaded after the Brief, and aren't counted here. What the next slices add to a tab belongs there too. Before that, +5% for what the panel loads ahead for Files, its rows' way there and the diffs' addresses (#263, web/src/pull/diffs.ts), from 14.28, and before that for the lines that say what's missing of a PR's code and who can change that, and how far it's behind (#262, web/src/pull/Missing.tsx), from 13.73. What a PR's panel adds to an issue's, gzip as served: src/Pull.tsx's chunk, its tabs in src/pull/ included, and later the merge controls (#245). The Analyse chunk and the key names, which the PR view loads too, are counted in browser.pr-view.kb."
 
 [gates."browser.pr-brief.ms"]
 max = 41.1
