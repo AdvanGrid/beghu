@@ -72,8 +72,14 @@ impl Checks {
         self.held.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(crate) fn clear(&self) {
+    /// What was held goes on.
+    pub(crate) fn release(&self) {
         *self.held() = None;
+    }
+
+    /// As it started.
+    pub(crate) fn reset(&self) {
+        self.release();
         self.auto.store(self.by_default, Relaxed);
     }
 }

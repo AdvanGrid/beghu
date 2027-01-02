@@ -108,7 +108,7 @@
 //! - `POST /checks/run {repo, number, jobs?, over?}`: runs the PR's checks again, or a new run of
 //!   `jobs` jobs, which goes by itself over `over` seconds (27).
 //! - `PUT /checks {hold?, auto?}`: with `hold`, no check moves by itself until it's `false` again;
-//!   `auto` says whether a push starts a run (`--checks auto`).
+//!   `auto` says whether a push starts a run (`--checks auto`), until a reset.
 //! - `POST /reset`: back to the pristine fixture: no sign-ins, no faults, default lifetimes, the
 //!   real clock, no deliveries logged.
 
@@ -423,7 +423,7 @@ async fn clear(State(fake): State<Fake>, body: axum::body::Bytes) -> Response {
             fake.state().faults.clear();
             fake.state().webhooks.clear();
             fake.state().git.clear();
-            fake.state().checks.clear();
+            fake.state().checks.release();
         }
     }
     ok()
@@ -646,7 +646,7 @@ async fn reset(State(fake): State<Fake>) -> Response {
             fake.state().faults.clear();
             fake.state().webhooks.clear();
             fake.state().git.clear();
-            fake.state().checks.clear();
+            fake.state().checks.reset();
             fake.state().webhooks.clear_log();
             fake.state().refreshes.clear();
             fake.state().graphql.clear();
