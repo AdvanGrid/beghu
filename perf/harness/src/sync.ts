@@ -347,7 +347,7 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
         const files = pieces.flatMap(([ext, piece]) => Array.from({ length: many }, (_, k) => ({ path: `zz-hungry/${k}.${ext}`, text: piece.repeat(bytes / piece.length - k) })));
         return { number, files };
       };
-      const pushes = [hungry(MANY_SLOW, 4 << 20, 3, [["lua", ";"], ["rs", ";"]]), hungry(SLOW, 256 << 10, 18, [["py", "/*"], ["cpp", "[a]("]])];
+      const pushes = [hungry(MANY_SLOW, 4 << 20, 3, [["lua", ";"], ["rs", ";"]]), hungry(SLOW, 128 << 10, 18, [["py", "/*"], ["html", "<a>"]])];
       const asked: string[] = [];
       for (const { number, files } of pushes) {
         await push(number, "head", files);
