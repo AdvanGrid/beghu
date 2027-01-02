@@ -1,5 +1,6 @@
 // The Brief, a PR panel's first tab: the size of it (over the tab, Tabs.tsx), what it says of
-// itself, where its changes are and its last commits. All of it comes with the detail.
+// itself, where its changes are, how its checks stand and its last commits. All of it comes with the
+// detail.
 import * as stylex from "@stylexjs/stylex";
 import { createSignal, For, onSettled, Show, type Element } from "solid-js";
 import { Avatar } from "../bits";
@@ -8,6 +9,8 @@ import type { Unit } from "../HeldDetail";
 import { ago, fullDate } from "../time";
 import { pages } from "../pages";
 import { colors, media } from "../tokens.stylex";
+import { ChecksBar, ChecksHead, ChecksMissing, CommitChecksParts } from "./ChecksParts";
+import { totalOf } from "./checks";
 import { CommitLines, FolderParts, folderName, many, onGitHub, row, type Pull } from "./parts";
 
 /** How many lines of the description show at first, beside the list and on a page; one more isn't worth a cut. */
@@ -23,6 +26,7 @@ export function Brief(props: {
   whole: boolean;
   setWhole: (whole: boolean) => void;
   openFolder: (path: string) => void;
+  allChecks: () => void;
   allCommits: () => void;
 }) {
   const top = () => Math.max(...(props.d.pull?.busiest ?? []).map((f) => f.written), 0);
@@ -46,6 +50,26 @@ export function Brief(props: {
         </Show>,
       )}
       {props.unit(
+        "checks",
+        <>
+          <Show when={props.d.pull?.checks.missing}>{(missing) => <ChecksMissing missing={missing()} d={props.d} />}</Show>
+          <Show when={props.d.pull?.checks.counts}>
+            {(counts) => (
+              <Show when={totalOf(counts()) > 0} fallback={<p {...stylex.attrs(s.none)} data-perf="checks-none">No checks ran on the newest commit</p>}>
+                <div {...stylex.attrs(s.checks)} data-perf="brief-checks">
+                  <ChecksHead counts={counts()}>
+                    <button type="button" {...stylex.attrs(s.more)} data-perf="all-checks" onClick={() => props.allChecks()}>
+                      All checks <Cap action="checksTab" />
+                    </button>
+                  </ChecksHead>
+                  <ChecksBar counts={counts()} />
+                </div>
+              </Show>
+            )}
+          </Show>
+        </>,
+      )}
+      {props.unit(
         "commits",
         <Show when={props.d.pull?.last_commits.length}>
           <div data-perf="last-commits">
@@ -66,6 +90,7 @@ export function Brief(props: {
                     <span {...stylex.attrs(s.title)} title={c().title}>
                       {c().title}
                     </span>
+                    <CommitChecksParts of={c().checks} />
                     <CommitLines of={c()} />
                     <time {...stylex.attrs(s.when)} datetime={new Date(c().at * 1000).toISOString()} title={fullDate(c().at)}>
                       {ago(c().at)}
@@ -198,6 +223,16 @@ const s = stylex.create({
   },
   muted: {
     color: colors.muted,
+  },
+  checks: {
+    gap: 4,
+    display: "flex",
+    flexDirection: "column",
+  },
+  none: {
+    margin: 0,
+    color: colors.muted,
+    fontSize: 12,
   },
   more: {
     font: "inherit",

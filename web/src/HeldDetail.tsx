@@ -6,8 +6,8 @@
 // held.ts, with the panel's scroller as its region): new or removed comments, a body change,
 // a property row that gains or loses items (Assignees, Labels, Linked PRs or Closes), and the
 // relationship units (the parent link, Blocks, Relates to, Sub-issues), and on a PR's Brief its
-// folders and its last commits. (Its Files and Commits hold their own rows: pull/held.ts.) Everything else (the
-// title, the state, counts, the role line, a comment's or a related issue's contents, a label's
+// folders, its checks as they come or go, and its last commits. (Its Files, Checks and Commits hold
+// their own rows: pull/held.ts, pull/Checks.tsx.) Everything else (the title, the state, how the checks stand, counts, the role line, a comment's or a related issue's contents, a label's
 // colour) shows at once, and so does the user's own comment once GitHub confirms it: it's on
 // screen already, as pending. (Its timing and looks are the shift cue's, shared with the list's:
 // cue.tsx.)
@@ -38,6 +38,8 @@
 import { createEffect, createMemo, createSignal, flush, onCleanup, onSettled, untrack } from "solid-js";
 import { mergeRefs, readAt, stamp, type Comment, type IssueDetail } from "./api";
 import { createCueTimer, createHidden, EASE, TINT_MS, type BodyMarks, type Span } from "./cue";
+import type { CheckCounts } from "./bindings/CheckCounts";
+import { totalOf } from "./pull/checks";
 import { createIntent } from "./held";
 import type { Md } from "./md/ast";
 import { overlay, type ShownComment, type ShownDetail } from "./overlay";
@@ -49,10 +51,10 @@ const THREE_LINES = 60;
 const MAX_MS = 1200;
 
 /** A property row or a relationship section that is held, marked and animated on its own. */
-export type Unit = "parent" | "assignees" | "labels" | "linked" | "blocks" | "relates" | "subs" | "folders" | "commits";
+export type Unit = "parent" | "assignees" | "labels" | "linked" | "blocks" | "relates" | "subs" | "folders" | "checks" | "commits";
 
 /** The units of a PR's Brief; the others are the issue's, or a PR's Discussion's. */
-const BRIEF: readonly Unit[] = ["folders", "commits"];
+const BRIEF: readonly Unit[] = ["folders", "checks", "commits"];
 
 /** A unit's cue: an outline on what changes or goes, or a labelled line in its empty spot. */
 export type UnitCue = "change" | "leave" | { line: string };
@@ -102,6 +104,9 @@ const end = (r: { owner: string; repo: string; number: number }) => `${r.owner}/
 const ends = (xs: readonly { owner: string; repo: string; number: number }[]) => xs.map(end);
 
 const sorted = (xs: readonly string[]) => [...xs].sort().join(" ");
+
+/** What a PR's counts of its checks draw: nothing until they're read, a line, or a line and a bar. */
+const briefly = (n: CheckCounts | undefined) => (n ? (totalOf(n) > 0 ? "some" : "none") : "");
 
 /** A unit: what decides whether it moves layout, when it's empty, its line's label, and how it's held. */
 type UnitDef = {
@@ -165,6 +170,13 @@ const UNITS: Record<Unit, UnitDef> = {
     empty: (v) => !v.pull?.busiest.length,
     line: () => "folders",
     hold: (out, base) => out.pull && (out.pull = { ...out.pull, busiest: base.pull?.busiest ?? [] }),
+  },
+  checks: {
+    // How they stand changes in place; that there are some, or some can't be read, takes lines.
+    key: (v) => (v.pull ? [v.pull.checks.missing?.map((m) => m.permission).join(), briefly(v.pull.checks.counts)].join("|") : ""),
+    empty: (v) => !v.pull?.checks.counts && !v.pull?.checks.missing,
+    line: () => "checks",
+    hold: (out, base) => out.pull && (out.pull = { ...out.pull, checks: base.pull?.checks ?? {} }),
   },
   commits: {
     key: (v) => (v.pull?.last_commits ?? []).map((c) => c.sha).join(" "),

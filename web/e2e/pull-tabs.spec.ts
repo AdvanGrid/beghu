@@ -74,7 +74,7 @@ async function showsTab(page: Page, t: Tab): Promise<void> {
   await expect(chosen(page)).toHaveCount(1);
   await expect(chosen(page)).toHaveAttribute("data-tab", t);
   await expect(page.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", `pull-tab-${t}`);
-  const what = { brief: "description", files: "file-tree", checks: "checks-elsewhere", commits: "commit-list", discussion: "closes" }[t];
+  const what = { brief: "description", files: "file-tree", checks: "checks-head", commits: "commit-list", discussion: "closes" }[t];
   await expect(by(page, what)).toBeVisible(SHOWS);
 }
 
@@ -193,18 +193,14 @@ test("each tab has its digit and its letter, from the list and from the panel, a
   await expect(tab(page, "brief")).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await showsTab(page, "discussion");
-  await expect(by(page, "checks-elsewhere")).toHaveCount(0);
+  await expect(by(page, "checks-head")).toHaveCount(0);
 });
 
-test("Shift+O opens the PR on GitHub, and Checks links to its checks there", async ({ page }) => {
+test("Shift+O opens the PR on GitHub", async ({ page }) => {
   await open(page, SMALL);
   const opened = page.context().waitForEvent("page");
   await page.keyboard.press("Shift+O");
   expect((await opened).url()).toBe(`https://github.com/${REPO}/pull/${SMALL}`);
-  await page.bringToFront();
-  await page.keyboard.press("x");
-  await expect(by(page, "checks-elsewhere")).toHaveText("Checks on GitHub ↗");
-  await expect(by(page, "checks-elsewhere")).toHaveAttribute("href", `https://github.com/${REPO}/pull/${SMALL}/checks`);
 });
 
 test("a long description is cut until it's asked for; a short one shows whole", async ({ page }) => {

@@ -18,6 +18,7 @@ import { pages } from "../pages";
 import { PULL_TABS, pullTab, setPullTab, type PullTab } from "../selecting";
 import { colors, media } from "../tokens.stylex";
 import { Brief } from "./Brief";
+import { Checks } from "./Checks";
 import { Commits } from "./Commits";
 import { PullFacts } from "./Facts";
 import { Files } from "./Files";
@@ -176,9 +177,9 @@ export function PullTabs(props: {
     const tab = untrack(() => own.tab);
     if (tab === "checks") {
       return (
-        <a href={onGitHub(props.d, "/checks")} target="_blank" rel="noreferrer external" data-perf="checks-elsewhere" {...stylex.attrs(s.elsewhere)}>
-          Checks on GitHub ↗
-        </a>
+        <Tab what="checks" d={props.d}>
+          <Checks d={props.d} scroller={props.scroller()} intent={props.intent} />
+        </Tab>
       );
     }
     return (
@@ -197,6 +198,7 @@ export function PullTabs(props: {
                 openIn(props.d.id, path);
                 setPullTab("files");
               }}
+              allChecks={() => setPullTab("checks")}
               allCommits={() => setPullTab("commits")}
             />
           </Tab>
@@ -319,13 +321,5 @@ const s = stylex.create({
     fontSize: 13,
     paddingBottom: 16,
     paddingTop: 12,
-  },
-  elsewhere: {
-    textDecoration: {
-      default: "none",
-      ":hover": "underline",
-    },
-    alignSelf: "flex-start",
-    color: colors.accent,
   },
 });
