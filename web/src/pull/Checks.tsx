@@ -71,14 +71,24 @@ function NoChecks(props: { d: Pull }) {
   );
 }
 
-const keyOf = (c: PullCheck) => [c.workflow, c.name, c.of].join("\n");
+/** Each check by a key of its own: of two with one name, which beghu can't tell apart yet, the second has another. */
+function keyed(all: PullCheck[]): Map<string, PullCheck> {
+  const out = new Map<string, PullCheck>();
+  for (const c of all) {
+    const name = [c.workflow, c.name, c.of].join("\n");
+    let key = name;
+    for (let n = 2; out.has(key); n++) key = `${name}\n${n}`;
+    out.set(key, c);
+  }
+  return out;
+}
 
 function List(props: { all: PullChecks; scroller: HTMLElement; intent: DetailIntent }) {
   const counts = createMemo(() => countsOf(props.all.checks));
   const now = createNow(() => counts().running + counts().queued + counts().waiting > 0);
   let order: string[] = [];
   const rows = createMemo(() => {
-    const byKey = new Map(props.all.checks.map((c) => [keyOf(c), c]));
+    const byKey = keyed(props.all.checks);
     // Under a hand the rows stay where they are, and new ones come after them.
     if (!props.intent.reading()) order = [...order.filter((k) => byKey.has(k)), ...[...byKey.keys()].filter((k) => !order.includes(k))];
     else order = [...byKey.keys()];

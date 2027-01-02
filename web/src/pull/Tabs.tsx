@@ -20,7 +20,6 @@ import { ChunkFailed } from "../router";
 import { PULL_TABS, pullTab, setPullTab, type PullTab } from "../selecting";
 import { colors, media } from "../tokens.stylex";
 import { Brief } from "./Brief";
-import { Commits } from "./Commits";
 import { PullFacts } from "./Facts";
 import { Files } from "./Files";
 import { hidesPull, showsPull } from "./lists";
@@ -38,15 +37,15 @@ const TABS: Record<PullTab, { name: string; key: Action }> = {
   discussion: { name: "Discussion", key: "prTab5" },
 };
 
-/** How long after a panel with tabs is drawn the Checks tab's code loads, clear of the Brief's own frames (ms). */
-const CHECKS_CODE_AFTER = 300;
+/** How long after a panel with tabs is drawn the code of Checks and Commits loads, clear of the Brief's own frames (ms). */
+const LATER_AFTER = 300;
 
-/** The Checks tab's code, which the Brief never waits for. */
-const checksCode = () =>
-  import("./Checks").catch((e: unknown) => {
-    throw new ChunkFailed(`can't load the checks: ${String(e)}`);
+const later = () =>
+  import("./later").catch((e: unknown) => {
+    throw new ChunkFailed(`can't load the tab: ${String(e)}`);
   });
-const Checks = lazy(checksCode, { export: "Checks" });
+const Checks = lazy(later, { export: "Checks" });
+const Commits = lazy(later, { export: "Commits" });
 
 const tabId = (t: PullTab) => `pull-tab-${t}`;
 const TAB_PANEL = "pull-panel";
@@ -80,7 +79,7 @@ export function PullTabs(props: {
   createEffect(() => props.d.id, enter);
   // One that fails is tried again as the tab opens, and says so there.
   onSettled(() => {
-    const timer = setTimeout(() => void checksCode().catch(() => undefined), CHECKS_CODE_AFTER);
+    const timer = setTimeout(() => void later().catch(() => undefined), LATER_AFTER);
     return () => clearTimeout(timer);
   });
   createEffect(
@@ -194,11 +193,9 @@ export function PullTabs(props: {
     if (tab === "checks") {
       return (
         // Its own reads' failures it shows itself (Checks.tsx).
-        <Errored fallback={(err, reset) => <ChunkFailure error={err()} reset={reset} what="checks" />}>
-          <Loading fallback={<div aria-busy="true" data-perf="tab-loading" />}>
-            <Checks d={props.d} scroller={props.scroller()} intent={props.intent} />
-          </Loading>
-        </Errored>
+        <Tab what="checks" d={props.d}>
+          <Checks d={props.d} scroller={props.scroller()} intent={props.intent} />
+        </Tab>
       );
     }
     return (
@@ -244,10 +241,16 @@ export function PullTabs(props: {
   }
 }
 
-/** A tab's content, with its loading and its failure in its own place. */
+/** A tab's content, with its loading and its failure, or its code's, in its own place. */
 function Tab(props: { what: string; d: Pull; children: Element }) {
   return (
-    <Errored fallback={(err, reset) => <TabFailure what={props.what} error={err()} reset={reset} on={() => `${props.d.pull?.digest} ${props.d.pull?.commits_digest}`} />}>
+    <Errored
+      fallback={(err, reset) => (
+        <Show when={err() instanceof ChunkFailed} fallback={<TabFailure what={props.what} error={err()} reset={reset} on={() => `${props.d.pull?.digest} ${props.d.pull?.commits_digest}`} />}>
+          <ChunkFailure error={err()} reset={reset} what={props.what} />
+        </Show>
+      )}
+    >
       <Loading fallback={<div aria-busy="true" data-perf="tab-loading" />}>{props.children}</Loading>
     </Errored>
   );

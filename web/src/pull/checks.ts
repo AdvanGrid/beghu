@@ -2,11 +2,11 @@
 // checks/serve.rs). They change while they run, so nothing of them is cached: one request as a tab
 // that shows them opens, and one as a `pull` push says they changed (at most one a second a PR), or
 // the stream starts over. What the tab had of the last few PRs shows until the new answer is here.
+// The Brief needs none of it: it's in the chunk of the tabs that do (later.ts).
 import { createSignal, onCleanup, untrack } from "solid-js";
 import { Gone, request, SessionEnded, signIn } from "../api";
 import { atString, type At } from "../at";
 import type { CheckCounts } from "../bindings/CheckCounts";
-import type { CheckState } from "../bindings/CheckState";
 import type { PullChecks } from "../bindings/PullChecks";
 import { onPull, onPush } from "../live";
 import { api } from "./diffs";
@@ -63,11 +63,6 @@ export function createChecks(a: At) {
     retry: () => void read(),
   };
 }
-
-/** The states, in the order a list and a bar have them. */
-export const STATES: readonly CheckState[] = ["failed", "running", "queued", "waiting", "passed", "skipped"];
-
-export const totalOf = (n: CheckCounts): number => STATES.reduce((sum, s) => sum + n[s], 0);
 
 export function countsOf(all: PullChecks["checks"]): CheckCounts {
   const n: CheckCounts = { failed: 0, running: 0, queued: 0, waiting: 0, passed: 0, skipped: 0 };

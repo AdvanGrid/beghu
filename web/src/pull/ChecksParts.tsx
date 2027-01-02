@@ -7,9 +7,13 @@ import type { CheckState } from "../bindings/CheckState";
 import type { CommitChecks } from "../bindings/CommitChecks";
 import type { MissingPermission } from "../bindings/MissingPermission";
 import { colors, media } from "../tokens.stylex";
-import { STATES, totalOf } from "./checks";
 import { Missing } from "./Missing";
 import { many, onGitHub, type Pull } from "./parts";
+
+/** The states, in the order a list and a bar have them. */
+const STATES: readonly CheckState[] = ["failed", "running", "queued", "waiting", "passed", "skipped"];
+
+export const totalOf = (n: CheckCounts): number => STATES.reduce((sum, s) => sum + n[s], 0);
 
 const MARKS: Record<CheckState, string> = { failed: "✕", running: "", queued: "·", waiting: "·", passed: "✓", skipped: "–" };
 const NAMES: Record<CheckState, string> = { failed: "Failed", running: "Running", queued: "Queued", waiting: "Waiting", passed: "Passed", skipped: "Skipped" };

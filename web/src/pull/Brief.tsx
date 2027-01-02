@@ -9,8 +9,7 @@ import type { Unit } from "../HeldDetail";
 import { ago, fullDate } from "../time";
 import { pages } from "../pages";
 import { colors, media } from "../tokens.stylex";
-import { ChecksBar, ChecksHead, ChecksMissing, CommitChecksParts } from "./ChecksParts";
-import { totalOf } from "./checks";
+import { ChecksBar, ChecksHead, ChecksMissing, CommitChecksParts, totalOf } from "./ChecksParts";
 import { CommitLines, FolderParts, folderName, many, onGitHub, row, type Pull } from "./parts";
 
 /** How many lines of the description show at first, beside the list and on a page; one more isn't worth a cut. */
@@ -224,15 +223,20 @@ const s = stylex.create({
   muted: {
     color: colors.muted,
   },
+  // As high with none as with some, so the first check moves nothing (HeldDetail.tsx).
   checks: {
     gap: 4,
     display: "flex",
     flexDirection: "column",
+    minHeight: 32,
   },
   none: {
     margin: 0,
+    alignItems: "center",
     color: colors.muted,
+    display: "flex",
     fontSize: 12,
+    minHeight: 32,
   },
   more: {
     font: "inherit",
