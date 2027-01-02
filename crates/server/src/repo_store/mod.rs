@@ -18,6 +18,8 @@
 //!   rest, newest-updated PR first, only while more than a fifth of the installation's hour is
 //!   left, and no faster than GitHub's own limits allow (`pace.rs`). Each PR gets five attempts,
 //!   and the accounts with it selected see the waits (`fetch`).
+//! - **And its checks** (`checks/`): each check run and commit status of its head, which webhooks
+//!   change as they run, and how each older commit's went.
 //! - **Finding what's missing** ([`catch_up`]): a repo's open PRs in a mirror compared with the
 //!   store, at startup, after an import, for a store made empty, once a sweep brought a PR's change
 //!   whose webhook didn't come, and hourly. A push whose webhook came is read at once
@@ -32,6 +34,7 @@
 //!   more goes after an hour, a PR nobody selected for a week goes back to its first screen, and all
 //!   stores together stay under a ceiling ([`keep_under`]).
 
+mod checks;
 mod code;
 mod diffs;
 mod file;
@@ -47,6 +50,11 @@ mod queue;
 mod read;
 mod serve;
 
+pub use checks::checks;
+pub(crate) use checks::{
+    QUERY as CHECKS_QUERY, SWEEP as CHECKS_SWEEP, about_checks, heard as checks_heard,
+    parse as checks_parse,
+};
 pub(crate) use code::{LINES_QUERY, SIZES_QUERY};
 pub use file::{diff, line, lines, opening};
 pub use serve::{PullSection, commits, files, section, select};
@@ -73,6 +81,7 @@ pub struct RepoStore {
     stores: RepoStores,
     cfg: RepoStoreConfig,
     queue: queue::Queue,
+    checks: checks::Lines,
     pace: pace::Pace,
     code: code::Code,
     diffs: diffs::Diffs,
@@ -104,11 +113,12 @@ struct Selection {
     at: u64,
 }
 
-/// Which of a PR's reads: from GitHub's API, or over git.
+/// Which of a PR's reads: from GitHub's API, over git, or its checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Source {
     Api,
     Git,
+    Checks,
 }
 
 /// A read GitHub is failing: what `fetch` said, and when the next attempt comes.
@@ -153,6 +163,7 @@ impl RepoStore {
             pace: pace::Pace::new(cfg.ahead_per_minute),
             cfg,
             queue: queue::Queue::default(),
+            checks: checks::Lines::default(),
             selected: Mutex::default(),
             failing: Mutex::default(),
             told: read::Told::default(),
@@ -239,6 +250,13 @@ impl RepoStore {
         last.filter(|s| s.pr == (repo, number)).map(|s| s.at).max()
     }
 
+    /// The PRs that `accounts` selected last, each once.
+    fn looking_at(&self, accounts: &[i64]) -> HashSet<(i64, i64)> {
+        let selected = self.selected.lock().unwrap_or_else(|e| e.into_inner());
+        let last = |a| selected.by_account.get(a)?.back();
+        accounts.iter().filter_map(last).map(|s| s.pr).collect()
+    }
+
     fn note_selected(&self, account: i64, pr: (i64, i64)) {
         let mut all = self.selected.lock().unwrap_or_else(|e| e.into_inner());
         all.count += 1;
@@ -263,6 +281,13 @@ impl RepoStore {
     fn failing(&self, repo: i64, number: i64) -> Option<StreamFetch> {
         let failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
         failing_of(&failing, (repo, number))
+    }
+
+    /// The same of what its totals, files, commits and code come from.
+    fn failing_lists(&self, repo: i64, number: i64) -> Option<StreamFetch> {
+        let failing = self.failing.lock().unwrap_or_else(|e| e.into_inner());
+        let of = |from| failing.get(&(repo, number, from));
+        of(Source::Api).or(of(Source::Git)).map(Failing::event)
     }
 
     fn set_failing(&self, pr: (i64, i64, Source), now: Option<Failing>) {
@@ -291,13 +316,14 @@ impl RepoStore {
     }
 }
 
-/// What GitHub is failing of `pr`: its own read first, which its code waits for.
+/// What GitHub is failing of `pr`: its own read first, which the others wait for, and its checks last.
 fn failing_of(
     failing: &HashMap<(i64, i64, Source), Failing>,
     (repo, number): (i64, i64),
 ) -> Option<StreamFetch> {
     let of = |from| failing.get(&(repo, number, from));
-    of(Source::Api).or(of(Source::Git)).map(Failing::event)
+    let first = of(Source::Api).or(of(Source::Git));
+    first.or(of(Source::Checks)).map(Failing::event)
 }
 
 /// The jobs: what a repo's store is missing is found at startup, for a store made empty, and
@@ -330,6 +356,7 @@ pub fn start(app: &App) {
         }
     });
     app.spawn(keep_warm);
+    app.spawn(checks::watch);
 }
 
 /// The repos an active account syncs.
@@ -494,6 +521,14 @@ pub async fn catch_up(app: &App, repo: i64) {
             eprintln!("repo store: marking repo {repo}'s closed PRs: {e}");
         }
     }
+    let repo_itself = Target {
+        repo,
+        owner: owner.clone(),
+        name: name.clone(),
+        number: 0,
+        installation,
+    };
+    checks::catch_up(app, &repo_itself).await;
     for (number, updated_at) in missing {
         let target = Target {
             repo,
@@ -504,13 +539,6 @@ pub async fn catch_up(app: &App, repo: i64) {
         };
         s.queue.ahead(app, target, updated_at, None);
     }
-    let repo_itself = Target {
-        repo,
-        owner,
-        name,
-        number: 0,
-        installation,
-    };
     if !app.permissions().reads_code(installation) {
         return;
     }
@@ -643,6 +671,36 @@ pub(crate) fn contents_changed(app: &App, installation: i64) {
             catch_up(&app, repo).await;
         }
     });
+}
+
+/// What `installation` grants of checks changed.
+pub(crate) fn checks_changed(app: &App, installation: i64) {
+    app.spawn(move |app| async move {
+        let held = app.repo_store().held().await.unwrap_or_default();
+        for repo in held {
+            let Some(t) = repo_target(&app, repo).await else {
+                continue;
+            };
+            if t.installation != installation {
+                continue;
+            }
+            match checks::granted_anew(&app, &t).await {
+                Ok(()) => {}
+                Err(dbrt::Error::Sealed | dbrt::Error::Deleted) => continue,
+                Err(e) => eprintln!("repo store: forgetting repo {repo}'s checks: {e}"),
+            }
+            checks::catch_up(&app, &t).await;
+        }
+    });
+}
+
+/// The nightly sweep was through a repo: its PRs' checks are compared with GitHub's.
+pub(crate) async fn swept(app: &App, repo: i64) {
+    if app.repo_store().cfg.read_ahead
+        && let Some(t) = repo_target(app, repo).await
+    {
+        checks::swept(app, &t).await;
+    }
 }
 
 /// A push to a branch of `t`'s repo: if a PR goes to it, how far behind it is may have changed.

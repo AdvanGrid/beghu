@@ -22,6 +22,7 @@
 //!   and GitHub's head is compared with the one read. Nothing on screen waits for it: `204` before
 //!   GitHub is asked anything. It takes the same access as reading the store does.
 
+use super::checks::{self, CommitChecks, PullChecksBrief};
 use super::folders::{self, PullBusyFolder, PullFolder, RULES};
 use super::read::Target;
 use super::{Readable, RepoStore, file};
@@ -82,6 +83,8 @@ pub struct PullSection {
     pub busiest: Vec<PullBusyFolder>,
     /// The last three commits, newest first.
     pub last_commits: Vec<PullLastCommit>,
+    /// How its checks stand.
+    pub checks: PullChecksBrief,
     /// `true` while they're behind a push, or a new base branch, that beghu knows of.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
@@ -111,6 +114,10 @@ pub struct PullLastCommit {
     pub at: i64,
     #[serde(flatten)]
     pub lines: CommitLines,
+    /// How its checks went, once beghu knows (an older commit's only with Contents).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checks: Option<CommitChecks>,
 }
 
 /// How many lines a commit changes, once beghu knows (GitHub says so only with Contents).
@@ -125,9 +132,10 @@ pub struct CommitLines {
 }
 
 impl PullLastCommit {
-    fn of(c: q::LastCommitsRow) -> PullLastCommit {
+    fn of(c: q::LastCommitsRow, checks: Option<CommitChecks>) -> PullLastCommit {
         let title = c.message.lines().next().unwrap_or("");
         PullLastCommit {
+            checks,
             sha: c.sha,
             title: title.chars().take(TITLE_MAX).collect(),
             author: PullCommitAuthor {
@@ -181,10 +189,11 @@ pub async fn section(
                 Some(kept) => kept,
                 None => folders::busiest(q::files(c, number)?),
             };
-            Ok(Some((p, busiest, commits, read, reading, code)))
+            let checks = checks::brief(c, number, &p.head_sha, code)?;
+            Ok(Some((p, busiest, commits, read, reading, code, checks)))
         })
         .await;
-    let (p, busiest, commits, read, reading, code) = match held {
+    let (p, busiest, commits, read, reading, code, stored) = match held {
         Ok(p) => p.flatten()?,
         Err(e) => {
             eprintln!("repo store: reading PR {number} of repo {repo}: {e}");
@@ -195,7 +204,7 @@ pub async fn section(
         || base.is_some_and(|b| b != p.base_ref)
         || p.commits_head.as_ref().is_some_and(|h| *h != p.head_sha);
     let failed = || {
-        let f = app.repo_store().failing(repo, number);
+        let f = app.repo_store().failing_lists(repo, number);
         f.is_some_and(|f| f.wait.is_none())
     };
     let digest = files_address(&p, read.as_ref());
@@ -220,17 +229,32 @@ pub async fn section(
             .commits_head
             .map(|_| address(&p.commits_digest, COMMITS_FORM)),
         busiest,
-        last_commits: commits.into_iter().map(PullLastCommit::of).collect(),
+        last_commits: commits
+            .into_iter()
+            .map(|c| {
+                let checks = stored.commits.get(&c.sha).copied();
+                PullLastCommit::of(c, checks)
+            })
+            .collect(),
+        checks: PullChecksBrief {
+            counts: stored.counts,
+            missing: checks::missing(app, account, repo).await,
+        },
     })
 }
 
 /// Why the repo's installation doesn't let beghu read its code, as far as beghu knows.
 async fn missing(app: &App, account: i64, repo: i64) -> Option<MissingPermission> {
+    let installation = installation(app, account, repo).await?;
+    app.permissions().missing(installation, "contents", "read")
+}
+
+/// The installation that reaches the repo, as the account's mirror has it.
+pub(super) async fn installation(app: &App, account: i64, repo: i64) -> Option<i64> {
     let row = app.mirrors().read(account, Caller::Request, move |c| {
         mirror_db::q::repo_installation(c, repo)
     });
-    let installation = row.await.ok()??.installation_id?;
-    app.permissions().missing(installation, "contents", "read")
+    row.await.ok()??.installation_id
 }
 
 /// Whether the files' sides are those of the file list: the code of a push comes after its list.
@@ -492,6 +516,7 @@ pub async fn select(
     });
     // What git brings needn't wait for what the API says, unless there's a push nobody told of.
     super::code::queue(&app, &target, 0, true);
+    checks::now(&app, target.clone());
     store.queue.selected(&app, target);
     Ok(StatusCode::NO_CONTENT)
 }

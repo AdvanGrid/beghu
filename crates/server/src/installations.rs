@@ -37,6 +37,14 @@ pub enum Scope {
     Import,
     /// A repo's code: git, and what GraphQL says of its commits and blobs.
     Code,
+    /// PRs' checks: of what says something of them, what the installation grants. An older commit's
+    /// take Contents.
+    Checks {
+        checks: bool,
+        statuses: bool,
+        actions: bool,
+        contents: bool,
+    },
 }
 
 impl Scope {
@@ -50,6 +58,25 @@ impl Scope {
                 "pull_requests": "read",
             }),
             Scope::Code => serde_json::json!({ "contents": "read", "metadata": "read" }),
+            Scope::Checks {
+                checks,
+                statuses,
+                actions,
+                contents,
+            } => {
+                let mut p = serde_json::json!({ "metadata": "read", "pull_requests": "read" });
+                for (name, granted) in [
+                    ("checks", checks),
+                    ("statuses", statuses),
+                    ("actions", actions),
+                    ("contents", contents),
+                ] {
+                    if granted {
+                        p[name] = "read".into();
+                    }
+                }
+                p
+            }
         }
     }
 }

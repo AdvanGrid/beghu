@@ -15,7 +15,7 @@
 //! that end so are read again in smaller ones. It lists 3,000 files at most, and the newest 250
 //! commits.
 
-use super::{Failing, Source, code, folders};
+use super::{Failing, Source, checks, code, folders};
 use crate::App;
 use crate::github::{CallError, Fetched};
 use crate::installations::Scope;
@@ -154,6 +154,7 @@ pub(super) async fn run(app: &App, t: &Target, want: Want) {
                 if told && !wrote {
                     tell(app, t, &["head"]);
                 }
+                checks::follow(app, t.clone(), wrote, want.selected).await;
                 if want.code {
                     code::queue(app, t, updated_at, want.selected);
                 }
@@ -244,6 +245,8 @@ async fn attempt_read(ask: Ask<'_>, facts: Option<Facts>) -> Result<bool, Failed
                     q::set_closed(tx, number, at, base.as_deref())
                 })
                 .await?;
+            // How they stood in the end.
+            checks::follow(app, t.clone(), true, !ask.ahead).await;
         }
         return Ok(false);
     }
@@ -279,6 +282,7 @@ async fn attempt_read(ask: Ask<'_>, facts: Option<Facts>) -> Result<bool, Failed
     let write = {
         let facts = facts.clone();
         move |tx: &repo_db::Transaction| {
+            checks::moving(tx, number, &facts.head_sha)?;
             q::put_pull(
                 tx,
                 number,
@@ -343,6 +347,7 @@ pub(super) fn put_commits(
             c.deletions,
         )?;
     }
+    q::tidy_commit_checks(tx, number)?;
     q::set_commits_list(tx, number, head, &commits_digest(commits), from_history)?;
     Ok(())
 }

@@ -242,6 +242,7 @@ async fn full_sweep(app: &App, sweeper: &Sweeper, t: &Target, by: BTreeSet<i64>)
             for a in t.accounts.iter().filter(|a| !missed.contains(a)) {
                 r.clean(app, *a, t.id);
             }
+            crate::repo_store::swept(app, t.id).await;
             Outcome::Done
         }
         // Asked again at the next start: by the marks it leaves, redelivery and the sweeps' own

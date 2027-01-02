@@ -869,6 +869,7 @@ async fn list_commits(p: &Pull<'_>, own: &[Oid]) -> Result<bool, Failed> {
     };
     if changed {
         tell(p.app, &p.job.target, &["commits"]);
+        super::checks::listed(p.app, p.job.target.clone()).await;
     }
     Ok(changed)
 }

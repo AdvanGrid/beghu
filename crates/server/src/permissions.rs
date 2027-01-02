@@ -12,7 +12,8 @@
 //!   refuses something that names a permission, at most once a minute an installation
 //!   ([`refused`]). The control DB keeps it for a start while GitHub is down.
 //! - **Contents that comes or goes** is the repo store's to follow (`repo_store::contents_changed`),
-//!   whichever way it was noticed.
+//!   whichever way it was noticed, and so are the permissions that say something of checks
+//!   (`checks_changed`).
 
 use crate::App;
 use crate::github::{self, Granted};
@@ -260,11 +261,13 @@ async fn heard(app: &App, now: Granted) {
         events: now.events,
     };
     let (id, owner, personal) = (now.id, now.owner, now.personal);
-    let (changed, had) = p.with(|k| {
+    let checks = |g: &Grants| ["checks", "statuses", "actions"].map(|p| g.has(p, "read"));
+    let (changed, had, had_checks) = p.with(|k| {
         let was = k.installations.get(&id);
         let changed =
             was.is_none_or(|w| w.grants != grants || (&w.owner, w.personal) != (&owner, personal));
         let had = was.map(|w| w.grants.has("contents", "read"));
+        let had_checks = was.map(|w| checks(&w.grants));
         if changed {
             let installed = Installed {
                 grants: grants.clone(),
@@ -273,12 +276,16 @@ async fn heard(app: &App, now: Granted) {
             };
             k.installations.insert(id, installed);
         }
-        (changed, had)
+        (changed, had, had_checks)
     });
     if !changed {
         return;
     }
     p.keep(id, &owner, personal, &grants).await;
+    // Not for one first heard of: its checks were read with what it granted, if they were at all.
+    if had_checks.is_some_and(|had| had != checks(&grants)) {
+        crate::repo_store::checks_changed(app, id);
+    }
     let has = grants.has("contents", "read");
     if had != Some(has) {
         crate::repo_store::contents_changed(app, id);
@@ -316,6 +323,7 @@ pub async fn uninstalled(app: &App, installation: i64) {
     if let Err(e) = dropped.await {
         eprintln!("permissions: dropping installation {installation}'s: {e}");
     }
+    crate::repo_store::checks_changed(app, installation);
     crate::repo_store::contents_changed(app, installation);
 }
 
