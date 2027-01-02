@@ -106,7 +106,7 @@ pub struct StreamPull {
     pub repo: String,
     pub number: i64,
     /// What changed: `head` (the totals and the file list), `commits`, `code` (its first
-    /// screen is stored, or how far behind its base branch it is changed).
+    /// screen is stored, or how far behind its base branch it is changed), `checks`.
     pub parts: Vec<String>,
 }
 

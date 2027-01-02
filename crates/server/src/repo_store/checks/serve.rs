@@ -66,7 +66,6 @@ pub struct PullChecks {
     /// Failed first, then running, queued, waiting, passed and skipped.
     pub checks: Vec<PullCheck>,
     /// How the checks of each commit went, by its SHA, for those beghu knows of.
-    #[ts(type = "Record<string, CommitChecks>")]
     pub commits: BTreeMap<String, CommitChecks>,
 }
 
