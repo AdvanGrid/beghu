@@ -114,6 +114,78 @@ test("a run goes from queued to failed in the Brief, in Checks and in Commits, w
   expect(await page.evaluate(() => (window as unknown as { still?: boolean }).still)).toBe(true);
 });
 
+test("the first check shows at once in the Brief with someone at it, and moves nothing", async ({ page }) => {
+  await open(page, TYPICAL);
+  await control("POST", "/push", { repo: REPO, number: TYPICAL });
+  const none = by(page, "checks-none");
+  await expect(none).toBeVisible(SHOWS);
+  await expect(by(page, "last-commit").first()).toContainText("no checks", SHOWS);
+  // At the panel, from here on.
+  const box = (await by(page, "last-commit").first().boundingBox())!;
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(at.x, at.y);
+  const below = (await none.boundingBox())!;
+  await move(TYPICAL, "CI / server", "in_progress");
+  for (const until = Date.now() + 20_000; !(await by(page, "checks-count").count()); await page.waitForTimeout(100)) {
+    expect(Date.now()).toBeLessThan(until);
+    // Never the sentence beside a commit that has a check.
+    const says = await page.evaluate(() => [document.querySelector('[data-perf="checks-none"]') !== null, document.querySelector('[data-perf="last-commit"]')?.textContent ?? ""] as const);
+    expect(says[0] && says[1].includes("0/1 run"), says.join()).toBe(false);
+    await page.mouse.move(at.x, at.y + (Date.now() % 2));
+  }
+  await expect(by(page, "checks-head")).toContainText("1 check", SHOWS);
+  expect((await by(page, "last-commit").first().boundingBox())!.y).toBe(box.y);
+  expect((await page.locator('[data-perf="brief-checks"]').boundingBox())!.height).toBe(below.height);
+  await move(TYPICAL, "CI / server", "success");
+});
+
+test("the tab tells beghu which PR it shows: as it opens and closes, goes to the background and has a new stream, and not for a hover", async ({ page }) => {
+  await page.addInitScript(() => {
+    const Native = window.EventSource;
+    window.EventSource = class extends Native {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init);
+        (window as unknown as { stream: EventSource }).stream = this;
+      }
+    };
+  });
+  const said: { tab: string; pull: number | null }[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname !== "/api/open") return;
+    const { tab, pull } = r.postDataJSON() as { tab: string; pull: { number: number } | null };
+    said.push({ tab, pull: pull?.number ?? null });
+  });
+  const pulls = () => said.map((x) => x.pull);
+  await page.goto(`/issues?q=${encodeURIComponent(`is:pr is:open repo:${REPO}`)}`);
+  const rows = by(page, "row");
+  await expect(rows.nth(3)).toBeVisible(SHOWS);
+  const selected = page.waitForRequest((r) => r.url().endsWith("/select"));
+  await rows.nth(1).hover();
+  await selected;
+  expect(pulls()).toEqual([]);
+  await rows.nth(2).click();
+  await expect(by(page, "pull-tabs")).toBeVisible(SHOWS);
+  const number = Number(/\/pull\/(\d+)/.exec(page.url())![1]);
+  await expect.poll(pulls).toEqual([number]);
+  // The stream drops, and the next has another name.
+  await page.evaluate(() => (window as unknown as { stream: EventSource }).stream.dispatchEvent(new Event("error")));
+  await expect.poll(pulls, SHOWS).toEqual([number, number]);
+  expect(said[1]!.tab).not.toBe(said[0]!.tab);
+  // In the background, and in front again.
+  const inFront = (front: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, !front);
+  await inFront(false);
+  await expect.poll(pulls).toEqual([number, number, null]);
+  await inFront(true);
+  await expect.poll(pulls).toEqual([number, number, null, number]);
+  await page.getByRole("link", { name: "Close the PR panel" }).click();
+  await expect(by(page, "pull-tabs")).toHaveCount(0);
+  await expect.poll(pulls).toEqual([number, number, null, number, null]);
+});
+
 test("a row stays where it is while someone is at the panel, whatever its check does", async ({ page }) => {
   await open(page, OPTIONAL_FAILING, "x");
   await expect(by(page, "check").first()).toBeVisible(SHOWS);
@@ -150,11 +222,13 @@ test("walking the list with Checks open shows each PR's own, in one request a PR
   await expect(by(page, "pull-tabs")).toBeVisible(SHOWS);
   await page.keyboard.press("x");
   const seen = asks(page);
+  const shownNow = () => Number(/\/pull\/(\d+)/.exec(page.url())![1]);
   const walked: number[] = [];
   for (let i = 0; i < 4; i++) {
+    const was = shownNow();
     await page.keyboard.press("j");
-    await expect.poll(() => page.url()).not.toContain(`/pull/${walked.at(-1)}`);
-    const number = Number(/\/pull\/(\d+)/.exec(page.url())![1]);
+    await expect.poll(shownNow).not.toBe(was);
+    const number = shownNow();
     walked.push(number);
     await expect(by(page, "pull-panel")).toHaveAttribute("data-tab", "checks");
     // The ones in view: a long list draws no more.

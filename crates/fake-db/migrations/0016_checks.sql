@@ -27,6 +27,8 @@ CREATE TABLE fake_checks (
   started_at INTEGER,
   completed_at INTEGER,
   title TEXT,
+  -- Where a status links, if it was told; otherwise to a page made up from its id.
+  url TEXT,
   -- When a check that moves by itself starts and ends (Unix ms, the real clock), and how.
   starts_ms INTEGER,
   ends_ms INTEGER,

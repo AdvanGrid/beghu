@@ -100,11 +100,11 @@
 //!   comment's `created_at` and `updated_at`, and the webhooks' payloads carry it. Left out, it's
 //!   the fake's clock. GitHub's clock only moves forward, so an item's `updated_at` never goes
 //!   back: an `at` before it changes the item at its `updated_at`.
-//! - `POST /checks/check {repo, number, name, state, app?, event?, title?, sha?, status?, again?}`:
+//! - `POST /checks/check {repo, number, name, state, app?, event?, title?, sha?, status?, url?, again?}`:
 //!   moves one check of the PR's head (or of its commit `sha`) to `state`, a check run's status or
 //!   conclusion, and makes it if it isn't there. From its end a check goes on as a re-run: another
 //!   attempt in the same suite. `name` is `server`, or `CI / server` for a workflow's; `status: true`
-//!   makes it a commit status, and `again: true` another run of its workflow (`checks.rs`).
+//!   makes it a commit status, which links to `url`, and `again: true` another run of its workflow (`checks.rs`).
 //! - `POST /checks/run {repo, number, jobs?, over?}`: runs the PR's checks again, or a new run of
 //!   `jobs` jobs, which goes by itself over `over` seconds (27).
 //! - `PUT /checks {hold?, auto?}`: with `hold`, no check moves by itself until it's `false` again;

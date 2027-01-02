@@ -107,6 +107,7 @@ fn check(id: i64, sha: &str, name: &str) -> Check {
         started_at: None,
         completed_at: None,
         title: None,
+        url: None,
         starts_ms: None,
         ends_ms: None,
         ends: None,
@@ -348,6 +349,7 @@ fn put(tx: &Transaction, repo: i64, c: &Check) -> rusqlite::Result<()> {
         c.started_at,
         c.completed_at,
         c.title.as_deref(),
+        c.url.as_deref(),
         c.starts_ms,
         c.ends_ms,
         c.ends.as_deref(),
@@ -673,7 +675,8 @@ fn page(full: &str, c: &Check) -> String {
 
 /// Where a commit status says more.
 fn target(c: &Check) -> String {
-    format!("https://ci.example.com/{}/{}", c.name, c.id)
+    let made_up = || format!("https://ci.example.com/{}/{}", c.name, c.id);
+    c.url.clone().unwrap_or_else(made_up)
 }
 
 // --- webhooks -----------------------------------------------------------------------------------
@@ -1042,6 +1045,8 @@ pub(crate) struct Move {
     /// It's a commit status.
     #[serde(default)]
     status: bool,
+    /// Where the commit status links: whoever sets one may write anything.
+    url: Option<String>,
     /// Another run of its workflow, beside the one that's there.
     #[serde(default)]
     again: bool,
@@ -1083,14 +1088,17 @@ fn move_one(
     let about = About::new(tx, repo, &sha)?;
     if m.status {
         let id = next_id(tx)?;
-        let c = said(
-            id,
-            &sha,
-            &m.name,
-            &m.state,
-            m.title.as_deref().unwrap_or("As it was told"),
-            now,
-        );
+        let c = Check {
+            url: m.url.clone(),
+            ..said(
+                id,
+                &sha,
+                &m.name,
+                &m.state,
+                m.title.as_deref().unwrap_or("As it was told"),
+                now,
+            )
+        };
         put(tx, repo, &c)?;
         return Ok(Ok(vec![about.status(&c)?]));
     }

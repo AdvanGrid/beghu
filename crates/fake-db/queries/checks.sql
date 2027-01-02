@@ -14,7 +14,7 @@ INSERT OR IGNORE INTO fake_checked (repo_id, sha) VALUES (:repo_id, :sha);
 -- param: repo_id i64
 -- param: sha &str
 SELECT id, sha, kind, name, app, suite, run, workflow, event, status, conclusion, started_at,
-       completed_at, title, starts_ms, ends_ms, ends
+       completed_at, title, url, starts_ms, ends_ms, ends
 FROM fake_checks WHERE repo_id = :repo_id AND sha = :sha ORDER BY id;
 
 -- name: put_check :exec
@@ -33,13 +33,14 @@ FROM fake_checks WHERE repo_id = :repo_id AND sha = :sha ORDER BY id;
 -- param: started_at Option<i64>
 -- param: completed_at Option<i64>
 -- param: title Option<&str>
+-- param: url Option<&str>
 -- param: starts_ms Option<i64>
 -- param: ends_ms Option<i64>
 -- param: ends Option<&str>
 INSERT OR REPLACE INTO fake_checks (id, repo_id, sha, kind, name, app, suite, run, workflow, event,
-  status, conclusion, started_at, completed_at, title, starts_ms, ends_ms, ends)
+  status, conclusion, started_at, completed_at, title, url, starts_ms, ends_ms, ends)
 VALUES (:id, :repo_id, :sha, :kind, :name, :app, :suite, :run, :workflow, :event,
-  :status, :conclusion, :started_at, :completed_at, :title, :starts_ms, :ends_ms, :ends);
+  :status, :conclusion, :started_at, :completed_at, :title, :url, :starts_ms, :ends_ms, :ends);
 
 -- The highest id a check has, or a suite, or a run.
 -- name: last_check_id :one
@@ -49,7 +50,7 @@ SELECT coalesce(max(max(id), max(coalesce(suite, 0)), max(coalesce(run, 0))), 0)
 -- name: checks_due :many
 -- param: now i64
 SELECT id, repo_id, sha, kind, name, app, suite, run, workflow, event, status, conclusion, started_at,
-       completed_at, title, starts_ms, ends_ms, ends
+       completed_at, title, url, starts_ms, ends_ms, ends
 FROM fake_checks WHERE ends_ms IS NOT NULL AND (starts_ms <= :now OR ends_ms <= :now)
 ORDER BY coalesce(starts_ms, ends_ms), id;
 
