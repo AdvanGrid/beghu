@@ -227,8 +227,8 @@ impl State {
     /// Which of `waiting` is the next file there's room for: one somebody waits for if there is. Of
     /// those, one of the repo with the fewest files being worked on, or else of the one whose last turn
     /// was the longest ago; of its PRs the same; and of its files the first asked for. The next large
-    /// one has its memory kept for it, since one over 1 MB would never start between small ones that
-    /// keep coming: they go on one by one meanwhile.
+    /// one has its memory kept for it, since one over 1 MB would never start between others that keep
+    /// coming: no other large one starts meanwhile, and small ones go on one by one.
     fn pick(&self) -> Option<usize> {
         let count = |f: &dyn Fn(&Running) -> bool| self.running.iter().filter(|r| f(r)).count();
         let may = |w: &Work| {
@@ -247,8 +247,11 @@ impl State {
         let taken: usize = self.running.iter().map(|r| r.memory).sum();
         let free = || self.waiting.iter().enumerate().filter(|(_, w)| may(w));
         let large = free().filter(|(_, w)| w.running().large).min_by_key(order);
-        let fits = |(_, w): &(usize, &Work)| {
+        let fits = |(at, w): &(usize, &Work)| {
             let it = w.running();
+            if it.large && large.is_none_or(|(next, _)| next != *at) {
+                return false;
+            }
             // Not for one that's read ahead, when someone waits for this one.
             let kept = large.filter(|(_, l)| !it.large && (l.reader || it.ahead));
             let kept = kept.map_or(0, |(_, l)| l.running().memory);

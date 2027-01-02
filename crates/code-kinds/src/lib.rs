@@ -53,7 +53,8 @@ pub struct Limits {
 impl Limits {
     /// Those of a file of `bytes`. Most code takes 40 to 110 times its size, and fits at any. Dense
     /// code takes more, and has its colours up to 1 MB (`tests/honest.rs`): 150 times for calls, XML
-    /// elements or PHP assignments that are a few characters each, which so fit up to about 3 MB, and
+    /// elements or PHP assignments that are a few characters each, which so fit up to about 3 MB, as
+    /// does Markdown of short paragraphs, lists and tables, and
     /// 200 for a list of one-digit numbers or a changelog of two-word entries, up to 2 MB. Tens of
     /// thousands of comments with nothing between them may not fit: see [`LAST_STEP`].
     pub fn of(bytes: usize) -> Limits {

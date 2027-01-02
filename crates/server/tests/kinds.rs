@@ -96,6 +96,19 @@ fn stores(s: &Stack) -> RepoStores {
     RepoStores::new(s.data.join("repos"), repo_db::Config::default())
 }
 
+/// How many of the blobs the parser has ended with, as Lua.
+async fn ended(stores: &RepoStores, shas: &[Sha]) -> usize {
+    let shas = shas.to_vec();
+    let read = stores.read(REPO_ID, Caller::Request, move |c| {
+        let mut ended = 0;
+        for sha in &shas {
+            ended += usize::from(q::kinds(c, sha, "lua")?.is_some());
+        }
+        Ok(ended)
+    });
+    read.await.unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_has_the_kinds_of_its_whole_file_and_a_gap_the_next_functions_name() {
     let (s, b, l) = opened(LANGUAGES).await;
@@ -366,17 +379,7 @@ async fn files_that_may_take_nearly_all_the_memory_leave_small_ones_their_turn()
         .map(|k| l.pair(&large(k)).1.parse::<git_fetch::Oid>().unwrap().0)
         .collect();
     let stores = stores(&s);
-    let ended = async || {
-        let shas = shas.clone();
-        let read = stores.read(REPO_ID, Caller::Request, move |c| {
-            let mut ended = 0;
-            for sha in &shas {
-                ended += usize::from(q::kinds(c, sha, "lua")?.is_some());
-            }
-            Ok(ended)
-        });
-        read.await.unwrap()
-    };
+    let ended = || ended(&stores, &shas);
     // All of them at once: each is sent without colours first, and then waited for.
     for _ in 0..2 {
         for k in 0..LARGE {
@@ -399,6 +402,71 @@ async fn files_that_may_take_nearly_all_the_memory_leave_small_ones_their_turn()
     let after = ended().await;
     assert!(after - before < SMALL - 1, "{before}, then {after}");
     assert!(after < LARGE, "they were done: nothing was shown");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_over_1_mb_gets_its_turn_between_the_middling_and_small_ones_of_another_pr() {
+    const MID: usize = 24;
+    const SMALL: usize = 60;
+    let s = start_with(ahead).await;
+    let b = tomsj(&s).await;
+    let pr = state_pr(&s, &b, TYPICAL).await;
+    let l = listed(&s, &b, &pr).await;
+    let other = s.sign_in("ilze-k").await;
+    let theirs = open_prs(&s, &other, "repo:acme/web").await.remove(0);
+    // One PR's files of 330 KB and of 115 KB, each of which takes all its time.
+    let mid = |k: usize| format!("mid/{k}.lua");
+    let small = |k: usize| format!("small/{k}.lua");
+    let mid_of = |k| json!({ "path": mid(k), "text": tags(300 + k, 4_000) });
+    let small_of = |k| json!({ "path": small(k), "text": tags(500 + k, 1_400) });
+    let changes: Vec<Value> = (0..MID)
+        .map(mid_of)
+        .chain((0..SMALL).map(small_of))
+        .collect();
+    push(&s, &l.pr, json!({ "changes": changes })).await;
+    let l = until(WAIT, "the PR's files", || async {
+        let l = listed(&s, &b, &l.pr).await;
+        l.files.contains_key(&small(0)).then_some(l)
+    })
+    .await;
+    quiet(&s).await;
+    let shas: Vec<Sha> = (0..MID)
+        .map(|k| l.pair(&mid(k)).1.parse::<git_fetch::Oid>().unwrap().0)
+        .collect();
+    let stores = stores(&s);
+    let ended = || ended(&stores, &shas);
+    for k in 0..SMALL {
+        for path in [(k < MID).then(|| mid(k)), Some(small(k))]
+            .into_iter()
+            .flatten()
+        {
+            let get = s.http.get(format!("{}{}", s.server, l.at(&path)));
+            tokio::spawn(get.header("cookie", b.header()).send());
+        }
+    }
+    until(WAIT, "the first middling file's end", || async {
+        (ended().await > 0).then_some(())
+    })
+    .await;
+
+    // Someone else's file of over 1 MB, which needs nearly all the memory.
+    let large = "large/one.lua";
+    let change = json!({ "path": large, "text": tags(999, 16_000) });
+    push(&s, &theirs, json!({ "changes": [change] })).await;
+    let theirs = until(WAIT, "the large file", || async {
+        let l = listed(&s, &other, &theirs).await;
+        l.files.contains_key(large).then_some(l)
+    })
+    .await;
+    let before = ended().await;
+    while theirs.diff(&s, &other, large).await["pending"] != Value::Null {}
+    let meanwhile = ended().await - before;
+    // The one that ran when it was asked for, and one more for a machine with much else to do.
+    assert!(
+        meanwhile <= 2,
+        "{meanwhile} middling files went before it, after {before} of {MID}"
+    );
+    assert!(before + meanwhile < MID, "there were more to come");
 }
 
 #[tokio::test(flavor = "multi_thread")]
