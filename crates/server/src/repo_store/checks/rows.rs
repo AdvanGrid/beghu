@@ -120,8 +120,10 @@ enum Same<'a> {
     Status(&'a str),
     /// The App, the workflow and the event, and the name.
     Workflow(Option<&'a str>, &'a str, &'a str, &'a str),
-    /// Of a run whose workflow isn't known: the App, the suite and the name.
+    /// Of a run whose workflow or event isn't known: the App, the suite and the name.
     Suite(Option<&'a str>, Option<i64>, &'a str),
+    /// Of one whose suite isn't either, as `workflow_job` leaves both out: the workflow and the name.
+    Job(Option<&'a str>, &'a str),
 }
 
 fn same(c: &ChecksRow) -> Same<'_> {
@@ -131,6 +133,7 @@ fn same(c: &ChecksRow) -> Same<'_> {
         (_, Some(w), Some(e)) => Same::Workflow(app, w, e, &c.name),
         // Another App's suite is one per commit, whatever it does: nothing else tells its attempts
         // apart. Actions has one a run.
+        _ if app == Some(ACTIONS) && c.suite.is_none() => Same::Job(c.workflow.as_deref(), &c.name),
         _ if app == Some(ACTIONS) => Same::Suite(app, c.suite, &c.name),
         _ => Same::Suite(app, None, &c.name),
     }

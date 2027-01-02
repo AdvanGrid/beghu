@@ -817,7 +817,7 @@ fn checks_heard(sinks: &Sinks, in_flight: &Arc<InFlight>, d: Delivery) {
     };
     let (control, in_flight) = (sinks.control.clone(), in_flight.clone());
     app.spawn(move |app| async move {
-        crate::repo_store::checks_heard(&app, heard).await;
+        crate::repo_store::checks_heard(&app, heard, d.received_at).await;
         settle(&control, &in_flight, &d.guid).await;
     });
 }

@@ -1,4 +1,4 @@
-//! Reading PRs' checks from GitHub: one GraphQL query for up to ten PRs' rollups and up to
+//! Reading PRs' checks from GitHub: one GraphQL query for up to forty PRs' rollups and up to
 //! [`COMMITS`] of their older commits, and another for each hundred checks a PR has past its first.
 //! It costs one point whatever it asks (docs/research/github-check-webhooks.md).
 //!
@@ -10,7 +10,7 @@
 
 use super::super::Target;
 use super::super::read::tell;
-use super::drive::{Due, What};
+use super::drive::{Due, What, Why};
 use super::rows::{self, CommitChecks};
 use crate::App;
 use crate::github::{Answered, CallError, Error};
@@ -458,7 +458,7 @@ pub(super) async fn batch(app: &App, batch: &[Due]) -> Result<Done, Failed> {
         return Ok(done);
     }
     let asked = crate::now_ms();
-    let ahead = !batch.iter().any(|d| d.wanted);
+    let ahead = !batch.iter().any(|d| d.why == Why::Asked);
     let commits: Vec<(String, Vec<i64>)> = commits.into_iter().collect();
     let mut read: HashMap<i64, (String, Vec<ChecksRow>)> = HashMap::new();
     let mut counted: Vec<(i64, String, CommitChecks)> = Vec::new();

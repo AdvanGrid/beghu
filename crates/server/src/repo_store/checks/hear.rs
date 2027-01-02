@@ -185,8 +185,9 @@ pub(crate) fn parse(event: &str, payload: &[u8]) -> Result<Option<Heard>, serde_
     }))
 }
 
-/// Puts what a delivery says into the repo's store, and has what it doesn't say read in a moment.
-pub(crate) async fn heard(app: &App, h: Heard) {
+/// Puts what a delivery that came at `received` (Unix ms) says into the repo's store, and has what it
+/// doesn't say read in a moment.
+pub(crate) async fn heard(app: &App, h: Heard, received: i64) {
     let s = app.repo_store();
     if !s.cfg.read_ahead {
         return;
@@ -231,9 +232,9 @@ pub(crate) async fn heard(app: &App, h: Heard) {
         tell(app, &at(number), &["checks"]);
     }
     for number in heads {
-        drive::settle(app, at(number), drive::What::Head);
+        drive::settle(app, at(number), drive::What::Head, received);
     }
     for number in older {
-        drive::settle(app, at(number), drive::What::Commits);
+        drive::settle(app, at(number), drive::What::Commits, received);
     }
 }

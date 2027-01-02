@@ -88,7 +88,7 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use control_db::Control;
 use mirror_db::Mirrors;
 use std::future::IntoFuture as _;
@@ -612,6 +612,7 @@ pub fn router(app: App) -> Router {
         .route("/ops", post(ops::post))
         .route("/resync", post(reconcile::resync))
         .route("/prefs", patch(prefs::patch))
+        .route("/open", put(repo_store::open))
         .route(
             "/{owner}/{repo}/pulls/{number}/runs",
             post(analyses::runs::start_button),

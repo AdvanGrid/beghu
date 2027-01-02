@@ -24,6 +24,7 @@ missing?: Array<MissingPermission>,
  */
 checks: Array<PullCheck>, 
 /**
- * How the checks of each commit went, by its SHA, for those beghu knows of.
+ * How the checks of each commit went, by its SHA, for those beghu knows of: one it sees none of
+ * is left out while it may not see them all.
  */
 commits: { [key in string]: CommitChecks }, };

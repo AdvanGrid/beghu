@@ -463,61 +463,229 @@ async fn a_run_of_73_deliveries_takes_few_reads_and_ends_right() {
     );
 }
 
+/// The most reads deliveries over `over` may cause: one each half second ([`checks`]), and a last.
+fn most(over: Duration) -> u64 {
+    over.as_millis() as u64 / 500 + 1
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn while_someone_looks_unfinished_checks_are_read_every_so_often() {
+async fn however_many_prs_run_and_whichever_is_open_a_repo_takes_one_read_at_a_time() {
     let s = start_with(|c| {
         checks(c);
         c.repo_store.checks_every = Duration::from_secs(1);
     })
     .await;
     let b = tomsj(&s).await;
+    let mut all = open_prs(&s, &b, &format!("repo:{REPO}")).await;
+    // Their runs end within the first hundred checks a read asks for.
+    all.retain(|p| ![fixture::state::LARGE, THIRTY_JOBS].contains(&p.number));
+    all.truncate(12);
+    let shown = state_pr(&s, &b, CHECKS_RUNNING).await;
+    for pr in all.iter().chain([&shown]) {
+        until_checks(&s, &b, pr, "the checks", |c| c["read"] == true).await;
+    }
+    let mut tab = s.stream(&b).await;
+    let name = tab.reset().await;
+    for (several, what) in [(&all[..2], "two"), (&all[..], "twelve")] {
+        // One of them is open, and so is one whose checks stand unfinished.
+        for pr in [&several[0], &shown] {
+            assert_eq!(select(&s, &b, pr).await, 204);
+        }
+        quiet(&s).await;
+        for pr in [&several[0], &shown] {
+            assert_eq!(open(&s, &b, &name, Some(pr)).await, 204);
+        }
+        let (asked, before) = (reads(&s).await, delivered(&s).await);
+        let started = Instant::now();
+        for pr in several {
+            let run = json!({ "repo": pr.repo, "number": pr.number, "jobs": 4, "over": 4.0 });
+            s.fake("POST", "/checks/run", run).await;
+        }
+        for pr in several {
+            until_checks(&s, &b, pr, "its run", |c| {
+                let all = c["checks"].as_array().unwrap();
+                let of = |w: &str| {
+                    all.iter()
+                        .filter(|c| c["workflow"] == w)
+                        .collect::<Vec<_>>()
+                };
+                let ran = of("Matrix");
+                ran.len() == 4 && ran.iter().all(|c| c["state"] == "passed")
+            })
+            .await;
+        }
+        let n = reads(&s).await - asked;
+        let over = started.elapsed();
+        assert!(delivered(&s).await > before + 8 * several.len() as u64);
+        assert!(n >= 2 && n <= most(over), "{what}: {n} reads in {over:?}");
+        open(&s, &b, &name, None).await;
+        quiet(&s).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn while_a_pr_is_open_its_unfinished_checks_are_read_every_so_often() {
+    let mut s = start_with(often).await;
+    let b = tomsj(&s).await;
     let pr = read(&s, &b, CHECKS_RUNNING).await;
     let done = read(&s, &b, TYPICAL).await;
-    quiet(&s).await;
-    let asked = reads(&s).await;
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(reads(&s).await, asked, "nobody looks");
-
-    // A PR whose checks are finished isn't read again.
-    let tab = s.stream(&b).await;
-    select(&s, &b, &done).await;
-    quiet(&s).await;
-    let asked = reads(&s).await;
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(reads(&s).await, asked, "nothing runs");
-
-    // One whose aren't is, until they are. No webhook comes of these.
+    // No webhook comes of anything here.
     s.fake("PUT", "/webhooks", json!({ "url": null })).await;
-    select(&s, &b, &pr).await;
-    until(WAIT, "three reads", || async {
-        (reads(&s).await >= asked + 3).then_some(())
-    })
-    .await;
+    let mut tab = s.stream(&b).await;
+    let name = tab.reset().await;
+    /// None is made in three times as long as there is between two.
+    async fn none(s: &Stack, why: &str) {
+        quiet(s).await;
+        let asked = reads(s).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(reads(s).await, asked, "{why}");
+    }
+    async fn more(s: &Stack, why: &str) {
+        let asked = reads(s).await;
+        until(WAIT, why, || async {
+            (reads(s).await >= asked + 3).then_some(())
+        })
+        .await;
+    }
+
+    // Selected, as a pointer over its row does too, and not opened.
+    assert_eq!(select(&s, &b, &pr).await, 204);
+    none(&s, "nobody has it open").await;
+    assert_eq!(open(&s, &b, &name, Some(&done)).await, 204);
+    none(&s, "its checks are finished").await;
+    assert_eq!(open(&s, &b, &name, Some(&pr)).await, 204);
+    more(&s, "it's open").await;
+    // The tab's stream goes on, with the PR closed in it.
+    assert_eq!(open(&s, &b, &name, None).await, 204);
+    none(&s, "it was closed").await;
+
+    // Another account's tab can't be spoken for, nor can a repo one may not read.
+    let other = s.sign_in("newcomer").await;
+    let mut theirs = s.stream(&other).await;
+    let their_name = theirs.reset().await;
+    assert_eq!(open(&s, &other, &their_name, Some(&pr)).await, 404);
+    assert_eq!(open(&s, &b, &their_name, Some(&pr)).await, 404);
+    none(&s, "nobody who may has it open").await;
+
+    // The server restarts: nothing is selected, the tab says what it shows by its new name.
+    assert_eq!(open(&s, &b, &name, Some(&pr)).await, 204);
+    s.restart_with(often).await;
+    s.fake("PUT", "/webhooks", json!({ "url": null })).await;
+    assert_eq!(open(&s, &b, &name, Some(&pr)).await, 404);
+    none(&s, "no tab is there").await;
+    let mut tab = s.stream(&b).await;
+    let name = tab.reset().await;
+    assert_eq!(open(&s, &b, &name, Some(&pr)).await, 204);
+    more(&s, "it's open again").await;
+
+    // And it stops with the tab.
+    drop(tab);
+    none(&s, "the tab closed").await;
+
+    // Once its checks are finished, there's nothing to wait for.
+    let mut tab = s.stream(&b).await;
+    let name = tab.reset().await;
+    assert_eq!(open(&s, &b, &name, Some(&pr)).await, 204);
     for name in ["CI / e2e", "CI / server", "CI / docker", "Perf / compare"] {
         moves(&s, &pr, name, "success", json!({})).await;
     }
     until_checks(&s, &b, &pr, "their end", |c| {
-        c["checks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|c| ["passed", "skipped"].contains(&c["state"].as_str().unwrap()))
+        let all = c["checks"].as_array().unwrap();
+        let over = |c: &Value| ["passed", "skipped"].contains(&c["state"].as_str().unwrap());
+        all.iter().all(over)
     })
     .await;
-    quiet(&s).await;
-    let asked = reads(&s).await;
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(reads(&s).await, asked, "they're finished");
-
-    // And it stops as the last tab closes.
-    moves(&s, &pr, "CI / e2e", "in_progress", json!({})).await;
-    select(&s, &b, &pr).await;
-    until_checks(&s, &b, &pr, "running again", |c| is(c, "e2e", "running")).await;
-    drop(tab);
-    quiet(&s).await;
+    none(&s, "they're finished").await;
 }
 
-/// Reads every second what someone looks at, for a test to see what GitHub stopped granting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fifth_of_the_quota_is_left_to_what_someone_asks_for() {
+    let s = start_with(often).await;
+    let b = tomsj(&s).await;
+    let pr = read(&s, &b, CHECKS_RUNNING).await;
+    let mut tab = s.stream(&b).await;
+    let name = tab.reset().await;
+    quiet(&s).await;
+    s.fake("PUT", "/quota", json!({ "remaining": 900 })).await;
+    // Its answer says how little is left.
+    select(&s, &b, &pr).await;
+    until(WAIT, "the selection's read", || async {
+        quiet(&s).await;
+        (reads(&s).await > 0).then_some(())
+    })
+    .await;
+    let asked = reads(&s).await;
+    // Open, and with a webhook: what the webhook says shows, and nothing is read.
+    assert_eq!(open(&s, &b, &name, Some(&pr)).await, 204);
+    moves(&s, &pr, "CI / docker", "in_progress", json!({})).await;
+    until_checks(&s, &b, &pr, "docker", |c| is(c, "docker", "running")).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(reads(&s).await, asked);
+    select(&s, &b, &pr).await;
+    until(WAIT, "another selection's read", || async {
+        (reads(&s).await > asked).then_some(())
+    })
+    .await;
+    let asked = reads(&s).await;
+    s.fake("PUT", "/quota", json!({ "remaining": null })).await;
+    until(WAIT, "the rest", || async {
+        (reads(&s).await >= asked + 3).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_jobs_of_one_name_are_two_checks_before_anything_says_their_suites() {
+    let s = start_with(webhooks_alone).await;
+    let b = tomsj(&s).await;
+    let pr = read(&s, &b, TYPICAL).await;
+    // Their `workflow_job` comes, and the `check_run` that names the suite is late.
+    let lost = json!({ "drop": 2, "drop_only": "check_run.created" });
+    s.fake("POST", "/faults/webhooks", lost).await;
+    moves(&s, &pr, "Nightly / deploy", "queued", json!({})).await;
+    moves(&s, &pr, "Weekly / deploy", "in_progress", json!({})).await;
+    let c = until_checks(&s, &b, &pr, "both", |c| states(c, "deploy").len() == 2).await;
+    assert_eq!(states(&c, "deploy"), ["running", "queued"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_status_links_only_to_a_web_page() {
+    let s = start_with(webhooks_alone).await;
+    let b = tomsj(&s).await;
+    let pr = read(&s, &b, TYPICAL).await;
+    let said = [
+        ("ci/web", "https://ci.example.com/1", true),
+        ("ci/script", "javascript:alert(1)", false),
+        ("ci/data", "data:text/html,<script>alert(1)</script>", false),
+        ("ci/none", "", false),
+    ];
+    for (context, url, _) in said {
+        let more = json!({ "status": true, "url": url });
+        moves(&s, &pr, context, "success", more).await;
+    }
+    // As the webhooks have them, and then as a read does.
+    for how in ["webhooks", "a read"] {
+        let c = until_checks(&s, &b, &pr, how, |c| {
+            said.iter().all(|(context, ..)| is(c, context, "passed"))
+        })
+        .await;
+        for (context, url, links) in said {
+            let all = c["checks"].as_array().unwrap();
+            let one = all.iter().find(|c| c["name"] == context).unwrap();
+            let want = if links { json!(url) } else { Value::Null };
+            assert_eq!(one["url"], want, "{context}, by {how}");
+        }
+        let asked = reads(&s).await;
+        select(&s, &b, &pr).await;
+        until(WAIT, "the read", || async {
+            (reads(&s).await > asked).then_some(())
+        })
+        .await;
+        quiet(&s).await;
+    }
+}
+
+/// Reads every second what's open and unfinished.
 fn often(c: &mut beghu_server::Config) {
     checks(c);
     c.repo_store.checks_every = Duration::from_secs(1);
@@ -541,6 +709,7 @@ async fn without_checks_or_commit_statuses_what_is_missing_is_named() {
     let s = start_with(often).await;
     let b = tomsj(&s).await;
     let pr = read(&s, &b, OTHER_CI).await;
+    let jobs = read(&s, &b, TYPICAL).await;
     let _tab = s.stream(&b).await;
     let listed = |c: &Value| c["checks"].as_array().unwrap().len();
 
@@ -558,6 +727,14 @@ async fn without_checks_or_commit_statuses_what_is_missing_is_named() {
     grants(&s, "grant", &["statuses"]).await;
     let c = until_checks(&s, &b, &pr, "the statuses", |c| listed(c) == 2).await;
     assert_eq!(missing(&c), ["Checks"]);
+    // A commit beghu sees no check of may have some: nothing is said of it.
+    until_checks(&s, &b, &jobs, "no statuses", |c| {
+        c["read"] == true && c["commits"] == json!({})
+    })
+    .await;
+    let p = section(&s, &b, &jobs).await;
+    assert!(p["last_commits"][0]["checks"].is_null(), "{p}");
+    assert!(p["checks"]["counts"].is_null(), "{p}");
     grants(&s, "grant", &["checks"]).await;
     let c = until_checks(&s, &b, &pr, "both", |c| listed(c) == 3).await;
     assert!(missing(&c).is_empty(), "{c}");

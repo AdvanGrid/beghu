@@ -28,7 +28,8 @@ use ts_rs::TS;
 #[derive(Serialize, TS, Default)]
 #[ts(export)]
 pub struct PullChecksBrief {
-    /// Left out until they're read.
+    /// Left out until they're read, and when there are none that beghu sees while it may not see them
+    /// all.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub counts: Option<CheckCounts>,
@@ -65,7 +66,8 @@ pub struct PullChecks {
     pub missing: Vec<MissingPermission>,
     /// Failed first, then running, queued, waiting, passed and skipped.
     pub checks: Vec<PullCheck>,
-    /// How the checks of each commit went, by its SHA, for those beghu knows of.
+    /// How the checks of each commit went, by its SHA, for those beghu knows of: one it sees none of
+    /// is left out while it may not see them all.
     pub commits: BTreeMap<String, CommitChecks>,
 }
 
@@ -118,6 +120,18 @@ pub struct PullCheck {
 pub(in super::super) struct Stored {
     pub counts: Option<CheckCounts>,
     pub commits: HashMap<String, CommitChecks>,
+}
+
+impl Stored {
+    /// With some of them not granted (`missing`), that a commit has no checks is only that beghu
+    /// sees none: nothing is said of it.
+    pub fn without(mut self, missing: &[MissingPermission]) -> Stored {
+        if !missing.is_empty() {
+            self.commits.retain(|_, n| n.total > 0);
+            self.counts = self.counts.filter(|n| *n != CheckCounts::default());
+        }
+        self
+    }
 }
 
 /// PR `number`'s, whose head is `head`. `code`: whether what came with Contents may go out.
@@ -248,10 +262,13 @@ pub async fn checks(
         Ok(Some((p.head_sha, stored, listed(&q::checks(c, number)?))))
     });
     let (head, stored, checks) = held.await?.flatten().ok_or(ApiError::Gone)?;
+    let missing = missing(&app, s.account, id).await;
+    let read = stored.counts.is_some();
+    let stored = stored.without(&missing);
     let mut res = json(PullChecks {
         head,
-        read: stored.counts.is_some(),
-        missing: missing(&app, s.account, id).await,
+        read,
+        missing,
         checks,
         commits: stored.commits.into_iter().collect(),
     });

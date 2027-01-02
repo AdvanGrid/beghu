@@ -18,6 +18,7 @@ import { createSignal, untrack } from "solid-js";
 import { accountHeaders } from "./account";
 import { atOfPath, atString, type At } from "./at";
 import type { StreamFetch } from "./bindings/StreamFetch";
+import { shows, watchOpened } from "./opened";
 
 /** The rest a held key's repeats never reach (IssueList.tsx, `PRELOAD_REST_MS`). */
 const KEYS_REST_MS = 150;
@@ -138,17 +139,22 @@ const pullOf = (path: string): At | undefined => (path.includes("/pull/") ? atOf
 let keyed = false;
 let resting: ReturnType<typeof setTimeout> | undefined;
 
-/** The tab went to `path` (router.tsx): if it's a PR's, the PR is selected. */
+/** The tab went to `path` (router.tsx): if it's a PR's, the PR is selected, and open (opened.ts). */
 export function wentTo(path: string): void {
   clearTimeout(resting);
   const a = pullOf(path);
-  if (!a || Number.isNaN(a.number)) return;
-  if (keyed) resting = setTimeout(select, KEYS_REST_MS, a, path);
-  else select(a, path);
+  if (!a || Number.isNaN(a.number)) return shows(undefined);
+  const there = () => {
+    select(a, path);
+    shows(a);
+  };
+  if (keyed) resting = setTimeout(there, KEYS_REST_MS);
+  else there();
 }
 
-/** Watches the pointer and the keys, for the page's life. */
+/** Watches the pointer, the keys and whether the tab is in front, for the page's life. */
 export function watchSelecting(): void {
+  watchOpened();
   let over: Element | null = null;
   let hovering: ReturnType<typeof setTimeout> | undefined;
   addEventListener("keydown", () => (keyed = true), { capture: true, passive: true });

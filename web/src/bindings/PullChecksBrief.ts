@@ -7,7 +7,8 @@ import type { MissingPermission } from "./MissingPermission";
  */
 export type PullChecksBrief = { 
 /**
- * Left out until they're read.
+ * Left out until they're read, and when there are none that beghu sees while it may not see them
+ * all.
  */
 counts?: CheckCounts, 
 /**

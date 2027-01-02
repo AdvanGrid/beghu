@@ -57,7 +57,7 @@ pub(crate) use checks::{
 };
 pub(crate) use code::{LINES_QUERY, SIZES_QUERY};
 pub use file::{diff, line, lines, opening};
-pub use serve::{PullSection, commits, files, section, select};
+pub use serve::{PullSection, commits, files, open, section, select};
 
 use crate::App;
 use crate::config::{Config, RepoStoreConfig};
@@ -248,13 +248,6 @@ impl RepoStore {
         let selected = self.selected.lock().unwrap_or_else(|e| e.into_inner());
         let last = selected.by_account.values().filter_map(|prs| prs.back());
         last.filter(|s| s.pr == (repo, number)).map(|s| s.at).max()
-    }
-
-    /// The PRs that `accounts` selected last, each once.
-    fn looking_at(&self, accounts: &[i64]) -> HashSet<(i64, i64)> {
-        let selected = self.selected.lock().unwrap_or_else(|e| e.into_inner());
-        let last = |a| selected.by_account.get(a)?.back();
-        accounts.iter().filter_map(last).map(|s| s.pr).collect()
     }
 
     fn note_selected(&self, account: i64, pr: (i64, i64)) {

@@ -160,6 +160,17 @@ pub async fn select(s: &Stack, b: &Browser, pr: &Pr) -> u16 {
     res.send().await.unwrap().status().as_u16()
 }
 
+/// The tab whose stream is named `tab` shows `pr` now, or none.
+pub async fn open(s: &Stack, b: &Browser, tab: &str, pr: Option<&Pr>) -> u16 {
+    let pull = pr.map(|pr| {
+        let (owner, repo) = pr.repo.split_once('/').unwrap();
+        json!({ "owner": owner, "repo": repo, "number": pr.number })
+    });
+    let res = s.api_write(b, reqwest::Method::PUT, "/api/open");
+    let res = res.json(&json!({ "tab": tab, "pull": pull })).send().await;
+    res.unwrap().status().as_u16()
+}
+
 pub async fn push(s: &Stack, pr: &Pr, more: Value) -> Value {
     let mut p = json!({ "repo": pr.repo, "number": pr.number });
     for (k, v) in more.as_object().unwrap() {

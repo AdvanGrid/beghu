@@ -21,6 +21,8 @@
 //! - `POST /api/{owner}/{repo}/pulls/{n}/select`: someone looks at the PR now. Its reads go first,
 //!   and GitHub's head is compared with the one read. Nothing on screen waits for it: `204` before
 //!   GitHub is asked anything. It takes the same access as reading the store does.
+//! - `PUT /api/open`: which PR a tab shows now (live.rs). Selecting one is an act, this is how things
+//!   are: what's read every so often of a PR is read while it's open.
 
 use super::checks::{self, CommitChecks, PullChecksBrief};
 use super::folders::{self, PullBusyFolder, PullFolder, RULES};
@@ -38,7 +40,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use mirror_db::Caller;
 use repo_db::{Connection, QueryResult, q};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 const IMMUTABLE: &str = "private, max-age=31536000, immutable";
@@ -208,6 +210,8 @@ pub async fn section(
         f.is_some_and(|f| f.wait.is_none())
     };
     let digest = files_address(&p, read.as_ref());
+    let unseen = checks::missing(app, account, repo).await;
+    let stored = stored.without(&unseen);
     Some(PullSection {
         updating: behind_a_push && !(p.commits_head.is_some() && failed()),
         behind: read
@@ -238,7 +242,7 @@ pub async fn section(
             .collect(),
         checks: PullChecksBrief {
             counts: stored.counts,
-            missing: checks::missing(app, account, repo).await,
+            missing: unseen,
         },
     })
 }
@@ -483,6 +487,48 @@ pub async fn commits(
             })
             .collect(),
     }))
+}
+
+/// What a tab shows now.
+#[derive(Deserialize, TS)]
+#[ts(export)]
+pub struct Open {
+    /// The name its stream gave it.
+    tab: String,
+    /// The PR; `null` for anything else, and while the tab is in the background.
+    pull: Option<OpenPull>,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+pub struct OpenPull {
+    owner: String,
+    repo: String,
+    #[ts(type = "number")]
+    number: i64,
+}
+
+/// `PUT /api/open`: the tab shows this PR, until it says otherwise or its stream ends (live.rs).
+pub async fn open(
+    State(app): State<App>,
+    Extension(s): Extension<Session>,
+    Json(o): Json<Open>,
+) -> Result<StatusCode, ApiError> {
+    let pr = match o.pull {
+        Some(p) => match readable(&app, &s, &p.owner, &p.repo).await {
+            Ok(repo) => Some((repo.id, p.number)),
+            Err(e) => {
+                app.hub().opened(s.account, &o.tab, None);
+                return Err(e);
+            }
+        },
+        None => None,
+    };
+    // One whose stream just ended hears its new name from the next.
+    match app.hub().opened(s.account, &o.tab, pr) {
+        true => Ok(StatusCode::NO_CONTENT),
+        false => Err(ApiError::Gone),
+    }
 }
 
 /// `POST /api/{owner}/{repo}/pulls/{n}/select`.
