@@ -159,7 +159,7 @@ pub struct RepoStoreConfig {
     /// How often git is asked something small to keep its connection (25 s: GitHub closes one that
     /// was silent for 30).
     pub warm_every: Duration,
-    /// How often the unfinished checks of a PR someone looks at are read (30 s).
+    /// How often the unfinished checks of the PRs that are open are read (30 s).
     pub checks_every: Duration,
     /// How long what webhooks say of a repo's checks may settle before what they don't say is read,
     /// and the shortest wait between two such reads (5 s).

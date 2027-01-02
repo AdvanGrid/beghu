@@ -394,6 +394,7 @@ async fn the_stream_is_origin_checked_unbuffered_and_keeps_a_heartbeat() {
     assert!(st.ends_within(SECS).await);
 
     // beghu's own origin, or none (a same-origin EventSource sends none).
+    let mut names = std::collections::HashSet::new();
     for origin in [Some(s.server.clone()), None] {
         let res = open(origin).await.unwrap();
         assert_eq!(res.status(), 200);
@@ -404,15 +405,14 @@ async fn the_stream_is_origin_checked_unbuffered_and_keeps_a_heartbeat() {
         assert_eq!(h["x-beghu-build"], common::BUILD);
         assert!(h.get("content-encoding").is_none());
         let mut st = common::Stream::new(res);
-        assert_eq!(
-            st.next_within(SECS).await,
-            Some(Sse {
-                event: "reset".into(),
-                // The build the server runs: a tab on another build loads afresh on its next
-                // navigation (an EventSource can't read the response's `X-Beghu-Build`).
-                data: format!(r#"{{"build":"{}"}}"#, common::BUILD)
-            })
-        );
+        let reset = st.next_within(SECS).await.unwrap();
+        assert_eq!(reset.event, "reset");
+        let reset: serde_json::Value = serde_json::from_str(&reset.data).unwrap();
+        // The build the server runs: a tab on another build loads afresh on its next navigation (an
+        // EventSource can't read the response's `X-Beghu-Build`).
+        assert_eq!(reset["build"], common::BUILD);
+        // And the stream's own name, by which the tab says what it shows (`PUT /api/open`).
+        assert!(names.insert(reset["tab"].as_str().unwrap().to_owned()));
         assert_eq!(st.next_within(SECS).await.unwrap().event, "status");
         // Then GitHub's state as it is now.
         assert_eq!(
