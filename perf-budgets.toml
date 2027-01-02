@@ -302,9 +302,9 @@ measured = 0
 reason = "PR 191's file list: rows its statements stepped through with no index to seek on (x-beghu-scan-steps), the repo store's counted too: none."
 
 [gates."server.file-diff.ms"]
-max = 28.5
-measured = 24.76
-reason = "The diff of PR 191's largest file, answered from the repo store: its answer time, median of 10. Measured on CI, the slowest of its runs."
+max = 32.7
+measured = 28.4
+reason = "The diff of PR 191's largest file, answered from the repo store: its answer time, median of 10. Measured on CI, the slowest of its runs since the lines carry their kinds (#264): 24.8 before."
 
 [gates."server.file-diff.kb"]
 max = 259.8
