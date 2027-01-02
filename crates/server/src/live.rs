@@ -47,7 +47,7 @@
 //! in the PR view. A tab says so with `PUT /api/open` as that changes, in the name its stream gave
 //! it, and with nothing while it's in the background. It's forgotten as the stream ends, and every
 //! stream opens with a `reset`, on which the tab says it again: so after a reconnect or a restart
-//! beghu knows within the second, and it never takes a PR someone once looked at for an open one.
+//! beghu knows within a second or two, and it never takes a PR someone once looked at for an open one.
 //!
 //! Each account has one broadcast channel, created with its first stream and dropped with its
 //! last, so a mirror write fans out to that account's streams and no one else's. Each browser

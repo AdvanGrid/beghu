@@ -6,6 +6,9 @@
 // The tab goes by the name its stream gave it. Each stream opens with a `reset` that has one, so what
 // the tab shows is said again after a reconnect or a restart of beghu's. One in the background shows
 // nothing: nobody looks, and as it's back in front it says so.
+//
+// It's said once things have stood for a second: the first frame has no request of this beside its own,
+// and a walk down the list says only where it stops.
 import { accountHeaders } from "./account";
 import type { At } from "./at";
 
@@ -16,6 +19,7 @@ let shown: At | undefined;
 let told: string | undefined;
 let telling = false;
 
+const REST_MS = 1000;
 const RETRY_MS = 5000;
 
 const say = (a: At | undefined) => JSON.stringify({ tab, pull: a && !document.hidden ? { owner: a.owner, repo: a.repo, number: a.number } : null });
@@ -37,20 +41,26 @@ async function tell(): Promise<void> {
   telling = false;
 }
 
+let resting: ReturnType<typeof setTimeout> | undefined;
+function tellSoon(): void {
+  clearTimeout(resting);
+  resting = setTimeout(() => void tell(), REST_MS);
+}
+
 /** The tab shows the PR at `a` now, or none. */
 export function shows(a: At | undefined): void {
   shown = a;
-  void tell();
+  tellSoon();
 }
 
 /** The tab has a stream of this name now, of which beghu knows nothing yet. */
 export function noteTab(name: string | undefined): void {
   tab = name;
   told = say(undefined);
-  void tell();
+  tellSoon();
 }
 
 /** Watches whether the tab is in front, for the page's life. */
 export function watchOpened(): void {
-  document.addEventListener("visibilitychange", () => void tell());
+  document.addEventListener("visibilitychange", tellSoon);
 }
