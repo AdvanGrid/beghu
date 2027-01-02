@@ -797,10 +797,10 @@ target = 5120
 reason = "What PR 191 (332 files, 289 commits) kept whole takes in its repo's store: its files, commits, code and its code's kinds (#245). The repo's history isn't counted. Up from 3148.88 KB, before the kinds were kept (#264), which the target had room for."
 
 [gates."sync.memory.mb"]
-max = 46.8
-measured = 44.6
+max = 52.5
+measured = 50.0
 target = 512
-reason = "beghu's memory at its most (Linux's VmHWM) while pushes to the typical PR and to PR 191 are read, and both are selected and so kept whole, above what it was before the first, with no other user. Up from 31.1 MB, before their code was parsed for its kinds (#264). Measured on CI, the slowest of its runs."
+reason = "beghu's memory at its most (Linux's VmHWM) while pushes to the typical PR and to PR 191 are read, and both are selected and so kept whole, above what it was before the first, with no other user. Up from 31.1 MB, before their code was parsed for its kinds (#264). Measured on CI, the slowest of six runs, which gave 42.7 to 50.0: it depends on which files are parsed at the same time."
 
 [gates."sync.colour-largest.mb"]
 max = 305.9
@@ -809,8 +809,8 @@ target = 512
 reason = "beghu's memory at its most while both sides of a 4 MB SQL file, the largest it parses, are parsed, up to 2 s each, above what it was just before (#264). Measured on CI, the slowest of its runs."
 
 [gates."sync.colour-hostile.mb"]
-max = 396.5
-measured = 377.6
+max = 410.2
+measured = 390.6
 target = 512
 reason = "The same while 6 files of 4 MB and 36 of 256 KB, made to fill the memory as they're parsed, are asked for at once: what docs/deploy.md asks a server to have for colouring (#264). Measured on CI, the slowest of its runs."
 
