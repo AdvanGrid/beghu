@@ -100,6 +100,15 @@
 //!   comment's `created_at` and `updated_at`, and the webhooks' payloads carry it. Left out, it's
 //!   the fake's clock. GitHub's clock only moves forward, so an item's `updated_at` never goes
 //!   back: an `at` before it changes the item at its `updated_at`.
+//! - `POST /checks/check {repo, number, name, state, app?, event?, title?, sha?, status?, again?}`:
+//!   moves one check of the PR's head (or of its commit `sha`) to `state`, a check run's status or
+//!   conclusion, and makes it if it isn't there. From its end a check goes on as a re-run: another
+//!   attempt in the same suite. `name` is `server`, or `CI / server` for a workflow's; `status: true`
+//!   makes it a commit status, and `again: true` another run of its workflow (`checks.rs`).
+//! - `POST /checks/run {repo, number, jobs?, over?}`: runs the PR's checks again, or a new run of
+//!   `jobs` jobs, which goes by itself over `over` seconds (27).
+//! - `PUT /checks {hold?, auto?}`: with `hold`, no check moves by itself until it's `false` again;
+//!   `auto` says whether a push starts a run (`--checks auto`).
 //! - `POST /reset`: back to the pristine fixture: no sign-ins, no faults, default lifetimes, the
 //!   real clock, no deliveries logged.
 
@@ -146,6 +155,9 @@ pub(crate) fn router() -> Router<Fake> {
         // All of a large PR's files at once (the perf gates').
         .route("/push", post(push).layer(DefaultBodyLimit::max(64 << 20)))
         .route("/prs", get(prs))
+        .route("/checks/check", post(crate::checks::one))
+        .route("/checks/run", post(crate::checks::run))
+        .route("/checks", put(crate::checks::hold))
         .route("/reset", post(reset))
         .route("/attachments", post(crate::attachments::upload))
 }
@@ -191,10 +203,16 @@ async fn push(State(fake): State<Fake>, axum::Json(p): axum::Json<Pushed>) -> Re
     };
     let at = at.unwrap_or_else(|| fake.now());
     let code = fake.state().code.clone();
+    let ran = crate::checks::ran(&fake);
     let pushed = fake.state().truth.write(move |tx| {
         let done = match &p {
             Pushed::Branch(p) => crate::pulls::push_branch(tx, &code, p, at),
-            Pushed::Pull(p) => crate::pulls::push(tx, &code, p, at),
+            Pushed::Pull(p) => {
+                crate::pulls::push(tx, &code, p, at).and_then(|(answer, mut sent)| {
+                    sent.extend(ran(tx, &p.repo, p.number)?);
+                    Ok((answer, sent))
+                })
+            }
         };
         match done {
             Err(Refused::Sql(e)) => Err(e),
@@ -405,6 +423,7 @@ async fn clear(State(fake): State<Fake>, body: axum::body::Bytes) -> Response {
             fake.state().faults.clear();
             fake.state().webhooks.clear();
             fake.state().git.clear();
+            fake.state().checks.clear();
         }
     }
     ok()
@@ -627,6 +646,7 @@ async fn reset(State(fake): State<Fake>) -> Response {
             fake.state().faults.clear();
             fake.state().webhooks.clear();
             fake.state().git.clear();
+            fake.state().checks.clear();
             fake.state().webhooks.clear_log();
             fake.state().refreshes.clear();
             fake.state().graphql.clear();

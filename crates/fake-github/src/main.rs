@@ -75,6 +75,7 @@ async fn main() {
     let mut webhook_url = None;
     let mut webhook_secret = "fake-github-webhook-secret".to_owned();
     let mut setup_url = None;
+    let mut auto_checks = false;
     while let Some(flag) = args.next() {
         let value = args
             .next()
@@ -99,6 +100,7 @@ async fn main() {
             "--webhook-url" => webhook_url = Some(value),
             "--webhook-secret" => webhook_secret = value,
             "--setup-url" => setup_url = Some(value),
+            "--checks" => auto_checks = value == "auto",
             _ => fail(&format!("unknown flag {flag}")),
         }
     }
@@ -141,6 +143,7 @@ async fn main() {
                 webhook_url,
                 webhook_secret,
                 setup_url,
+                auto_checks,
             };
             let fake = tokio::task::spawn_blocking(move || Fake::open(cfg))
                 .await

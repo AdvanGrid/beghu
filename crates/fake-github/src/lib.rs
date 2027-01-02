@@ -24,6 +24,7 @@ mod api;
 mod app;
 mod attachments;
 mod calls;
+mod checks;
 mod code;
 mod control;
 mod edits;
@@ -79,6 +80,8 @@ pub struct Config {
     /// The App's setup URL, where GitHub sends the browser after an install (`None`: nowhere,
     /// until the control port sets one).
     pub setup_url: Option<String>,
+    /// A push starts a run of checks, as a repo's CI does; otherwise only the control port does.
+    pub auto_checks: bool,
 }
 
 /// GitHub's own lifetimes.
@@ -93,6 +96,7 @@ pub(crate) struct State {
     /// The PRs' code (`code.rs`).
     code: code::Code,
     git: git::Git,
+    checks: checks::Checks,
     /// How many requests came with each kind of token, per endpoint (`calls.rs`).
     calls: calls::Calls,
     cfg: Config,
@@ -230,6 +234,7 @@ impl Fake {
             truth,
             code,
             git: Default::default(),
+            checks: checks::Checks::new(cfg.auto_checks),
             calls: Default::default(),
             setup_url: Mutex::new(cfg.setup_url.clone()),
             ttl: Mutex::new(Ttl::of(&cfg)),
@@ -297,6 +302,7 @@ impl Fake {
         let ctl_app = control::router().with_state(self.clone());
         if let Some(rx) = self.state().webhooks.take_receiver() {
             tokio::spawn(webhooks::run(self.clone(), rx));
+            tokio::spawn(checks::go(self.clone()));
         }
         tokio::try_join!(
             async { axum::serve(api, api_app).await },

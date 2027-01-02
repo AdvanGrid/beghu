@@ -70,7 +70,19 @@ pub const SLOW: i64 = 9_111;
 /// Many of them.
 pub const MANY_SLOW: i64 = 9_112;
 
-pub const STATE_PRS: [StatePr; 12] = [
+/// Its checks are running (`crates/fake-github/src/checks.rs` has what each of these has).
+pub const CHECKS_RUNNING: i64 = 9_113;
+/// A check its base branch requires failed.
+pub const REQUIRED_FAILING: i64 = 9_114;
+/// One it doesn't require did.
+pub const OPTIONAL_FAILING: i64 = 9_115;
+pub const NO_CHECKS: i64 = 9_116;
+/// Thirty jobs of one matrix, one of them failed.
+pub const THIRTY_JOBS: i64 = 9_117;
+/// Checks of an App that isn't GitHub Actions, and commit statuses.
+pub const OTHER_CI: i64 = 9_118;
+
+pub const STATE_PRS: [StatePr; 18] = [
     StatePr {
         number: LARGE,
         title: "Large: 332 files in 289 commits, beghu's PR 191 as it merged",
@@ -190,5 +202,77 @@ pub const STATE_PRS: [StatePr; 12] = [
         head_ref: "state/many-slow",
         fork: None,
         code: Code::ManySlow,
+    },
+    StatePr {
+        number: CHECKS_RUNNING,
+        title: "Checks running: two running, two queued",
+        body: "They stand still until something starts a run.",
+        base_ref: "main",
+        head_ref: "state/checks-running",
+        fork: None,
+        code: Code::Old {
+            pr: 212,
+            commits: 2,
+        },
+    },
+    StatePr {
+        number: REQUIRED_FAILING,
+        title: "Required check failing: `server`, of 7",
+        body: "Its base branch requires it.",
+        base_ref: "main",
+        head_ref: "state/required-failing",
+        fork: None,
+        code: Code::Old {
+            pr: 212,
+            commits: 2,
+        },
+    },
+    StatePr {
+        number: OPTIONAL_FAILING,
+        title: "Optional check failing: `e2e`, of 7",
+        body: "Its base branch doesn't require it.",
+        base_ref: "main",
+        head_ref: "state/optional-failing",
+        fork: None,
+        code: Code::Old {
+            pr: 212,
+            commits: 2,
+        },
+    },
+    StatePr {
+        number: NO_CHECKS,
+        title: "No checks: no CI ran on it",
+        body: "Nor on any of its commits.",
+        base_ref: "open",
+        head_ref: "state/no-checks",
+        fork: None,
+        code: Code::Merged {
+            pr: 218,
+            commits: 2,
+        },
+    },
+    StatePr {
+        number: THIRTY_JOBS,
+        title: "Thirty checks: a matrix of 30 jobs, one failed",
+        body: "More than the panel shows at once.",
+        base_ref: "open",
+        head_ref: "state/thirty-jobs",
+        fork: None,
+        code: Code::Merged {
+            pr: 218,
+            commits: 2,
+        },
+    },
+    StatePr {
+        number: OTHER_CI,
+        title: "Checks that aren't GitHub Actions: an App's and two commit statuses",
+        body: "Nothing says how far those are before they end.",
+        base_ref: "open",
+        head_ref: "state/other-ci",
+        fork: None,
+        code: Code::Merged {
+            pr: 218,
+            commits: 2,
+        },
     },
 ];

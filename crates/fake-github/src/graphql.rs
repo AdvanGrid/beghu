@@ -37,6 +37,8 @@
 //!   with its `number` (relates-to its first page of 100).
 //! - `CommitLines(owner, name, o0, o1, …)` and `BlobSizes(owner, name, o0, …)`: what the repo's git
 //!   has of each object, by SHA (`objects.rs`).
+//! - `PullChecks(owner, name, n0, a0, …, c0, …)` and `SweepPullChecks(owner, name, after)`: PRs' and
+//!   commits' checks (`checks.rs`).
 //!
 //! The control port's `/state` counts the calls made with an installation token and with a
 //! user's, and the calls of each operation.
@@ -1082,6 +1084,12 @@ async fn graphql(
     if matches!(&*op, "CommitLines" | "BlobSizes") {
         let secret = api::bearer(&headers).unwrap_or_default();
         let mut res = crate::objects::answer(&fake, token, secret, &op, &vars).await;
+        res.extensions_mut().insert(cost);
+        return res;
+    }
+    if matches!(&*op, "PullChecks" | "SweepPullChecks") {
+        let secret = api::bearer(&headers).unwrap_or_default();
+        let mut res = crate::checks::answer(&fake, token, secret, &op, &vars).await;
         res.extensions_mut().insert(cost);
         return res;
     }

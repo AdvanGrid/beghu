@@ -47,6 +47,7 @@ async fn start() -> Fake {
         webhook_url: Some("http://127.0.0.1:9/webhook".into()),
         webhook_secret: "test-webhook-secret".into(),
         setup_url: None,
+        auto_checks: false,
     };
     let fake = tokio::task::spawn_blocking(move || fake_github::Fake::open(cfg))
         .await

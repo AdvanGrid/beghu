@@ -325,6 +325,7 @@ async fn start_seeded(
         webhook_url: None,
         webhook_secret: WEBHOOK_SECRET.into(),
         setup_url: None,
+        auto_checks: false,
     };
     let fake = tokio::task::spawn_blocking(move || fake_github::Fake::open(fake_cfg))
         .await
