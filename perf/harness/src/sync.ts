@@ -231,6 +231,7 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
     const allowed = Math.max(RUN_READS, readsOver(over));
     const stretched = Math.max(0, Math.min(n, allowed) - RUN_READS);
     const why = `${all} deliveries over ${over.toFixed(1)} s, which allows ${allowed} reads: ${n} made${stretched ? `, ${stretched} of them not counted, as the run took longer than 27 s` : ""}`;
+    console.log(`${gate}: ${why}`);
     return { values: { [gate]: n - stretched }, evidence: { [gate]: [why, ...each] } };
   };
 
@@ -336,16 +337,8 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
         return { values: { "sync.select.requests": n }, evidence: { "sync.select.requests": each } };
       },
     },
-    // At GitHub's pace, so each takes half a minute: once. One PR that nobody has open, and three at
-    // once, one of them open: the repo's reads are as many. None is TYPICAL, whose disk `sync.disk` has.
+    // At GitHub's pace, so it takes half a minute: once. Nobody has the PR open.
     inFirstRound("sync.checks", ["sync.checks.requests"], () => runs("sync.checks.requests", [NO_CHECKS])),
-    inFirstRound("sync.checks-three", ["sync.checks-three.requests"], async () => {
-      await select(NO_CHECKS);
-      await shows(NO_CHECKS);
-      const sample = await runs("sync.checks-three.requests", [NO_CHECKS, SLOW, MANY_SLOW]);
-      await shows(null);
-      return sample;
-    }),
     inFirstRound("sync.disk", ["sync.disk.kb", "sync.disk-large.kb"], async () => {
       // Selecting a PR has all of its files kept, not its first screen's alone.
       for (const number of [TYPICAL, LARGE]) {
@@ -361,6 +354,15 @@ export async function syncProbes(stack: Stack): Promise<Probe[]> {
     inFirstRound("sync.memory", ["sync.memory.mb"], async () => {
       await push(LARGE);
       return { values: { "sync.memory.mb": resident(stack, "VmHWM") - idle } };
+    }),
+    // And three PRs' at once, one of them open: the repo's reads are as many. After `sync.disk`, as
+    // another PR's selection lets go of what's kept of the one selected before.
+    inFirstRound("sync.checks-three", ["sync.checks-three.requests"], async () => {
+      await select(NO_CHECKS);
+      await shows(NO_CHECKS);
+      const sample = await runs("sync.checks-three.requests", [NO_CHECKS, SLOW, MANY_SLOW]);
+      await shows(null);
+      return sample;
     }),
     // Last: its peak would be the other's.
     inFirstRound("sync.file-huge", ["sync.file-huge.ms", "sync.file-huge.git", "sync.file-huge.mb"], async () => {
