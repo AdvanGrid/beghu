@@ -339,6 +339,30 @@ test.describe("a PR's tabs", () => {
     await showsTab(page, "checks");
   });
 
+  test("a swipe from what its tab had while it loaded ends as any, though that's gone by then", async ({ page }) => {
+    let answer!: () => void;
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route("**/pulls/9117/checks", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(THIRTY_JOBS);
+    await expect(tab(page, "brief")).toBeVisible();
+    await tab(page, "checks").click();
+    await expect(by(page, "tab-loading")).toHaveCount(1);
+    // The finger comes down in the empty tab, on what the list takes the place of.
+    const at = (await by(page, "tab-loading").boundingBox())!;
+    await by(page, "tab-loading").evaluate((el) => ((el as HTMLElement).style.height = "200px"));
+    const finger = await press(page, { x: 330, y: at.y + 50 });
+    answer();
+    await expect(by(page, "check-list")).toBeVisible();
+    await finger.move({ x: 100, y: at.y + 50 });
+    await expect(by(page, "pull-beside")).toHaveAttribute("data-tab", "commits");
+    finger.rest(400);
+    await finger.lift();
+    await showsTab(page, "commits");
+  });
+
   test("a swipe keeps each tab's place once the title has scrolled away", async ({ page }) => {
     await openPr(page, LARGE, "commits");
     await expect(by(page, "commit").first()).toBeVisible();
