@@ -2,7 +2,7 @@
 // checks/serve.rs). They change while they run, so nothing of them is cached: one request as a tab
 // that shows them opens, and one as a `pull` push says they changed (at most one a second a PR), or
 // the stream starts over. What the tab had of the last few PRs shows until the new answer is here.
-import { createSignal, onCleanup } from "solid-js";
+import { createSignal, onCleanup, untrack } from "solid-js";
 import { Gone, request, SessionEnded, signIn } from "../api";
 import { atString, type At } from "../at";
 import type { CheckCounts } from "../bindings/CheckCounts";
@@ -35,7 +35,8 @@ export function createChecks(a: At) {
       const now = await request<PullChecks>(api(a, "checks"));
       keep(key, now);
       if (over || mine !== asked) return;
-      setValue(now);
+      // The same again draws nothing again: each commit's row reads it.
+      if (JSON.stringify(now) !== JSON.stringify(untrack(value))) setValue(now);
       setFailed(undefined);
     } catch (e) {
       if (over || mine !== asked) return;
