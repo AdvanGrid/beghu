@@ -40,15 +40,14 @@ use super::code::{MOST_LINES, SUBMODULE};
 use super::diffs::{self, Came, Pair, What};
 use super::folders::PullFile;
 use super::kinds::{self, Kinds, Langs};
-use super::serve::{PullFiles, immutable, list, readable, target};
+use super::serve::{PullFiles, immutable, json, list, readable, target};
 use crate::App;
 use crate::analyses::runs::pr_number;
 use crate::auth::Session;
 use crate::error::ApiError;
-use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderValue, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use code_kinds::{Definition, Lang, Plain, Words};
 use diff::{Change, Diff, Line, Part, read_lines};
 use repo_db::{Connection, File, QueryResult, RepoStores, Sha, q};
@@ -603,7 +602,7 @@ pub async fn opening(
 
 /// An answer that will be another.
 fn for_now(body: impl Serialize) -> Response {
-    let mut res = Json(body).into_response();
+    let mut res = json(body);
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res

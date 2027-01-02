@@ -352,8 +352,18 @@ pub struct PullCommitAuthor {
     pub login: Option<String>,
 }
 
+/// `body` as JSON, as `Json` answers it. That one writes into a `BytesMut`, which takes a diff of a
+/// MB or two, its lines a string each, three times as long as a `Vec` does.
+pub(super) fn json(body: impl Serialize) -> Response {
+    match serde_json::to_vec(&body) {
+        Ok(json) => ([(header::CONTENT_TYPE, "application/json")], json).into_response(),
+        // `Json` says why it can't be written.
+        Err(_) => Json(body).into_response(),
+    }
+}
+
 pub(super) fn immutable(body: impl Serialize) -> Response {
-    let mut res = Json(body).into_response();
+    let mut res = json(body);
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
     res
