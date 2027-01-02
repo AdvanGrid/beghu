@@ -20,9 +20,8 @@ pub type Seed = Box<dyn Fn(&Transaction) -> rusqlite::Result<()> + Send + Sync>;
 
 /// The truth file, behind one writer connection and one reader. The fake is a dev tool serving a
 /// few users, so writes take turns on the writer and reads on the reader, off the async runtime.
-/// The file is in WAL mode, so a read sees the last commit and never waits for a write: a commit
-/// can take seconds on a machine busy writing to disk, and every read (the control port's
-/// `/state`, which `./dev-ctl` gives 5 s; token checks; GraphQL) used to queue behind it.
+/// The file is in WAL mode, so a read sees the last commit and never waits for a write, however
+/// long: not the control port's `/state`, which `./dev-ctl` gives 5 s, nor token checks or GraphQL.
 #[derive(Clone)]
 pub struct Truth(Arc<Inner>);
 
@@ -165,6 +164,10 @@ fn copy_fixture(path: &Path, fixture: &Path, seed: &Seed) -> Result<Connection, 
 fn open_writer(path: &Path) -> Result<Connection, Error> {
     let conn = Connection::open(path)?;
     pool::configure(&conn, ConnKind::Writer)?;
+    // The truth is a copy to throw away, so a commit doesn't wait for the disk: on a busy one it took
+    // seconds, and GitHub's pace (a run's checks, a second apart) was lost. A killed process loses
+    // nothing by it, only a machine that goes down.
+    conn.pragma_update(None, "synchronous", "OFF")?;
     Ok(conn)
 }
 
