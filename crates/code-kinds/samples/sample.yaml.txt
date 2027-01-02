@@ -1,0 +1,48 @@
+  %YAML 1.2
+| kkkkkkkkk
+  ---
+  # A workflow.
+| ccccccccccccc
+  name: "CI"
+| aaaa  ssss
+  on:
+| aa
+    push: { branches: [main, 'rel/*'] }
+|   aaaa    aaaaaaaa   ssss  sssssss
+  env: &env
+| aaa   ttt
+    RUST_BACKTRACE: 1
+|   aaaaaaaaaaaaaa  n
+    empty: ~
+|   aaaaa  n
+    wait: 2.5
+|   aaaa  nnn
+    since: 2026-01-02
+|   aaaaa  ssssssssss
+  jobs:
+| aaaa
+    test:
+|   aaaa
+      <<: *env
+|     aa   ttt
+      if: true
+|     aa  nnnn
+      "quoted": !!str 12
+|     aaaaaaaa  yyyyy nn
+      steps:
+|     aaaaa
+        - uses: actions/checkout@v4
+|         aaaa  sssssssssssssssssss
+        - run: |
+|         aaa  s
+            cargo test # not a comment
+| ssssssssssssssssssssssssssssssssssss
+            name: not a key
+| sssssssssssssssssssssssss
+        - note: >-
+|         aaaa  ss
+            folded
+| ssssssssssssssss
+            text
+| ssssssssssssss
+

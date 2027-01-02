@@ -28,6 +28,10 @@ criteria = "safe-to-deploy"
 version = "0.10.3"
 criteria = "safe-to-deploy"
 
+[[exemptions.aho-corasick]]
+version = "1.1.5"
+criteria = "safe-to-deploy"
+
 [[exemptions.alloc-no-stdlib]]
 version = "2.0.4"
 criteria = "safe-to-deploy"
@@ -45,7 +49,7 @@ version = "0.3.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.ammonia]]
-version = "4.2.8"
+version = "4.2.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.async-compression]]
@@ -404,6 +408,102 @@ criteria = "safe-to-deploy"
 version = "0.1.10"
 criteria = "safe-to-deploy"
 
+[[exemptions.mesquite]]
+version = "0.26.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_bash]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_c]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_cpp]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_css]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_dtd]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_go]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_html]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_javascript]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_json]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_language]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_lua]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_markdown]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_markdown_inline]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_php]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_php_only]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_python]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_rust]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_sql]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_toml]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_tsx]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_typescript]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_xml]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.mesquite_yaml]]
+version = "0.2.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.mime]]
 version = "0.3.17"
 criteria = "safe-to-deploy"
@@ -520,6 +620,18 @@ criteria = "safe-to-deploy"
 version = "0.5.18"
 criteria = "safe-to-deploy"
 
+[[exemptions.regex]]
+version = "1.13.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.regex-automata]]
+version = "0.4.19"
+criteria = "safe-to-deploy"
+
+[[exemptions.regex-syntax]]
+version = "0.8.12"
+criteria = "safe-to-deploy"
+
 [[exemptions.reqwest]]
 version = "0.12.28"
 criteria = "safe-to-deploy"
@@ -626,6 +738,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.stable_deref_trait]]
 version = "1.2.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.streaming-iterator]]
+version = "0.1.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.string_cache]]

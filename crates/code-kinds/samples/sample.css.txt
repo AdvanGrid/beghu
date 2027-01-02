@@ -1,0 +1,45 @@
+  @import url("base.css");
+| kkkkkkk ttt ssssssssss
+  @charset "utf-8";
+| kkkkkkkk sssssss
+  
+  /* The list's
+| ccccccccccccc
+     rows. */
+| ccccccccccc
+  :root {
+|  yyyy
+    --row-h: 24px;
+|   aaaaaaa  nnnn
+    color-scheme: light dark;
+|   aaaaaaaaaaaa
+  }
+  
+  .row > a.open:hover,
+| aaaa   kaaaaa yyyyy
+  #list li::before,
+| aaaaa kk  yyyyyy
+  input[type="text"] {
+| kkkkk aaaa ssssss
+    color: #ff8800;
+|   aaaaa  nnnnnnn
+    height: calc(var(--row-h) * 1.5);
+|   aaaaaa  tttt ttt aaaaaaa    nnn
+    background: url(x.png) no-repeat, rgb(0 0 0 / 50%) !important;
+|   aaaaaaaaaa  ttt                   ttt nnnnn   nnn  kkkkkkkkkk
+  }
+  
+  @media (min-width: 900px) and (prefers-color-scheme: dark) {
+| kkkkkk  aaaaaaaaa  nnnnn  kkk  aaaaaaaaaaaaaaaaaaaa
+    * { transition: opacity 0.2s ease-in; }
+|   k   aaaaaaaaaa          nnnn
+  }
+  
+  @keyframes fade {
+| kkkkkkkkkk tttt
+    from { opacity: 0; }
+|   kkkk   aaaaaaa  n
+    to { opacity: 1; }
+|   kk   aaaaaaa  n
+  }
+

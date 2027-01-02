@@ -53,8 +53,12 @@ A PR's changed files. In the panel, folders and their files. In the PR view, the
 _Avoid_: Code, Diff, Changes ("Code view" is a scope of the canvas)
 
 **Gap**:
-A run of unchanged lines a diff hides behind one row, which opens it whole.
+A run of unchanged lines a diff hides behind one row, which opens it whole. The row names the function the next change is in.
 _Avoid_: Fold, collapsed lines, expander
+
+**Kind**:
+What a piece of code is, and so its colour: an attribute, a comment, a keyword, a number, a string, a title (something's name) or a type. The rest of a line has none. A file without kinds is plain: one in a language beghu doesn't parse, over 4 MB, or that takes too long or too much memory.
+_Avoid_: Token, scope, highlight
 
 **Pages**:
 The layout below 900 px, where the list, an issue, a PR and the PR view each cover the window. A phone on its side has it too, whatever its width. Not Files' paging, one file at a time, which both layouts have.

@@ -27,6 +27,11 @@ old?: string,
  */
 modes?: [string, string], 
 /**
+ * What beghu colours it as: its diff and its lines are asked for with this. Left out for a file
+ * that stays plain.
+ */
+lang?: string, 
+/**
  * `true` for a file nobody wrote by hand.
  */
 generated?: boolean, };

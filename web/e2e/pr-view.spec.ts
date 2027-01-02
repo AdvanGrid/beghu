@@ -30,9 +30,10 @@
 // of every tab's list: it runs on its own after analyse.spec.ts (playwright.config.ts).
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, test, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
+import { expect, type BrowserContext, type Locator, type Page, type Route } from "@playwright/test";
 import { bare, committed, serve } from "./analyses";
 import { devCtl, status } from "./stack";
+import { test } from "./test";
 
 test.describe.configure({ mode: "serial" });
 

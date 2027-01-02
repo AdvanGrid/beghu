@@ -1,0 +1,54 @@
+  import { createSignal, For, Show } from "solid-js";
+| kkkkkk                 yyy  yyyy   kkkk ssssssssss
+  
+  type Props = { title: string; rows: readonly Row[]; onPick?: (id: number) => void };
+| kkkk yyyyy     aaaaa  yyyyyy  aaaa  kkkkkkkk yyy    aaaaaa    aa  yyyyyy     yyyy
+  
+  /** A list with a count. */
+| ccccccccccccccccccccccccccc
+  export function List(props: Props) {
+| kkkkkkkkkkkkkkk tttt aaaaa  yyyyy
+    const [open, setOpen] = createSignal(false);
+|   kkkkk                   tttttttttttt nnnnn
+    const count = () => props.rows.length;
+|   kkkkk ttttt               aaaa aaaaaa
+  
+    return (
+|   kkkkkk
+      <section class="list" aria-label={props.title} {...rest}>
+|      kkkkkkk aaaaa ssssss aaaaaaaaaa        aaaaa
+        <h2 onClick={() => setOpen((now) => !now)}>
+|        kk aaaaaaa        ttttttt  aaa
+          {props.title} &middot; {count()} rows
+|                aaaaa  nnnnnnnn  ttttt
+        </h2>
+|         kk
+        {/* Only when it's open. */}
+|        cccccccccccccccccccccccccc
+        <Show when={open()} fallback={<p>It's closed</p>}>
+|        tttt aaaa  tttt    aaaaaaaa   k              k
+          <For each={props.rows}>
+|          ttt aaaa        aaaa
+            {(row) => <Row.Cell id={row.id} disabled data-n={`r-${row.id}`} />}
+|             aaa      yyy tttt aa      aa  aaaaaaaaaaaaaaa  sss      aa s
+          </For>
+|           ttt
+        </Show>
+|         tttt
+        <input type="text" />
+|        kkkkk aaaa ssssss
+      </section>
+|       kkkkkkk
+    );
+  }
+  
+  export const Lazy = lazy(async () => {
+| kkkkkkkkkkkk yyyy   tttt kkkkk
+    const { List } = await import("./sample");
+|   kkkkk   aaaa     kkkkkkkkkkkk ssssssssss
+    return { default: List };
+|   kkkkkk   aaaaaaa  yyyy
+  });
+
+function List : 6-6-24
+function count : 8-8-8

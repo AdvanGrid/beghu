@@ -28,10 +28,16 @@ pub fn read_lines(
     let mut line: Option<Cut> = None;
     pieces(r, |piece, last| {
         let Some(range) = wanted else { return false };
-        let shown = range.contains(&at);
-        if shown {
-            let new = || Cut::new(skip, if held < enough { most } else { then });
-            line.get_or_insert_with(new).add(piece, last);
+        if range.contains(&at) {
+            let most = if held < enough { most } else { then };
+            let whole = (last && skip == 0 && line.is_none()).then(|| whole(piece, most));
+            if let Some(text) = whole.flatten() {
+                held += text.len();
+                out.push(Line { text, more: 0 });
+            } else {
+                let cut = line.get_or_insert_with(|| Cut::new(skip, most));
+                cut.add(piece, last);
+            }
         }
         if !last {
             return true;
@@ -47,6 +53,20 @@ pub fn read_lines(
         true
     })?;
     Ok(out)
+}
+
+/// The text of a line that came in one piece, if there's surely nothing to cut or to replace in it: it
+/// has no more characters than bytes. Most lines are like that, and a file may have a million.
+fn whole(piece: &[u8], most: usize) -> Option<String> {
+    let line = without_end(piece);
+    let text = std::str::from_utf8(line).ok();
+    text.filter(|t| t.len() <= most).map(str::to_owned)
+}
+
+/// A line without its newline.
+fn without_end(line: &[u8]) -> &[u8] {
+    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    line.strip_suffix(b"\r").unwrap_or(line)
 }
 
 /// A line being cut as it's read, in pieces: what's past the cut is counted, not held.
@@ -79,8 +99,7 @@ impl Cut {
             bytes = &joined;
         }
         if last {
-            bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
-            bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+            bytes = without_end(bytes);
         } else {
             let (now, later) = bytes.split_at(bytes.len() - unfinished(bytes));
             bytes = now;

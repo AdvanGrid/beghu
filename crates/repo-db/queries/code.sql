@@ -206,24 +206,54 @@ WHERE (:old_sha = x'' OR EXISTS (SELECT 1 FROM blobs WHERE sha = :old_sha))
 -- param: sha &[u8]
 DELETE FROM diffs WHERE old_sha = :sha OR new_sha = :sha;
 
--- The file of PR `:number` whose sides are these two blobs, empty for none. Of several, any.
--- name: side_of :opt
+-- name: kinds :opt
+-- param: sha &[u8]
+-- param: lang &str
+SELECT version, plain, kinds, definitions FROM kinds WHERE sha = :sha AND lang = :lang;
+
+-- The size of a file the store holds, and the version of what worked its kinds out, if any did.
+-- name: kinds_of :opt
+-- param: sha &[u8]
+-- param: lang &str
+SELECT b.size, k.version AS "version?" FROM blobs b LEFT JOIN kinds k ON k.sha = b.sha AND k.lang = :lang
+WHERE b.sha = :sha;
+
+-- Nothing, if the file has gone.
+-- name: put_kinds :exec
+-- param: sha &[u8]
+-- param: lang &str
+-- param: version i64
+-- param: plain i64
+-- param: kinds &[u8]
+-- param: definitions &[u8]
+INSERT INTO kinds (sha, lang, version, plain, kinds, definitions)
+SELECT :sha, :lang, :version, :plain, :kinds, :definitions
+WHERE EXISTS (SELECT 1 FROM blobs WHERE sha = :sha)
+ON CONFLICT (sha, lang) DO UPDATE SET version = excluded.version, plain = excluded.plain,
+  kinds = excluded.kinds, definitions = excluded.definitions;
+
+-- name: drop_kinds_of :exec
+-- param: sha &[u8]
+DELETE FROM kinds WHERE sha = :sha;
+
+-- The files of PR `:number` whose sides are these two blobs, empty for none: more than one if it has
+-- the same change under several names.
+-- name: sides_of :many
 -- param: number i64
 -- param: old_sha &[u8]
 -- param: new_sha &[u8]
-SELECT f.path, f.additions, f.deletions, s.old_sha, s.new_sha, s.old_mode, s.new_mode,
+SELECT f.path, f.previous_path, f.additions, f.deletions, s.old_sha, s.new_sha, s.old_mode, s.new_mode,
   s.old_size, s.new_size, s.kept
 FROM pull_sides s JOIN pull_files f ON f.number = s.number AND f.position = s.position
-WHERE s.number = :number AND coalesce(s.old_sha, x'') = :old_sha AND coalesce(s.new_sha, x'') = :new_sha
-LIMIT 1;
+WHERE s.number = :number AND coalesce(s.old_sha, x'') = :old_sha AND coalesce(s.new_sha, x'') = :new_sha;
 
--- A file of PR `:number` that has the blob on either side.
--- name: side_with :opt
+-- The files of PR `:number` that have the blob on either side.
+-- name: sides_with :many
 -- param: number i64
 -- param: sha &[u8]
-SELECT f.path, s.old_sha, s.new_sha
+SELECT f.path, f.previous_path, s.old_sha, s.new_sha
 FROM pull_sides s JOIN pull_files f ON f.number = s.number AND f.position = s.position
-WHERE s.number = :number AND (s.old_sha = :sha OR s.new_sha = :sha) LIMIT 1;
+WHERE s.number = :number AND (s.old_sha = :sha OR s.new_sha = :sha);
 
 -- The blobs in files of their own.
 -- name: blobs_outside :many
@@ -239,6 +269,8 @@ SELECT coalesce(sum(packed), 0) AS "bytes!: i64" FROM blobs WHERE data IS NULL;
 DELETE FROM blobs;
 -- name: forget_diffs :exec
 DELETE FROM diffs;
+-- name: forget_kinds :exec
+DELETE FROM kinds;
 -- name: forget_sides :exec
 DELETE FROM pull_sides;
 -- name: forget_code :exec

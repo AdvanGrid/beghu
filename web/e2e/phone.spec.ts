@@ -21,8 +21,9 @@
 // events drive it, which WebKit has no way to, so that test is Chromium's. WebKit reads the stack through an
 // HTTPS front (https-front.ts), as it sends no Secure cookie over http. It only reads tomsj's
 // analysis.
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 import { committed } from "./analyses";
+import { test } from "./test";
 
 type Json = Record<string, any>;
 const V2 = committed("v2");

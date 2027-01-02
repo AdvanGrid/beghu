@@ -544,13 +544,14 @@ async fn a_delivery_that_comes_in_before_the_resume_is_applied_after_the_resumed
     let at = "2030-01-01T00:00:00Z";
 
     // Acked by a server that stops before applying it: unprocessed at the next start.
-    let held = s.restart_held(|_| {}).await;
+    // Its startup is held until it's gone: let go sooner, it may still resume the delivery.
+    let gone = s.restart_held(|_| {}).await;
     let first = retitled(repo, &r, "resumed", at);
     assert_eq!(s.deliver("issues", "g-resumed", &first).await, 202);
-    drop(held);
 
     // The next server serves before it resumes: a delivery then is acked, and waits.
     let held = s.restart_held(|_| {}).await;
+    drop(gone);
     assert_eq!(ready(&s).await, 503);
     let second = retitled(repo, &r, "came in early", at);
     assert_eq!(s.deliver("issues", "g-early", &second).await, 202);

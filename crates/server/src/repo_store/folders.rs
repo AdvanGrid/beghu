@@ -9,6 +9,7 @@
 
 use super::code::SUBMODULE;
 use super::generated::is_generated;
+use super::kinds::Langs;
 use super::serve::hex;
 use repo_db::q::{FilesRow, SidesRow};
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,11 @@ pub struct PullFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub modes: Option<(String, String)>,
+    /// What beghu colours it as: its diff and its lines are asked for with this. Left out for a file
+    /// that stays plain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lang: Option<String>,
     /// `true` for a file nobody wrote by hand.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
@@ -104,6 +110,7 @@ pub fn group(files: Vec<FilesRow>, sides: &[SidesRow]) -> Vec<PullFolder> {
                 .into_iter()
                 .map(|(f, side)| PullFile {
                     generated: is_generated(&f.path),
+                    lang: Langs::of(&f.path, f.previous_path.as_deref()).name(),
                     path: f.path.clone(),
                     previous: f.previous_path.clone(),
                     status: f.status.clone(),

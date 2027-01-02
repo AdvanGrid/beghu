@@ -3,6 +3,19 @@
 // ten. A gap is one row until it's opened, then a row that hides it again and its lines, whose text
 // comes later (blob.ts).
 import type { PullFileLines } from "../../bindings/PullFileLines";
+import type { PullFilePart } from "../../bindings/PullFilePart";
+
+const wordsOf = new WeakMap<object, [string[], string[]]>();
+/** The kinds of each of a part's lines, by the letter a run has (code.tsx): of its removed lines, and of the others. */
+function words(p: PullFilePart): [string[], string[]] {
+  let w = wordsOf.get(p);
+  if (!w) {
+    const split = (kinds: string | undefined) => kinds?.split(" ") ?? [];
+    w = "removed" in p ? [split(p.removed_kinds), split(p.added_kinds)] : [[], split("same" in p ? p.kinds : undefined)];
+    wordsOf.set(p, w);
+  }
+  return w;
+}
 
 /** A line: of the old file (`removed`), or of the new. Its `text` is left out in an opened gap. */
 export type LineRow = { kind: "same" | "added" | "removed"; old?: number; new?: number; text?: string };
@@ -95,6 +108,21 @@ export class Sheet {
   key(i: number): number {
     const [part, at] = this.place(i);
     return part * PART + ("gap" in this.d.parts[part]! && !this.open.has(part) ? CLOSED : at);
+  }
+
+  /** The kinds of the line `key` names, if the diff has any of it. */
+  word(key: number): string | undefined {
+    const p = this.d.parts[Math.floor(key / PART)]!;
+    const at = key % PART;
+    const [removed, rest] = words(p);
+    const gone = "removed" in p ? p.removed.length : 0;
+    return at < gone ? removed[at] : rest[at - gone];
+  }
+
+  /** The function the change after a gap is in, if it's in one. */
+  name(part: number): string | undefined {
+    const p = this.d.parts[part]!;
+    return "gap" in p ? p.name : undefined;
   }
 
   /** The row `key` names, or the closed gap it's in. */

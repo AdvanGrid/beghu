@@ -11,6 +11,6 @@ export type PullOpening = {
  */
 digest?: string, files?: PullFiles, 
 /**
- * The file it opens at, if beghu has its diff.
+ * The file it opens at, if beghu has its diff and its colours.
  */
 open?: PullOpenFile, };

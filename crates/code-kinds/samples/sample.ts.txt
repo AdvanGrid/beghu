@@ -1,0 +1,121 @@
+  #!/usr/bin/env node
+| ccccccccccccccccccc
+  import { readFile, type Stats } from "node:fs/promises";
+| kkkkkk             kkkk yyyyy   kkkk ssssssssssssssssss
+  import * as path from 'node:path';
+| kkkkkk   kk      kkkk sssssssssss
+  
+  /** What a file is. */
+| cccccccccccccccccccccc
+  export interface Found<T extends object = {}> {
+| kkkkkkkkkkkkkkkk yyyyy y kkkkkkk yyyyyy
+    readonly name: string;
+|   kkkkkkkk aaaa  yyyyyy
+    size?: number;
+|   aaaa   yyyyyy
+    load(at: number): Promise<T>;
+|   tttt aa  yyyyyy   yyyyyyy y
+  }
+  
+  type Kind = "file" | "folder" | `link-${string}`;
+| kkkk yyyy   ssssss   ssssssss   ssssss  yyyyyy s
+  const MOST_FILES = 0xff;
+| kkkkk nnnnnnnnnn   nnnn
+  
+  export enum Level { Low = 1, High }
+| kkkkkkkkkkk yyyyy   aaa   n  aaaa
+  
+  // A class with all its parts.
+| cccccccccccccccccccccccccccccc
+  @sealed
+| aaaaaaa
+  export class Reader<T> extends Base implements Found<T> {
+| kkkkkkkkkkkk yyyyyy y  kkkkkkk yyyy kkkkkkkkkk yyyyy y
+    static #count = 0;
+|   kkkkkk aaaaaa   n
+    private readonly cache = new Map<string, T>();
+|   kkkkkkkkkkkkkkkk aaaaa   kkk yyy yyyyyy  y
+  
+    constructor(private root: string, public size = 10) {
+|   ttttttttttt kkkkkkk aaaa  yyyyyy  kkkkkk aaaa   nn
+      super();
+|     kkkkk
+    }
+  
+    get name(): string {
+|   kkk tttt    yyyyyy
+      return this.root;
+|     kkkkkkkkkkk aaaa
+    }
+  
+    async load(at: number): Promise<T> {
+|   kkkkk tttt aa  yyyyyy   yyyyyyy y
+      const text = `read ${path.join(this.root, String(at))}
+|     kkkkk        ssssss       tttt kkkk aaaa  tttttt
+        const not = "code"; ${MOST_FILES}`;
+| ssssssssssssssssssssssssss  nnnnnnnnnn s
+      if (at > MOST_FILES && !this.cache.has(text)) throw new Error("too many\n");
+|     kk       nnnnnnnnnn     kkkk aaaaa ttt        kkkkkkkkk yyyyy ssssssssssss
+      return JSON.parse(await readFile(text, { encoding: "utf8" })) as T;
+|     kkkkkk nnnn ttttt kkkkk tttttttt         aaaaaaaa  ssssss     kk y
+    }
+  
+    private done = (ok: boolean): void => {
+|   kkkkkkk tttt    aa  yyyyyyy   yyyy
+      Reader.#count += ok ? 1 : 0;
+|     yyyyyy aaaaaa         n   n
+    };
+  }
+  
+  export const first = <T,>(items: T[]): T | undefined => items[0];
+| kkkkkkkkkkkk ttttt    y   aaaaa  y     y   nnnnnnnnn          n
+  
+  function* walk(from = 1): Generator<number> {
+| kkkkkkkk  tttt aaaa   n   yyyyyyyyy yyyyyy
+    for (const step of [1, 2]) yield from + step;
+|   kkk  kkkkk      kk  n  n   kkkkk
+  }
+  
+  namespace Names {
+| kkkkkkkkk yyyyy
+    export function short(name: string) {
+|   kkkkkkkkkkkkkkk ttttt aaaa  yyyyyy
+      return name.replace(/^[a-z]+\//gi, "");
+|     kkkkkk      ttttttt sssssssssssss  ss
+    }
+  }
+  
+  declare module "virtual" {
+| kkkkkkkkkkkkkk sssssssss
+    const value: unique symbol;
+|   kkkkk        yyyyyyyyyyyyy
+  }
+  
+  describe("Reader", () => {
+| tttttttt ssssssss
+    test("reads a file once", async () => {
+|   tttt sssssssssssssssssss  kkkkk
+      expect(await new Reader("/").load(1)).toEqual({ a: null });
+|     tttttt kkkkkkkkk yyyyyy sss  tttt n   ttttttt   a  nnnn
+    });
+    it.each([1, 2])("reads %i", (n) => {
+|      tttt  n  n   ssssssssss   a
+      expect(n).toBeTruthy();
+|     tttttt    tttttttttt
+    });
+  });
+
+holder Found : 6-6-10
+holder Reader : 19-19-41
+function constructor : 23-23-25
+function name : 27-27-29
+function load : 31-31-36
+function done : 38-38-40
+function first : 43-43-43
+function walk : 45-45-47
+holder Names : 49-49-53
+function short : 50-50-52
+holder virtual : 55-55-57
+holder Reader : 59-59-66
+function reads a file once : 60-60-62
+function reads %i : 63-63-65

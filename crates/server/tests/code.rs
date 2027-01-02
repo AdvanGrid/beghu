@@ -1379,6 +1379,11 @@ async fn git_that_fails_is_tried_again_and_after_five_the_commits_are_githubs() 
     }
     let last = told(&mut tab, "fetch", &pr).await;
     assert_eq!(last["wait"], Value::Null, "it gave up: {last}");
+    // GitHub's own list of its commits comes then. A tab forgets failures at a push: it hears that
+    // one again.
+    told(&mut tab, "pull", &pr).await;
+    let still = told(&mut tab, "fetch", &pr).await;
+    assert_eq!(still["wait"], Value::Null, "it's still given up: {still}");
     let p = until_section(&s, &b, &pr, "GitHub's own list", |p| {
         p["last_commits"][0]["sha"] == head
     })

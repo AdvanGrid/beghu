@@ -17,8 +17,9 @@
 // (playwright.config.ts), beside lost-access.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { serve } from "./analyses";
+import { test } from "./test";
 
 type Json = Record<string, any>;
 const read = (v: string) => JSON.parse(readFileSync(fileURLToPath(new URL(`../../fixtures/pr-view/beghu-191/analysis-${v}.json`, import.meta.url)), "utf8")) as Json;

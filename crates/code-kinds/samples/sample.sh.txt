@@ -1,0 +1,65 @@
+  #!/usr/bin/env bash
+| ccccccccccccccccccc
+  set -euo pipefail
+| yyy
+  
+  # Where it goes.
+| cccccccccccccccc
+  readonly TARGET="${1:-build}"
+| kkkkkkkk aaaaaa saaasssssssas
+  export PATH="$HOME/bin:$PATH"
+| kkkkkk aaaa saaaaasssssaaaaas
+  count=0
+| aaaaa n
+  
+  build() {
+| ttttt
+    local name=$1
+|   kkkkk aaaa aa
+    if [[ -n "$name" && $count -lt 10 ]]; then
+|   kk       saaaaas    aaaaaa     nn     kkkk
+      cargo build --release -p "$name" 2>&1 | tee "$TARGET/log"
+|     ttttt                    saaaaas n  n   ttt saaaaaaasssss
+    elif [ "$name" = 'none' ]; then
+|   kkkk   saaaaas   ssssss    kkkk
+      return 1
+|     yyyyyy n
+    fi
+|   kk
+    count=$((count + 1))
+|   aaaaa    aaaaa   n
+  }
+  
+  function clean {
+| kkkkkkkk ttttt
+    rm -rf -- "$TARGET"
+|   tt        saaaaaaas
+  }
+  
+  cat <<EOF > notes.txt
+| ttt   sss
+  Built $(date +%F) for ${USER}
+| ssssss  tttt     sssssaaaaaaa
+  if not code; then
+| sssssssssssssssss
+  EOF
+| sss
+  
+  for crate in server cli; do
+| kkk aaaaa kk             kk
+    build "$crate" || { echo "failed: $crate" >&2; exit 2; }
+|   ttttt saaaaaas      yyyy sssssssssaaaaaas   n  yyyy n
+  done
+| kkkk
+  
+  case "$count" in
+| kkkk saaaaaas kk
+    0) echo nothing ;;
+|   n  yyyy
+    *) clean ;;
+|      ttttt
+  esac
+| kkkk
+
+function build : 9-9-17
+function clean : 19-19-21

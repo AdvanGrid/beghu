@@ -1,0 +1,96 @@
+  <?php
+| kkkkk
+  declare(strict_types=1);
+| kkkkkkk              n
+  
+  namespace App\Models;
+| kkkkkkkkk yyy yyyyyy
+  
+  use Illuminate\Support\{Str, Collection};
+| kkk yyyyyyyyyy yyyyyyy  yyy  yyyyyyyyyy
+  use App\Contracts\HasName as Named;
+| kkk yyy yyyyyyyyy yyyyyyy kk yyyyy
+  
+  /**
+| ccc
+   * A user.
+| cccccccccc
+   */
+| ccc
+  #[Table('users')]
+|   yyyyy sssssss
+  final class User extends Model implements Named
+| kkkkkkkkkkk yyyy kkkkkkk yyyyy kkkkkkkkkk yyyyy
+  {
+      use Notifiable;
+|     kkk yyyyyyyyyy
+  
+      private const MAX_NAMES = 10;
+|     kkkkkkkkkkkkk nnnnnnnnn   nn
+      protected ?string $name = null;
+|     kkkkkkkkk  yyyyyy aaaaa   nnnn
+  
+      public function __construct(private readonly int $id, array $rest = [])
+|     kkkkkkkkkkkkkkk ttttttttttt kkkkkkkkkkkkkkkk yyy aaa  kkkkk aaaaa
+      {
+          parent::__construct($rest);
+|         kkkkkk  ttttttttttt aaaaa
+      }
+  
+      public static function find(int $id): ?self
+|     kkkkkkkkkkkkkkkkkkkkkk tttt yyy aaa    yyyy
+      {
+          $sql = <<<SQL
+|         aaaa   ssssss
+              select * from users -- {$id}
+| ssssssssssssssssssssssssssssssssssssaaas
+              where not_code(1)
+| sssssssssssssssssssssssssssss
+          SQL;
+| sssssssssss
+          return static::query($sql)?->first() ?? new self(id: 1.5);
+|         kkkkkkkkkkkkk  ttttt aaaa    ttttt      kkk yyyy aa  nnn
+      }
+  
+      // The name in full.
+|     cccccccccccccccccccc
+      public function name(): string
+|     kkkkkkkkkkkkkkk tttt    yyyyyy
+      {
+          foreach ($this->parts as $i => $part) {
+|         kkkkkkk  kkkkk  aaaaa kk aa    aaaaa
+              echo "part $i: {$part->name}\n", self::MAX_NAMES, PHP_EOL;
+|             kkkk ssssssaasssaaaaa  aaaassss  kkkk  nnnnnnnnn  nnnnnnn
+          }
+          return Str::upper($this->name ?: 'none');
+|         kkkkkk yyy  ttttt kkkkk  aaaa    ssssss
+      }
+  }
+  
+  function double($n) { return fn ($x) => $x * $n; }
+| kkkkkkkk tttttt aa    kkkkkkkkk  aa     aa   aa
+  
+  it('has a name', function () {
+| tt ssssssssssss  kkkkkkkk
+      expect(User::find(1)->name())->toBe('NONE');
+|     tttttt yyyy  tttt n   tttt     tttt ssssss
+  });
+  ?>
+| kk
+  <ul class="names" id="<?= $id ?>">
+|  kk aaaaa sssssss aa skkk aaa kks
+    <?php if (count($names) > 0 && true): ?>
+|   kkkkkkkk  ttttt aaaaaa    n    nnnn   kk
+      <li><?= strtolower($name) ?></li>
+|      kk kkk tttttttttt aaaaa  kk  kk
+    <?php endif; ?>
+|   kkkkkkkkkkk  kk
+  </ul>
+|   kk
+
+holder User : 12-13-42
+function __construct : 20-20-23
+function find : 25-25-32
+function name : 35-35-41
+function double : 44-44-44
+function has a name : 46-46-48

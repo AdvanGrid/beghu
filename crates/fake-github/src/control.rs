@@ -107,7 +107,7 @@ use crate::faults::{self, Fail};
 use crate::pulls::Refused;
 use crate::{Fake, Ttl, api, edits, moves, webhooks};
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -143,7 +143,8 @@ pub(crate) fn router() -> Router<Fake> {
         .route("/uninstall", post(uninstall))
         .route("/suspend", post(suspend))
         .route("/unsuspend", post(unsuspend))
-        .route("/push", post(push))
+        // All of a large PR's files at once (the perf gates').
+        .route("/push", post(push).layer(DefaultBodyLimit::max(64 << 20)))
         .route("/prs", get(prs))
         .route("/reset", post(reset))
         .route("/attachments", post(crate::attachments::upload))

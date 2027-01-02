@@ -3,13 +3,14 @@
 // detail marking the words and scrolling to the first match, on opening, on a new search and
 // once comment page 2 brings it, in rendered Markdown too. Words come from the fixture's own
 // text, so nothing is edited but where a test says so.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { CommentPage } from "../src/bindings/CommentPage";
 import type { IssueDetail } from "../src/bindings/IssueDetail";
 import type { IssuePage } from "../src/bindings/IssuePage";
 import { matchSpans, searchOf } from "../src/highlight";
 import type { Md, MdNode } from "../src/md/ast";
 import { atApi, esc, issueUrl } from "./urls";
+import { test } from "./test";
 
 /** A post's text nodes, as the walker marks them: one by one. */
 function texts(md: Md): string[] {

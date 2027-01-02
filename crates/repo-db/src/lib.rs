@@ -15,7 +15,7 @@ include!(concat!(env!("OUT_DIR"), "/db.rs"));
 
 mod code;
 
-pub use code::{File, Packed, Placed, Sha, Side, keep_less, pack, put_sides};
+pub use code::{File, Packed, Placed, Sha, Side, keep_less, pack, put_sides, squeeze, unsqueeze};
 pub use dbrt::mirrors::{CatchUp, Config, Decision, Notice};
 pub use dbrt::{Caller, Error};
 /// The connection and result types `q`'s functions take and return.

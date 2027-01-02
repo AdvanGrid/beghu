@@ -1,0 +1,68 @@
+  ---
+  title: Notes
+| aaaaa  sssss
+  draft: true
+| aaaaa  nnnn
+  ---
+  
+  # Getting *started*
+| ttttttttttttttttttt
+  
+  Some text with `code`, **bold**, _emphasis_ and a [link](https://example.com "title").
+|                ssssss                              aaaa  sssssssssssssssssssssssssss
+  It goes on, with an ![image](a.png), a <b>tag</b> and &amp; a \* star.
+|                       aaaaa  sssss     kkk   kkkk     nnnnn   nn
+  
+  Setext heading
+| tttttttttttttt
+  --------------
+| tttttttttttttt
+  
+  - one
+| nn
+  - [ ] two
+| nnnnn
+    1. three
+| ccnnn
+  
+  > A quote with code in it:
+| cc
+  >
+| c
+  > ```rust
+| ccccccccc
+  > fn quoted() -> u32 {
+| cckk tttttt      yyy
+  >     1 // one
+| cc    n cccccc
+  > }
+| cc
+  > ```
+| ccccc
+  
+  ```ts
+| ccccc
+  const answer: number = 42;
+| kkkkk         yyyyyy   nn
+  ```
+| ccc
+  
+  ```unknown
+| cccccccccc
+  const plain = 1;
+  ```
+| ccc
+  
+  | Name | Size |
+|   ttttt  ttttt
+  | ---- | ---: |
+| ccccccccccccccc
+  | `a`  | 1    |
+|   sss
+  
+  <div class="note">html</div>
+|  kkk aaaaa ssssss       kkk
+  
+  [ref]: https://example.com/ref
+| aaaaa  sssssssssssssssssssssss
+

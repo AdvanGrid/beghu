@@ -226,6 +226,14 @@ Memory: git's answers share a budget of 256 MB, for all repos together, by what 
 that doesn't fit waits. A repo's first history comes in parts if it's too long for one answer. A repo
 with more than a million commits goes without its history: its PRs show GitHub's own list of their
 commits (at most 250) and no code, and the server logs that once. A file over 64 MB isn't fetched.
+Colouring code takes memory too: keep 512 MB free for it, on top of what the server otherwise uses.
+All files together stay under that, ones made to fill it included: at most four are parsed at once,
+only one of them over 128 KB, and beside one over 1 MB only one other. So it doesn't grow with the
+number of people. A file that takes too much memory, or over 2 s of a processor, is shown without
+colours. Most code fits in the memory at any size up to 4 MB, the largest that's coloured. Very dense
+code fits up to 2 or 3 MB: a call or an element of a few characters after the other, Markdown of
+short paragraphs, lists and tables, or a list of one-digit numbers. How large a file 2 s is enough for depends on the processor: on a slow, busy one,
+1 MB of dense code took 0.7 to 1.8 s.
 
 ## The GitHub App
 

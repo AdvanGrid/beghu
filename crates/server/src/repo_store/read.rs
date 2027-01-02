@@ -740,7 +740,8 @@ struct Held {
 }
 
 /// Tells the accounts syncing the PR's repo that `parts` of it changed: at once, or, within a
-/// second of the last time, together with whatever else changes until that second is over.
+/// second of the last time, together with whatever else changes until that second is over. If beghu
+/// gave up on a read of the PR, those with it selected hear that again.
 pub(super) fn tell(app: &App, t: &Target, parts: &[&'static str]) {
     let key = (t.repo, t.number);
     let wait = {
@@ -810,6 +811,14 @@ pub(super) fn tell(app: &App, t: &Target, parts: &[&'static str]) {
         };
         for account in who.unwrap_or_default() {
             app.hub().publish(account, Push::Pull(told.clone()));
+        }
+        // A tab forgets a failing read as its PR changes. One beghu gave up on is still that: its
+        // tabs would wait for what nothing brings.
+        let s = app.repo_store();
+        if let Some(f) = s.failing(key.0, key.1).filter(|f| f.wait.is_none()) {
+            for account in s.selecting(key.0, key.1) {
+                app.hub().publish(account, Push::Fetch(f.clone()));
+            }
         }
     });
 }

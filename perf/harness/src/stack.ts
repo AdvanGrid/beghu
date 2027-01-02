@@ -23,8 +23,8 @@ export const FIXTURES = join(ROOT, "perf", "data");
 /** The limits, owner-reviewed (CODEOWNERS). */
 export const BUDGETS = join(ROOT, "perf-budgets.toml");
 
-/** The fixture's state PRs the gates use (`./dev-ctl fake prs`, perf/fixture/src/state.rs): beghu's PR 191 at its real commits, one of 7 files, and one whose second file is 17.6 MB. */
-export const STATE_PRS = { repo: "AdvanGrid/beghu", large: 9101, typical: 9102, huge: 9108 };
+/** The fixture's state PRs the gates use (`./dev-ctl fake prs`, perf/fixture/src/state.rs): beghu's PR 191 at its real commits, one of 7 files, one whose second file is 17.6 MB, one with a 4 MB SQL file, and one with a 1.2 MB JSON file. */
+export const STATE_PRS = { repo: "AdvanGrid/beghu", large: 9101, typical: 9102, huge: 9108, sizes: 9110, slow: 9111, manySlow: 9112 };
 
 /** The dev App and secrets the dev stack uses too (tools/dev-ctl/src/config.ts). Dev data only. */
 const DEV = {

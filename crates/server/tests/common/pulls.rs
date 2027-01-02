@@ -2,7 +2,9 @@
 //! the repo store's tests (`repo_store.rs`, `code.rs`) share.
 
 use super::*;
+use fixture::git::Repo;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// How long a change may take to land on a loaded machine.
@@ -253,4 +255,84 @@ pub async fn imported(s: &Stack, b: &Browser) {
 /// Signed in as the account that syncs every repo.
 pub async fn tomsj(s: &Stack) -> Browser {
     s.sign_in("tomsj").await
+}
+
+/// Where the code of `AdvanGrid/beghu` is: the fake's copy once it was pushed to, or the fixture's.
+pub fn github(s: &Stack) -> Repo {
+    let pushed = s.data.with_file_name("fake").join("truth.git");
+    let pushed = pushed.join(format!("{REPO}.git"));
+    match pushed.join("packed-refs").exists() {
+        true => Repo::at(&pushed),
+        false => fixture::code::repo(
+            &fixture::code::dir(&fixture()),
+            fixture::recorded::OWNER,
+            "beghu",
+        ),
+    }
+}
+
+/// The PR's files by path, with what's needed to ask for their diffs.
+pub struct Listed {
+    pub pr: Pr,
+    pub version: String,
+    pub files: HashMap<String, Value>,
+}
+
+/// The file list, once it has the files' blobs.
+pub async fn listed(s: &Stack, b: &Browser, pr: &Pr) -> Listed {
+    until(WAIT, "the files' blobs", || async {
+        let p = section(s, b, pr).await;
+        let path = pr.api(&format!("files/{}", p["digest"].as_str()?));
+        let (_, list) = s.api(&mut b.clone(), &path).await;
+        let folders = list["folders"].as_array()?.iter();
+        let files = folders.flat_map(|f| f["files"].as_array().unwrap());
+        Some(Listed {
+            pr: pr.clone(),
+            version: list["diffs"].as_str()?.to_owned(),
+            files: files
+                .map(|f| (f["path"].as_str().unwrap().to_owned(), f.clone()))
+                .collect(),
+        })
+    })
+    .await
+}
+
+impl Listed {
+    /// The two blobs of the file at `path`; `none` for a side that isn't there.
+    pub fn pair(&self, path: &str) -> (&str, &str) {
+        let f = &self.files[path];
+        let new = match f["status"].as_str() {
+            Some("removed") => "none",
+            _ => f["sha"].as_str().unwrap(),
+        };
+        (f["old"].as_str().unwrap_or("none"), new)
+    }
+
+    pub fn at(&self, path: &str) -> String {
+        let (old, new) = self.pair(path);
+        let lang = match self.files[path]["lang"].as_str() {
+            Some(lang) => format!("?lang={lang}"),
+            None => String::new(),
+        };
+        let version = &self.version;
+        self.pr.api(&format!("diffs/{old}/{new}/{version}{lang}"))
+    }
+
+    pub async fn diff(&self, s: &Stack, b: &Browser, path: &str) -> Value {
+        let (status, d) = s.api(&mut b.clone(), &self.at(path)).await;
+        assert_eq!(status, 200, "{path}: {d}");
+        d
+    }
+}
+
+pub fn texts(v: &Value) -> Vec<String> {
+    let lines = v.as_array().unwrap().iter();
+    lines.map(|l| l.as_str().unwrap().to_owned()).collect()
+}
+
+/// A file's lines as an answer has them: without their ends, and with `�` for what isn't UTF-8.
+pub fn lines_of(bytes: Option<Vec<u8>>) -> Vec<String> {
+    let bytes = bytes.unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    text.split_terminator('\n').map(str::to_owned).collect()
 }

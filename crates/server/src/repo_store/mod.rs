@@ -10,6 +10,8 @@
 //!   of every file it changes; the files of its first screen, or all of them once it's selected.
 //! - **And the diffs of its files** (`diffs.rs`): worked out as soon as a file is here, and stored
 //!   with it. A file nobody fetched yet is brought when someone opens it, who waits for it.
+//! - **And what each piece of a file is** (`kinds.rs`), which colours it: worked out as soon as it's
+//!   here too, in the background, and stored with it.
 //!   When Contents is withdrawn, or a repo leaves its installation, all of that goes at once and
 //!   for good ([`contents_changed`], [`taken`]).
 //! - **How it's read** (`queue.rs`): a line per installation, a selected PR's reads first; the
@@ -38,6 +40,7 @@ mod generated;
 mod graph;
 mod history;
 mod keep;
+mod kinds;
 mod lane;
 mod pace;
 mod queue;
@@ -73,6 +76,7 @@ pub struct RepoStore {
     pace: pace::Pace,
     code: code::Code,
     diffs: diffs::Diffs,
+    kinds: kinds::Pool,
     /// The PRs each account last selected, newest last: who hears of a PR's `fetch`.
     selected: Mutex<Selected>,
     /// The reads GitHub is failing, by PR, as `fetch` last told of them: for a tab that opens, or
@@ -145,6 +149,7 @@ impl RepoStore {
             stores: RepoStores::new(config.repos_dir(), cfg.files.clone()),
             code: code::Code::new(config)?,
             diffs: diffs::Diffs::default(),
+            kinds: kinds::Pool::default(),
             pace: pace::Pace::new(cfg.ahead_per_minute),
             cfg,
             queue: queue::Queue::default(),

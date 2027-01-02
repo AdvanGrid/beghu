@@ -1,0 +1,81 @@
+  #!/usr/bin/env python3
+| cccccccccccccccccccccc
+  """A module's
+| sssssssssssss
+  docstring."""
+| sssssssssssss
+  from dataclasses import dataclass
+| kkkk             kkkkkk
+  import os.path as path
+| kkkkkk         kk
+  
+  MAX_ITEMS = 10
+| nnnnnnnnn   nn
+  
+  
+  @dataclass(frozen=True)
+| aaaaaaaaaa aaaaaa nnnn
+  class Point(Base, metaclass=Meta):
+| kkkkk yyyyy yyyy  aaaaaaaaa yyyy
+      """A point."""
+|     ssssssssssssss
+  
+      x: float = 0.0
+|        yyyyy   nnn
+      names: list[str] | None = None
+|                 yyy    nnnn   nnnn
+  
+      @property
+|     aaaaaaaaa
+      def far(self) -> bool:
+|     kkk ttt kkkk     yyyy
+          return self.x > 1e3 and not self.names
+|         kkkkkkkkkkk a   nnn kkkkkkkkkkkk aaaaa
+  
+      async def move(self, by: int, *rest, scale=2, **options) -> "Point":
+|     kkkkkkkkk tttt kkkk  aa  yyy         aaaaa n                sssssss
+          # Moves it.
+|         ccccccccccc
+          await sleep(0x1F)
+|         kkkkk ttttt nnnn
+          text = f"moved {self.x!r} by {by:>{scale}} {'a' + 'b'}"
+|                ssssssss kkkk a   ssss             s sss   sss s
+          query = """
+|                 sss
+              select not_code(x) -- "quoted"
+| ssssssssssssssssssssssssssssssssssssssssss
+          """
+| sssssssssss
+          print(text, query, sep="\n", end=r'\d')
+|         yyyyy              aaa ssss  aaa sssss
+          return Point(x=self.x + by)
+|         kkkkkk yyyyy a kkkk a
+  
+  
+  def first(items, /, default=None):
+| kkk ttttt aaaaa     aaaaaaa nnnn
+      try:
+|     kkk
+          return next(i for i in items if isinstance(i, int) and i is not None)
+|         kkkkkk yyyy   kkk   kk       kk yyyyyyyyyy         kkk   kkkkkk nnnn
+      except (StopIteration, ValueError) as error:
+|     kkkkkk  yyyyyyyyyyyyy  yyyyyyyyyy  kk
+          raise KeyError(MAX_ITEMS) from error
+|         kkkkk yyyyyyyy nnnnnnnnn  kkkk
+      finally:
+|     kkkkkkk
+          pass
+|         kkkk
+  
+  
+  match path.sep:
+| kkkkk      aaa
+      case "/" | "\\":
+|     kkkk sss   ssss
+          total = sum(map(lambda n: n ** 2, [1, 2, True]))
+|                 yyy yyy kkkkkk a       n   n  n  nnnn
+
+holder Point : 11-11-29
+function far : 18-18-19
+function move : 21-21-29
+function first : 32-32-38

@@ -6,7 +6,7 @@
 import type { CDPSession } from "playwright-core";
 import { act, canvasOnly, depth, network, outcome, quiet, VIEWPORT, watchApi, type BrowserCtx } from "./browser.ts";
 import { probe, type Check } from "./probe.ts";
-import { largestOf, linesOf, pullFiles, type PullFile, type PullFiles } from "./pullFiles.ts";
+import { colouredAtTop, largestOf, linesOf, pullFiles, type PullFile, type PullFiles } from "./pullFiles.ts";
 import { STATE_PRS } from "./stack.ts";
 import type { Probe, Sample } from "./suite.ts";
 import { sleep } from "./stats.ts";
@@ -26,14 +26,19 @@ export function filesProbes(c: BrowserCtx): Probe[] {
     return read.get(number)!;
   };
   const url = (number: number, file?: string) => `/${repo}/pull/${number}/view?tab=files${file === undefined ? "" : `&file=${encodeURIComponent(file)}`}`;
-  const shown = (file: PullFile): Check => ({ kind: "file", path: file.path });
+  /** The file's rows are in the page, in their colours: a frame with plain text isn't finished (#264). */
+  const shown = async (p: PullFiles, file: PullFile): Promise<Check> => {
+    const diff = (await c.session.get(p.diff(file)!)).body.toString();
+    return { kind: "file", path: file.path, coloured: colouredAtTop(diff) };
+  };
 
   /** A tab in the warm app on `file`, at rest. */
-  const at = async (number: number, file: PullFile) => {
+  const at = async (number: number, p: PullFiles, file: PullFile) => {
+    const check = await shown(p, file);
     const page = await c.warm.newPage();
     const api = watchApi(page);
     await page.goto(url(number, file.path));
-    await page.evaluate((k) => window.__perf.arm(k), shown(file));
+    await page.evaluate((k) => window.__perf.arm(k), check);
     await outcome(page, 120_000);
     await quiet(api, RESTED_MS);
     return { page, api };
@@ -43,7 +48,8 @@ export function filesProbes(c: BrowserCtx): Probe[] {
   const click = async (p: PullFiles, to: PullFile): Promise<number> => {
     const i = p.files.indexOf(to);
     const from = p.files.slice(Math.max(0, i - 12), i - 4).findLast((f) => p.diff(f) !== undefined) ?? p.files.slice(i + 5).find((f) => p.diff(f) !== undefined)!;
-    const { page } = await at(large, from);
+    const check = await shown(p, to);
+    const { page } = await at(large, p, from);
     try {
       // Neither the browser's cache nor the tab has it.
       const cdp: CDPSession = await c.warm.newCDPSession(page);
@@ -51,7 +57,7 @@ export function filesProbes(c: BrowserCtx): Probe[] {
       const row = page.locator(`[data-perf="files-file"][data-path="${to.path}"]`);
       await row.scrollIntoViewIfNeeded();
       const box = (await row.boundingBox())!;
-      const r = await act(page, shown(to), async () => {
+      const r = await act(page, check, async () => {
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 1 });
         await page.mouse.down();
         await page.mouse.up();
@@ -71,16 +77,23 @@ export function filesProbes(c: BrowserCtx): Probe[] {
       async sample(): Promise<Sample> {
         const p = await filesOf(typical);
         if (!p) return { values: {} };
+        const [first, second] = [await shown(p, p.files[0]!), await shown(p, p.files[1]!)];
         const page = await c.warm.newPage();
         try {
           const api = watchApi(page);
           await page.goto(`/${repo}/pull/${typical}`);
           await page.locator('[data-perf="open-pr-view"]').waitFor({ timeout: 60_000 });
           await quiet(api, RESTED_MS);
-          const opened = await act(page, shown(p.files[0]!), () => page.keyboard.press("p"));
+          const before = api.length;
+          const opened = await act(page, first, () => page.keyboard.press("p"));
+          const asked = api.slice(before).map((r) => r.url);
           await quiet(api, RESTED_MS);
-          const next = await act(page, shown(p.files[1]!), () => page.keyboard.press("j"));
-          return { values: { "browser.files-open.ms": opened.ms, "browser.files-next.ms": next.ms } };
+          const next = await act(page, second, () => page.keyboard.press("j"));
+          return {
+            values: { "browser.files-open.ms": opened.ms, "browser.files-next.ms": next.ms },
+            // All it needs is here by then. A slow one that asked for something says for what.
+            evidence: { "browser.files-open.ms": [`${opened.ms.toFixed(1)} ms, having asked for ${asked.join(", ") || "nothing"}`] },
+          };
         } finally {
           await page.close();
         }
@@ -106,7 +119,7 @@ export function filesProbes(c: BrowserCtx): Probe[] {
         if (!p) return { values: {} };
         const to = largestOf(p);
         const ms = await click(p, to);
-        const { page } = await at(large, to);
+        const { page } = await at(large, p, to);
         try {
           const pane = (await page.locator('[data-perf="file-pane"]').boundingBox())!;
           await page.mouse.move(pane.x + pane.width / 2, pane.y + pane.height / 2);
@@ -135,7 +148,7 @@ export function filesProbes(c: BrowserCtx): Probe[] {
       async sample(): Promise<Sample> {
         const p = await filesOf(large);
         if (!p) return { values: {} };
-        const { page } = await at(large, p.files[0]!);
+        const { page } = await at(large, p, p.files[0]!);
         try {
           await page.evaluate(() => window.__perf.startFrames());
           for (let i = 0; i < HELD_FILES; i++) {
@@ -160,9 +173,10 @@ export function filesProbes(c: BrowserCtx): Probe[] {
         const p = await filesOf(typical);
         if (!p) return { values: {} };
         const to = p.files[2]!;
+        const check = await shown(p, to);
         const ctx = await c.browser.newContext({ viewport: VIEWPORT, baseURL: c.stack.url, storageState: c.state });
         try {
-          await ctx.addInitScript(probe, shown(to));
+          await ctx.addInitScript(probe, check);
           const page = await ctx.newPage();
           const reqs = await network(await ctx.newCDPSession(page));
           const api = watchApi(page);

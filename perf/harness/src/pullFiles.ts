@@ -10,6 +10,8 @@ export interface PullFile {
   sha: string;
   old?: string;
   modes?: [string, string];
+  /** What beghu colours it as; undefined for a file that stays plain. */
+  lang?: string;
 }
 
 export interface PullFiles {
@@ -36,17 +38,34 @@ export async function pullFiles(s: Session, repo: string, number: number): Promi
   };
   const { pull } = await json<{ pull: { digest: string } | null }>(`/api/at/${repo}/${number}`);
   if (!pull) return undefined;
-  const list = await json<{ diffs?: number; folders: { files: PullFile[] }[] }>(`/api/${repo}/pulls/${number}/files/${pull.digest}`);
+  const list = await json<{ diffs?: string; folders: { files: PullFile[] }[] }>(`/api/${repo}/pulls/${number}/files/${pull.digest}`);
   if (list.diffs === undefined) return undefined;
   return {
     files: list.folders.flatMap((f) => f.files),
     diff: (f) => {
       const [old, now] = f.status === "removed" ? [f.old ?? f.sha, undefined] : [f.old, f.sha];
       if (old === now || linesOf(f) > MOST_LINES || f.modes?.includes("160000")) return undefined;
-      const lang = /\.([a-z0-9]{1,12})$/i.exec(f.path)?.[1]?.toLowerCase();
-      return `/api/${repo}/pulls/${number}/diffs/${old ?? "none"}/${now ?? "none"}/${list.diffs}${lang ? `?lang=${lang}` : ""}`;
+      return `/api/${repo}/pulls/${number}/diffs/${old ?? "none"}/${now ?? "none"}/${list.diffs}${f.lang ? `?lang=${f.lang}` : ""}`;
     },
   };
+}
+
+/** How many rows of a file a screen shows, about. */
+const ON_SCREEN = 30;
+/** Whether the first lines a file's page shows at its top have colours, by its diff's answer. */
+export function colouredAtTop(diff: string): boolean {
+  type Part = { gap?: number; same?: string[]; removed?: string[]; added?: string[]; kinds?: string; removed_kinds?: string; added_kinds?: string };
+  const d = JSON.parse(diff) as { kind: string; parts?: Part[] };
+  let rows = 0;
+  for (const p of d.parts ?? []) {
+    const blocks = [[p.same, p.kinds], [p.removed, p.removed_kinds], [p.added, p.added_kinds]] as const;
+    for (const [lines, kinds] of blocks) {
+      if (kinds?.split(" ").slice(0, Math.max(0, ON_SCREEN - rows)).some((w) => w !== "")) return true;
+      rows += lines?.length ?? 0;
+    }
+    rows += p.gap ? 1 : 0;
+  }
+  return false;
 }
 
 /** The first of a PR's files that fill a screen. */

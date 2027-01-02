@@ -1,0 +1,81 @@
+  #!/usr/bin/env lua
+| cccccccccccccccccc
+  -- A queue.
+| ccccccccccc
+  local Queue = {}
+| kkkkk
+  Queue.__index = Queue
+|       aaaaaaa
+  local MAX_ITEMS <const> = 10
+| kkkkk nnnnnnnnn  kkkkk    nn
+  
+  --[[ A block
+| cccccccccccc
+       comment. ]]
+| cccccccccccccccc
+  function Queue.new(size)
+| kkkkkkkk       ttt aaaa
+    return setmetatable({ size = size or 0x10, items = {} }, Queue)
+|   kkkkkk yyyyyyyyyyyy   aaaa        kk nnnn  aaaaa
+  end
+| kkk
+  
+  function Queue:push(item)
+| kkkkkkkk       tttt aaaa
+    if #self.items >= MAX_ITEMS and item ~= nil then
+|   kk  kkkk aaaaa    nnnnnnnnn kkk         nnn kkkk
+      error("full: " .. tostring(self.size))
+|     yyyyy ssssssss    yyyyyyyy kkkk aaaa
+    elseif not item then
+|   kkkkkkkkkk      kkkk
+      goto done
+|     kkkk
+    end
+|   kkk
+    self.items[#self.items + 1] = item
+|   kkkk aaaaa  kkkk aaaaa   n
+    ::done::
+|     aaaa
+  end
+| kkk
+  
+  local function each(queue, visit, ...)
+| kkkkkkkkkkkkkk tttt aaaaa  aaaaa  nnn
+    for i, item in ipairs(queue.items) do visit(item, i, ...) end
+|   kkk         kk yyyyyy       aaaaa  kk ttttt          nnn  kkk
+    while true do break end
+|   kkkkk nnnn kkkkkkkkkkkk
+  end
+| kkk
+  
+  local text = [[
+| kkkkk        ss
+    function not_code() end
+| sssssssssssssssssssssssss
+  ]]
+| ss
+  
+  Queue.pop = function(self)
+|       aaa   kkkkkkkk aaaa
+    return table.remove(self.items, 1.5)
+|   kkkkkk       tttttt kkkk aaaaa  nnn
+  end
+| kkk
+  
+  describe("Queue", function()
+| tttttttt sssssss  kkkkkkkk
+    it("pops what was pushed", function()
+|   tt ssssssssssssssssssssss  kkkkkkkk
+      assert(Queue.new(1):pop() == nil)
+|     yyyyyy       ttt n  ttt      nnn
+    end)
+|   kkk
+  end)
+| kkk
+
+function Queue.new : 9-9-11
+function Queue:push : 13-13-21
+function each : 23-23-26
+function Queue.pop : 32-32-34
+holder Queue : 36-36-40
+function pops what was pushed : 37-37-39

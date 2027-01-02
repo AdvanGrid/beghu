@@ -1,0 +1,112 @@
+  //! Points on a map.
+| cccccccccccccccccccc
+  #![allow(dead_code)]
+| aaaaaaaaaaaaaaaaaaaa
+  
+  use std::fmt::{self, Display};
+| kkk            kkkk  yyyyyyy
+  
+  /// How many a map holds.
+| ccccccccccccccccccccccccc
+  const MOST_POINTS: usize = 1_000;
+| kkkkk nnnnnnnnnnn  yyyyy   nnnnn
+  
+  #[derive(Clone, Debug, Default)]
+| aaaaaaaaayyyyyaayyyyyaayyyyyyyaa
+  pub struct Point<'a> {
+| kkkkkkkkkk yyyyy aa
+      pub x: f64,
+|     kkk a  yyy
+      y: f64,
+|     a  yyy
+      label: &'a str,
+|     aaaaa   aa yyy
+  }
+  
+  /* A block comment
+| cccccccccccccccccc
+     over two lines. */
+| ccccccccccccccccccccc
+  enum Shape {
+| kkkk yyyyy
+      Dot,
+|     yyy
+      Line { from: u32, to: u32 },
+|     yyyy   aaaa  yyy  aa  yyy
+  }
+  
+  impl<'a> Point<'a> {
+| kkkk aa  yyyyy aa
+      pub fn new(x: f64, label: &'a str) -> Self {
+|     kkkkkk ttt a  yyy  aaaaa   aa yyy     yyyy
+          Point { x, y: 0.5e3, label }
+|         yyyyy   a  a  nnnnn  aaaaa
+      }
+  
+      async fn far(&self, others: &[Point<'_>]) -> Option<f64> {
+|     kkkkkkkk ttt  kkkk  aaaaaa    yyyyy aa       yyyyyy yyy
+          let close = |p: &Point| p.x.abs() < 10.0 && !p.label.is_empty();
+|         kkk          a   yyyyy    a ttt     nnnn       aaaaa tttttttt
+          'all: for other in others.iter().filter(|p| close(p)) {
+|         aaaa  kkk       kk        tttt   tttttt  a  ttttt
+              if other.x == self.x { break 'all; }
+|             kk       a    kkkk a   kkkkk aaaa
+          }
+          Some(self.y).map(f64::sqrt)
+|         yyyy kkkk a  ttt
+      }
+  }
+  
+  impl Display for Point<'_> {
+| kkkk yyyyyyy kkk yyyyy aa
+      fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+|     kk ttt  kkkk  a   kkk      yyyyyyyyy          yyyyyy
+          write!(f, "{}\t\"{}\"\n", self.x, self.label)
+|         tttttt    ssssssssssssss  kkkk    kkkk
+      }
+  }
+  
+  static QUERY: &str = r#"
+| kkkkkk nnnnn   yyy   sss
+      select "x" -- fn not_code() {}
+| ssssssssssssssssssssssssssssssssss
+  "#;
+| ss
+  
+  trait Area {
+| kkkkk yyyy
+      fn area(&self) -> f64;
+|     kk tttt  kkkk     yyy
+      fn double(&self) -> f64 { self.area() * 2.0 }
+|     kk tttttt  kkkk     yyy   kkkk tttt     nnn
+  }
+  
+  macro_rules! point { ($x:expr) => { Point::new($x, "m") }; }
+| kkkkkkkkkkkk ttttt                  yyyyy          sss
+  
+  #[cfg(test)]
+| aaaaaaaaaaaa
+  mod tests {
+| kkk
+      use super::*;
+|     kkkkkkkkk
+  
+      #[test]
+|     aaaaaaa
+      fn a_point_has_its_label() {
+|     kk ttttttttttttttttttttt
+          assert_eq!(point!(1.0).label, 'm'.to_string(), "{MOST_POINTS}");
+|         tttttttttt        nnn         sss              sssssssssssssss
+      }
+  }
+
+holder Point<'a> : 23-23-35
+function new : 24-24-26
+function far : 28-28-34
+holder Display for Point<'_> : 37-37-41
+function fmt : 38-38-40
+holder Area : 47-47-50
+function double : 49-49-49
+function point : 52-52-52
+holder tests : 55-55-62
+function a_point_has_its_label : 59-59-61

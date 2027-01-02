@@ -1,0 +1,39 @@
+  <!DOCTYPE html>
+| kkkkkkkkkkkkkkk
+  <html lang="en">
+|  kkkk aaaa ssss
+    <head>
+|    kkkk
+      <title>beghu &amp; co</title>
+|      kkkkk       nnnnn     kkkkk
+      <!-- A comment
+|     cccccccccccccc
+           over two lines -->
+| ccccccccccccccccccccccccccc
+      <style>
+|      kkkkk
+        body { margin: 0; }
+|       kkkk   aaaaaa  n
+      </style>
+|       kkkkk
+      <script type="module">
+|      kkkkkk aaaa ssssssss
+        const name = "x"; // a comment
+|       kkkkk        sss  cccccccccccc
+        document.querySelector(`#${name}`)?.focus();
+|                ttttttttttttt ss       s   ttttt
+      </script>
+|       kkkkkk
+    </head>
+|     kkkk
+    <body class=main>
+|    kkkk aaaaa ssss
+      <input disabled value='1' />
+|      kkkkk aaaaaaaaaaaaaa sss
+      <p>Text with "quotes" and <b>bold</b>.</p>
+|      k                         k       k    k
+    </body>
+|     kkkk
+  </html>
+|   kkkk
+

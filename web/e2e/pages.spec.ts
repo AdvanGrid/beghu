@@ -5,8 +5,9 @@
 //
 // The projects run it at a phone's size with touch, in Chromium and in WebKit (iOS Safari's
 // engine); the tests that need a mouse and a keyboard say so. It writes nothing to the stack.
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { press, swipe } from "./swipe";
+import { test } from "./test";
 
 /** The state PRs (`./dev-ctl fake prs`): 332 files in 289 commits; and 7 files. */
 const LARGE = "/AdvanGrid/beghu/pull/9101";

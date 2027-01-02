@@ -12,9 +12,10 @@
 // project runs after all the others, alone, and puts the server back on `dev` when it's done.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { bfcache } from "./bfcache";
 import { APP, status } from "./stack";
+import { test } from "./test";
 
 test.use(bfcache);
 // A deploy builds the web app (about 10 s the first time for each build id) and restarts the server.

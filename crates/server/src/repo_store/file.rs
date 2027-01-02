@@ -2,11 +2,11 @@
 //!
 //! - `GET /api/{owner}/{repo}/pulls/{n}/diffs/{old}/{new}/{version}`: its diff ([`diff`]): every
 //!   changed line with three unchanged ones on either side, and how long the gaps between are.
-//!   `{old}` and `{new}` name its blobs, `none` a side that isn't there, and `{version}` is the diff's
-//!   (`crates/diff`). `?lang=` says what the page takes it for: the address names all that the answer
-//!   may ever depend on.
+//!   `{old}` and `{new}` name its blobs, `none` a side that isn't there, and `{version}` is the
+//!   diff's and the kinds' ([`version`]). `?lang=` is what its list says it's coloured as: the address
+//!   names all that the answer depends on.
 //! - `GET /api/{owner}/{repo}/pulls/{n}/blobs/{sha}/lines/{from}-{to}`: some of a file's lines, a
-//!   gap's ([`lines`]), [`AT_ONCE`] at the most.
+//!   gap's ([`lines`]), [`AT_ONCE`] at the most; `?lang=&version=` as for the diff.
 //! - `GET /api/{owner}/{repo}/pulls/{n}/blobs/{sha}/line/{line}/{from}`: what a line has from
 //!   character `{from}` on, for one that was cut ([`line`]).
 //! - `GET /api/{owner}/{repo}/pulls/{n}/opening`: what Files opens with ([`opening`]), for a link
@@ -19,29 +19,44 @@
 //! for once is answered for as long as the store has it, so a page that's a push behind goes on; an
 //! hour later it's a `404`.
 //!
+//! A file is parsed only as what the PR's own names say it is, whatever `?lang=` asks for: each
+//! language costs a parse and is kept. One that's here and wasn't parsed as that is sent plain, and
+//! not to be kept.
+//!
+//! Each line comes with its kinds (`crates/code-kinds`), a removed one's from the old file and the
+//! others' from the new, and each gap with the name of the function the next change is in. They're
+//! usually stored before anyone asks (`kinds.rs`), and the request is held for them when they aren't.
+//! Only a file over [`LARGE`] that had to come from GitHub first isn't held longer than [`COLOURED_WITHIN`]:
+//! it's sent plain then, as `pending`, and the page asks again.
+//!
 //! An answer is bounded: a line is cut at [`MOST_CHARS`] characters, and at [`FEW_CHARS`] once the
 //! answer holds [`ENOUGH`] bytes. The files are read as they're unpacked, and only the lines shown
 //! are held. Their bytes are anyone's: what isn't UTF-8 becomes `�`, and the page puts them in as
 //! text only.
 
+use super::Readable;
+use super::code::Job;
 use super::code::{MOST_LINES, SUBMODULE};
 use super::diffs::{self, Came, Pair, What};
 use super::folders::PullFile;
-use super::serve::{PullFiles, immutable, list, readable, target};
+use super::kinds::{self, Kinds, Langs};
+use super::serve::{PullFiles, immutable, json, list, readable, target};
 use crate::App;
 use crate::analyses::runs::pr_number;
 use crate::auth::Session;
 use crate::error::ApiError;
-use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderValue, header};
-use axum::response::{IntoResponse, Response};
-use diff::{Diff, Line, Part, read_lines};
+use axum::response::Response;
+use code_kinds::{Definition, Lang, Plain, Words};
+use diff::{Change, Diff, Line, Part, read_lines};
 use repo_db::{Connection, File, QueryResult, RepoStores, Sha, q};
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Read as _};
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::time::Instant;
 use ts_rs::TS;
 
 /// A line longer than this is cut.
@@ -56,6 +71,14 @@ const REST_CHARS: usize = 200_000;
 /// How long an answer about a binary waits for its sizes, which GitHub's API gives a moment after
 /// git has named it.
 const SIZES_WITHIN: Duration = Duration::from_secs(5);
+/// A file larger than this, and how long it waits for its colours once GitHub has sent it.
+const LARGE: i64 = 1 << 20;
+const COLOURED_WITHIN: Duration = Duration::from_secs(1);
+
+/// The version in a diff's address: of what works out the diff, and of what works out the kinds.
+pub(super) fn version() -> String {
+    format!("{}.{}", ::diff::VERSION, code_kinds::VERSION)
+}
 
 /// A changed file, as Files shows it.
 #[derive(Serialize, TS)]
@@ -103,22 +126,59 @@ pub struct PullFileLines {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub new_bare: bool,
+    /// Why it has no colours, if it's for its size or for the time they take. Neither side has any
+    /// then, nor a gap a name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plain: Option<PullFilePlain>,
+    /// It has no colours yet: the same address has them in a moment.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub pending: bool,
+}
+
+#[derive(Serialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum PullFilePlain {
+    /// A side is over 4 MB.
+    Size,
+    /// A side takes the parser over 2 s.
+    Time,
+    /// A side takes the parser more memory than it gets.
+    Memory,
 }
 
 /// A stretch of a file. `old` and `new` number its first line on each side, from 1; the ones after
 /// follow. Two changes may be next to each other: each is a removed block and the added one it
 /// became, and they stay apart.
+///
+/// Lines come with their kinds: a word per line with a space between two, each word the line's runs,
+/// a length in UTF-16 units and then a letter (`a` attr, `c` comment, `k` keyword, `n` number, `s`
+/// string, `t` title, `y` type, `_` none): `3k1_9t`. What's after a line's last run has none. Left
+/// out when no line has any.
 #[derive(Serialize, TS)]
 #[serde(untagged)]
 #[ts(export)]
 pub enum PullFilePart {
     /// `gap` unchanged lines that aren't here.
-    Gap { old: u32, new: u32, gap: u32 },
+    Gap {
+        old: u32,
+        new: u32,
+        gap: u32,
+        /// The function the next change is in, if any.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        name: Option<String>,
+    },
     /// Unchanged lines.
     Same {
         old: u32,
         new: u32,
         same: Vec<String>,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        #[ts(optional, as = "Option<String>")]
+        kinds: String,
     },
     /// Lines that went, and the ones that came in their place.
     Change {
@@ -126,6 +186,12 @@ pub enum PullFilePart {
         new: u32,
         removed: Vec<String>,
         added: Vec<String>,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        #[ts(optional, as = "Option<String>")]
+        removed_kinds: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        #[ts(optional, as = "Option<String>")]
+        added_kinds: String,
     },
 }
 
@@ -148,6 +214,10 @@ pub struct PullFileCut {
 #[ts(export)]
 pub struct PullBlobLines {
     pub lines: Vec<String>,
+    /// As [`PullFilePart`]'s.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[ts(optional, as = "Option<String>")]
+    pub kinds: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<PullFileCut>>")]
     pub cut: Vec<PullFileCut>,
@@ -173,7 +243,7 @@ pub struct PullOpening {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub files: Option<PullFiles>,
-    /// The file it opens at, if beghu has its diff.
+    /// The file it opens at, if beghu has its diff and its colours.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub open: Option<PullOpenFile>,
@@ -201,7 +271,14 @@ struct Here {
     changes: Vec<u8>,
     old: Option<File>,
     new: Option<File>,
+    /// Each side's kinds as the store has them, if it does; `Some(None)` for a side that has none.
+    kinds: [Option<Option<kinds::Row>>; 2],
+    /// A side is too large to have any, so the file is plain.
+    too_large: bool,
 }
+
+/// What's drawn with them: each side's kinds, if it has any.
+type Coloured = [Option<Arc<Kinds>>; 2];
 
 impl Here {
     fn find(
@@ -209,25 +286,100 @@ impl Here {
         c: &Connection,
         repo: i64,
         pair: Pair,
+        langs: Langs,
     ) -> QueryResult<Option<Here>> {
         let (old, new) = pair.names();
         let Some(d) = q::diff(c, old, new)?.filter(|d| d.version == ::diff::VERSION) else {
             return Ok(None);
         };
-        Ok(pair.files(stores, c, repo)?.map(|(old, new)| Here {
-            what: What::of(d.kind),
+        let Some((old, new)) = pair.files(stores, c, repo)? else {
+            return Ok(None);
+        };
+        let what = What::of(d.kind);
+        let kinds = |sha: Option<Sha>, lang: Option<Lang>| match sha.zip(lang) {
+            Some((sha, lang)) if what == What::Lines => {
+                let row: QueryResult<_> = kinds::stored(c, &sha, lang);
+                row.map(|row| row.map(Some))
+            }
+            _ => Ok(Some(None)),
+        };
+        let too_large = |lang: Option<Lang>, file: &Option<File>| {
+            lang.is_some() && file.as_ref().is_some_and(|f| kinds::too_large(f.size))
+        };
+        let too_large = too_large(langs.old, &old) || too_large(langs.new, &new);
+        Ok(Some(Here {
+            what,
+            too_large: too_large && what == What::Lines,
             changes: d.changes,
+            kinds: [kinds(pair.old, langs.old)?, kinds(pair.new, langs.new)?],
             old,
             new,
         }))
     }
+
+    /// Whether nothing is missing of its kinds.
+    fn has_kinds(&self) -> bool {
+        self.too_large || self.kinds.iter().all(Option::is_some)
+    }
+
+    /// The kinds that are stored, if all are, or why the file is plain.
+    fn coloured(&self) -> io::Result<Option<Coloured>> {
+        let mut out: Coloured = [None, None];
+        if self.too_large {
+            out[1] = Some(Arc::new(Kinds::Plain(Plain::TooLarge)));
+            return Ok(Some(out));
+        }
+        for (kinds, out) in self.kinds.iter().zip(&mut out) {
+            match kinds {
+                Some(Some(row)) => *out = Some(Arc::new(row.open()?)),
+                Some(None) => {}
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(out))
+    }
+}
+
+/// Waits for the kinds of a diff's two sides; no longer than `until`, `None` then. A side whose kinds
+/// beghu couldn't make (the repo has just left, say) is an error: nothing wrong is kept for good.
+async fn colours(
+    app: &App,
+    job: &Job,
+    (pair, langs): (Pair, Langs),
+    here: &Here,
+    until: Option<Instant>,
+) -> Result<Option<Coloured>, ApiError> {
+    let sides = [
+        (pair.old, langs.old, &here.old),
+        (pair.new, langs.new, &here.new),
+    ];
+    let wants = sides.map(|(sha, lang, file)| Some((sha?, lang?, file.as_ref()?.size)));
+    let Some(came) = kinds::wait(app, job, wants.into_iter().flatten().collect(), until).await
+    else {
+        return Ok(None);
+    };
+    let mut came = came.into_iter();
+    let mut out: Coloured = [None, None];
+    for (want, out) in wants.iter().zip(&mut out) {
+        if want.is_some() {
+            *out = Some(came.next().flatten().ok_or(ApiError::Gone)?);
+        }
+    }
+    Ok(Some(out))
 }
 
 /// What the store has of the file.
 enum Found {
     Here(Here),
+    /// Its kinds aren't, and the PR has no such file of that language.
+    Bare(Here),
     /// The PR changes it, but it isn't all here.
-    Side(q::SideOfRow),
+    Side(q::SidesOfRow),
+}
+
+/// Whether the two blobs of a file with these names are coloured as `langs`.
+fn named(langs: Langs, path: &str, previous: Option<&str>) -> bool {
+    langs == Langs::default() || langs == Langs::of(path, previous)
 }
 
 /// `GET /api/{owner}/{repo}/pulls/{n}/diffs/{old}/{new}/{version}`.
@@ -240,21 +392,24 @@ pub async fn diff(
         String,
         String,
         String,
-        i64,
+        String,
     )>,
+    Query(As { lang, .. }): Query<As>,
 ) -> Result<Response, ApiError> {
     let number = pr_number(&number)?;
     let pair = Pair {
         old: sha(&old)?,
         new: sha(&new)?,
     };
-    if version != ::diff::VERSION {
+    let langs = langs(lang)?;
+    if version != self::version() {
         return Err(ApiError::Gone);
     }
     let repo = readable(&app, &s, &owner, &name).await?;
     let store = app.repo_store();
-    let until = tokio::time::Instant::now() + SIZES_WITHIN;
-    let mut wanted = false;
+    let until = Instant::now() + SIZES_WITHIN;
+    // When GitHub sent the file, if this brought it.
+    let mut came = None;
     loop {
         let stores = store.stores.clone();
         let id = repo.id;
@@ -263,17 +418,55 @@ pub async fn diff(
                 if !code {
                     return Ok(None);
                 }
-                if let Some(here) = Here::find(&stores, c, id, pair)? {
-                    return Ok(Some(Found::Here(here)));
-                }
+                let here = Here::find(&stores, c, id, pair, langs)?;
+                let here = match here {
+                    Some(here) if here.has_kinds() => return Ok(Some(Found::Here(here))),
+                    here => here,
+                };
                 let (old, new) = pair.names();
-                Ok(q::side_of(c, number, old, new)?.map(Found::Side))
+                let sides = q::sides_of(c, number, old, new)?.into_iter();
+                let side = { sides }.find(|f| named(langs, &f.path, f.previous_path.as_deref()));
+                Ok(match (here, side) {
+                    (Some(here), Some(_)) => Some(Found::Here(here)),
+                    (Some(here), None) => Some(Found::Bare(here)),
+                    (None, side) => side.map(Found::Side),
+                })
             })
             .await?
             .flatten()
             .ok_or(ApiError::Gone)?;
         let side = match found {
-            Found::Here(here) => return Ok(immutable(blocking(move || answer(here)).await?)),
+            Found::Here(here) => {
+                let (here, stored) = blocking(move || {
+                    let stored = here.coloured()?;
+                    Ok((here, stored))
+                })
+                .await?;
+                let coloured = match stored {
+                    Some(stored) => Some(stored),
+                    None => {
+                        let t = target(&app, &s, &repo, number).await?;
+                        let job = Job::of(&app, t, 0, true);
+                        let large = [&here.old, &here.new].into_iter().flatten();
+                        let large = large.map(|f| f.size).any(|size| size > LARGE);
+                        let until = came.filter(|_| large).map(|at| at + COLOURED_WITHIN);
+                        colours(&app, &job, (pair, langs), &here, until).await?
+                    }
+                };
+                let Some(kinds) = coloured else {
+                    return Ok(for_now(blocking(move || answer(here, None)).await?));
+                };
+                let starved = kinds.iter().flatten().any(|k| k.starved());
+                let body = blocking(move || answer(here, Some(kinds))).await?;
+                return Ok(match starved {
+                    true => for_now(body),
+                    false => immutable(body),
+                });
+            }
+            Found::Bare(here) => {
+                let plain = Some(Coloured::default());
+                return Ok(for_now(blocking(move || answer(here, plain)).await?));
+            }
             Found::Side(side) => side,
         };
         let sizes = PullFileSizes {
@@ -296,25 +489,37 @@ pub async fn diff(
             if known {
                 return Ok(immutable(PullFileDiff::Binary(sizes)));
             }
-            if tokio::time::Instant::now() >= until {
+            if Instant::now() >= until {
                 return Ok(for_now(PullFileDiff::Binary(sizes)));
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
             continue;
         }
-        if std::mem::replace(&mut wanted, true) {
+        if came.is_some() {
             return Err(ApiError::Internal(format!(
                 "{}/{}#{number}: {} came and isn't stored",
                 repo.owner, repo.name, side.path
             )));
         }
         let t = target(&app, &s, &repo, number).await?;
-        match diffs::want(&app, &t, pair, &side.path).await {
-            Came::Here => {}
+        match diffs::want(&app, &t, pair, langs, &side.path).await {
+            Came::Here(at) => came = Some(at),
             Came::TooLarge => return Ok(immutable(PullFileDiff::TooLarge(sizes))),
             Came::Not(why) => return Err(ApiError::GitHubDown(why)),
         }
     }
+}
+
+/// What a page colours a file as.
+#[derive(Deserialize)]
+pub struct As {
+    lang: Option<String>,
+    version: Option<String>,
+}
+
+fn langs(name: Option<String>) -> Result<Langs, ApiError> {
+    let langs = name.map(|name| Langs::named(&name).ok_or(ApiError::Gone));
+    Ok(langs.transpose()?.unwrap_or_default())
 }
 
 /// A changed file's blobs, if both are known.
@@ -365,7 +570,8 @@ pub async fn opening(
                 .filter(|_| files.diffs.is_some());
             let here = match open.and_then(|f| Some((f, pair_of(f)?))) {
                 Some((f, pair)) if pair.old != pair.new => {
-                    Here::find(&stores, c, id, pair)?.map(|h| (f.path.clone(), h))
+                    let langs = Langs::of(&f.path, f.previous.as_deref());
+                    Here::find(&stores, c, id, pair, langs)?.map(|h| (f.path.clone(), h))
                 }
                 _ => None,
             };
@@ -379,8 +585,11 @@ pub async fn opening(
     };
     let open = match here {
         Some((path, here)) => {
-            let diff = blocking(move || answer(here)).await?;
-            Some(PullOpenFile { path, diff })
+            let diff = blocking(move || {
+                let kinds = here.coloured()?;
+                kinds.map(|kinds| answer(here, Some(kinds))).transpose()
+            });
+            diff.await?.map(|diff| PullOpenFile { path, diff })
         }
         None => None,
     };
@@ -393,7 +602,7 @@ pub async fn opening(
 
 /// An answer that will be another.
 fn for_now(body: impl Serialize) -> Response {
-    let mut res = Json(body).into_response();
+    let mut res = json(body);
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
@@ -419,12 +628,14 @@ fn open(file: &Option<File>) -> io::Result<Box<dyn BufRead + Send>> {
     }
 }
 
-fn answer(here: Here) -> io::Result<PullFileDiff> {
+/// The answer for a file, with its kinds or while it waits for them.
+fn answer(here: Here, kinds: Option<Coloured>) -> io::Result<PullFileDiff> {
     let Here {
         what,
         changes,
         old,
         new,
+        ..
     } = here;
     let sizes = || PullFileSizes {
         old_size: old.as_ref().map(|f| f.size),
@@ -448,13 +659,86 @@ fn answer(here: Here) -> io::Result<PullFileDiff> {
         What::Lines => {
             let d = Diff::decode(&changes)
                 .ok_or_else(|| io::Error::other("a stored diff that isn't one"))?;
-            PullFileDiff::Lines(file_lines(&d, open(&old)?, open(&new)?)?)
+            let pending = kinds.is_none();
+            let mut kinds = kinds.unwrap_or_default();
+            let plain = plain(&kinds);
+            if plain.is_some() {
+                // The other side too: half a file's colours would look like a mistake.
+                kinds = Coloured::default();
+            }
+            let mut lines = file_lines(&d, open(&old)?, open(&new)?, &kinds)?;
+            lines.plain = plain;
+            lines.pending = pending;
+            PullFileDiff::Lines(lines)
         }
     })
 }
 
+fn plain(kinds: &Coloured) -> Option<PullFilePlain> {
+    kinds.iter().flatten().find_map(|k| match &**k {
+        Kinds::Plain(Plain::TooLarge) => Some(PullFilePlain::Size),
+        Kinds::Plain(Plain::TooSlow | Plain::Starved) => Some(PullFilePlain::Time),
+        Kinds::Plain(Plain::TooMuch) => Some(PullFilePlain::Memory),
+        Kinds::Plain(Plain::Failed) | Kinds::Marked(_) => None,
+    })
+}
+
+/// A side's kinds and definitions; nothing for one that has none.
+fn marks(kinds: &Option<Arc<Kinds>>) -> (&str, &[Definition]) {
+    match kinds.as_deref() {
+        Some(Kinds::Marked(marks)) => (&marks.kinds, &marks.definitions),
+        _ => ("", &[]),
+    }
+}
+
+/// A file's definitions, looked through once from the top.
+struct Names<'a> {
+    left: std::iter::Peekable<std::slice::Iter<'a, Definition>>,
+    /// The ones the last line was in, each inside the one before.
+    open: Vec<&'a Definition>,
+}
+
+impl<'a> Names<'a> {
+    fn new(all: &'a [Definition]) -> Names<'a> {
+        Names {
+            left: all.iter().peekable(),
+            open: Vec::new(),
+        }
+    }
+
+    /// Goes to `line`, which isn't before the last one.
+    fn go_to(&mut self, line: u32) {
+        loop {
+            while self.open.pop_if(|d| d.end < line).is_some() {}
+            match self.left.next_if(|d| d.start <= line) {
+                Some(d) if d.end >= line => self.open.push(d),
+                Some(_) => {}
+                None => return,
+            }
+        }
+    }
+
+    /// The function `lines` start in, or else the first that starts in them, or else what holds them.
+    fn of(&mut self, lines: &Range<u32>) -> Option<&'a str> {
+        self.go_to(lines.start);
+        let functions = |d: &&&Definition| !d.holds;
+        let inside = self.open.iter().rev().find(functions).copied();
+        let starting = || {
+            let mut next = self.left.clone().take_while(|d| d.start < lines.end);
+            next.find(|d| !d.holds)
+        };
+        let found = inside.or_else(starting).or(self.open.last().copied());
+        found.map(|d| &*d.name)
+    }
+}
+
 /// Reads what the diff shows: removed lines from the old file, the others from the new.
-fn file_lines(d: &Diff, old: impl BufRead, new: impl BufRead) -> io::Result<PullFileLines> {
+fn file_lines(
+    d: &Diff,
+    old: impl BufRead,
+    new: impl BufRead,
+    kinds: &Coloured,
+) -> io::Result<PullFileLines> {
     let parts = d.parts();
     let gone: Vec<Range<u32>> = d.changes.iter().map(|c| c.old.clone()).collect();
     let there = parts.iter().filter_map(|p| match p {
@@ -471,22 +755,38 @@ fn file_lines(d: &Diff, old: impl BufRead, new: impl BufRead) -> io::Result<Pull
         let of = if old { &mut gone } else { &mut there };
         texts(of.take(lines as usize), old, from, &mut cut)
     };
+    let [(old_kinds, old_names), (new_kinds, new_names)] = [marks(&kinds[0]), marks(&kinds[1])];
+    let (mut old_kinds, mut new_kinds) = (Words::new(old_kinds), Words::new(new_kinds));
+    let (mut old_names, mut new_names) = (Names::new(old_names), Names::new(new_names));
+    // The change after each gap: lines that only went are in the old file's function.
+    let mut name = |c: &Change| match c.new.is_empty() {
+        true => old_names.of(&c.old),
+        false => new_names.of(&c.new),
+    };
+    let mut changes = d.changes.iter().peekable();
     let parts = parts.into_iter().map(|p| match p {
-        Part::Gap { old, new, lines } => PullFilePart::Gap {
-            old: old + 1,
-            new: new + 1,
-            gap: lines,
-        },
+        Part::Gap { old, new, lines } => {
+            while changes.next_if(|c| c.new.start < new + lines).is_some() {}
+            PullFilePart::Gap {
+                old: old + 1,
+                new: new + 1,
+                gap: lines,
+                name: changes.peek().and_then(|c| name(c)).map(str::to_owned),
+            }
+        }
         Part::Same { old, new, lines } => PullFilePart::Same {
             old: old + 1,
             new: new + 1,
             same: take(false, new, lines),
+            kinds: new_kinds.take(new..new + lines),
         },
         Part::Change(c) => PullFilePart::Change {
             old: c.old.start + 1,
             new: c.new.start + 1,
             removed: take(true, c.old.start, c.old.len() as u32),
             added: take(false, c.new.start, c.new.len() as u32),
+            removed_kinds: old_kinds.take(c.old),
+            added_kinds: new_kinds.take(c.new),
         },
     });
     let parts = parts.collect();
@@ -497,6 +797,8 @@ fn file_lines(d: &Diff, old: impl BufRead, new: impl BufRead) -> io::Result<Pull
         cut,
         old_bare: d.bare[0],
         new_bare: d.bare[1],
+        plain: None,
+        pending: false,
     })
 }
 
@@ -520,16 +822,23 @@ fn texts(
     each.collect()
 }
 
-/// The blob `sha` of a file PR `number` changes, brought if it isn't here.
+/// A file, and the language its kinds are wanted in.
+struct Held {
+    file: File,
+    lang: Option<Lang>,
+    /// What the store has of them.
+    kinds: Option<kinds::Row>,
+    /// Whether it's what was asked for: `lang` is none for one that no file of the PR says it is.
+    asked: bool,
+}
+
+/// The blob `blob` of a file PR `number` changes, brought if it isn't here.
 async fn file(
     app: &App,
     s: &Session,
-    (owner, name, number): (&str, &str, &str),
-    of: &str,
-) -> Result<File, ApiError> {
-    let number = pr_number(number)?;
-    let blob = sha(of)?.ok_or(ApiError::Gone)?;
-    let repo = readable(app, s, owner, name).await?;
+    (repo, number): (&Readable, i64),
+    (blob, lang): (Sha, Option<Lang>),
+) -> Result<Held, ApiError> {
     let store = app.repo_store();
     for again in [true, false] {
         let (stores, id) = (store.stores.clone(), repo.id);
@@ -538,22 +847,42 @@ async fn file(
                 if !code {
                     return Ok(None);
                 }
-                if let Some(f) = stores.file(c, id, &blob)? {
-                    return Ok(Some(Ok(f)));
+                let Some(file) = stores.file(c, id, &blob)? else {
+                    return Ok(q::sides_with(c, number, &blob)?.into_iter().next().map(Err));
+                };
+                let row = lang.map(|lang| kinds::stored(c, &blob, lang)).transpose()?;
+                let mut held = Held {
+                    file,
+                    lang,
+                    kinds: row.flatten(),
+                    asked: true,
+                };
+                if let Some(lang) = lang
+                    && held.kinds.is_none()
+                {
+                    held.asked = q::sides_with(c, number, &blob)?.iter().any(|f| {
+                        let langs = Langs::of(&f.path, f.previous_path.as_deref());
+                        let of = |sha: &Option<Vec<u8>>, side| {
+                            sha.as_deref() == Some(&blob[..]) && side == Some(lang)
+                        };
+                        of(&f.old_sha, langs.old) || of(&f.new_sha, langs.new)
+                    });
+                    held.lang = held.lang.filter(|_| held.asked);
                 }
-                Ok(q::side_with(c, number, &blob)?.map(Err))
+                Ok(Some(Ok(held)))
             })
             .await?
             .flatten()
             .ok_or(ApiError::Gone)?;
         let side = match found {
-            Ok(file) => return Ok(file),
+            Ok(held) => return Ok(held),
             Err(side) if again => side,
             Err(_) => break,
         };
         let pair = Pair::from_row(side.old_sha, side.new_sha);
-        let t = target(app, s, &repo, number).await?;
-        if let Came::Not(why) = diffs::want(app, &t, pair, &side.path).await {
+        let t = target(app, s, repo, number).await?;
+        let langs = Langs::of(&side.path, side.previous_path.as_deref());
+        if let Came::Not(why) = diffs::want(app, &t, pair, langs, &side.path).await {
             return Err(ApiError::GitHubDown(why));
         }
     }
@@ -566,6 +895,7 @@ pub async fn lines(
     State(app): State<App>,
     Extension(s): Extension<Session>,
     Path((owner, name, number, sha, range)): Path<(String, String, String, String, String)>,
+    Query(As { lang, version }): Query<As>,
 ) -> Result<Response, ApiError> {
     let range = range
         .split_once('-')
@@ -573,16 +903,48 @@ pub async fn lines(
     let (from, to) = range
         .filter(|(from, to)| *from > 0 && from <= to && to - from < AT_ONCE)
         .ok_or_else(|| ApiError::BadRequest(format!("up to {AT_ONCE} lines, from 1")))?;
-    let file = file(&app, &s, (&owner, &name, &number), &sha).await?;
+    let lang = langs(lang)?.new;
+    let (number, blob) = (pr_number(&number)?, self::sha(&sha)?.ok_or(ApiError::Gone)?);
+    let repo = readable(&app, &s, &owner, &name).await?;
+    let held = file(&app, &s, (&repo, number), (blob, lang)).await?;
+    let Held {
+        file,
+        lang,
+        kinds: stored,
+        asked,
+    } = held;
+    let came = match lang {
+        Some(lang) if stored.is_none() && !kinds::too_large(file.size) => {
+            let t = target(&app, &s, &repo, number).await?;
+            let wants = vec![(blob, lang, file.size)];
+            let came = kinds::wait(&app, &Job::of(&app, t, 0, true), wants, None).await;
+            let came = came.into_iter().flatten().next().flatten();
+            Some(came.ok_or(ApiError::Gone)?)
+        }
+        _ => None,
+    };
+    let starved = came.as_ref().is_some_and(|k| k.starved());
     let body = blocking(move || {
+        let kinds = match stored {
+            Some(row) => Some(Arc::new(row.open()?)),
+            None => came,
+        };
         let cuts = (MOST_CHARS, ENOUGH, FEW_CHARS);
         let range = from - 1..to;
         let read = read_lines(file.open()?, std::slice::from_ref(&range), 0, cuts)?;
         let mut cut = Vec::new();
         let lines = texts(read.into_iter(), false, from - 1, &mut cut);
-        Ok(PullBlobLines { lines, cut })
+        let kinds =
+            Words::new(marks(&kinds).0).take(from - 1..to.min(from - 1 + lines.len() as u32));
+        Ok(PullBlobLines { lines, kinds, cut })
     });
-    Ok(immutable(body.await?))
+    let body = body.await?;
+    // A page from before this version has the kinds of this one, and its address isn't theirs.
+    let keep = asked && !starved && version.is_none_or(|v| v == self::version());
+    Ok(match keep {
+        true => immutable(body),
+        false => for_now(body),
+    })
 }
 
 /// `GET /api/{owner}/{repo}/pulls/{n}/blobs/{sha}/line/{line}/{from}`: line `line`, counted from 1,
@@ -600,7 +962,9 @@ pub async fn line(
     )>,
 ) -> Result<Response, ApiError> {
     let at = line.checked_sub(1).ok_or(ApiError::Gone)?;
-    let file = file(&app, &s, (&owner, &name, &number), &sha).await?;
+    let (number, blob) = (pr_number(&number)?, self::sha(&sha)?.ok_or(ApiError::Gone)?);
+    let repo = readable(&app, &s, &owner, &name).await?;
+    let Held { file, .. } = file(&app, &s, (&repo, number), (blob, None)).await?;
     let body = blocking(move || {
         let range = at..line;
         let cuts = (REST_CHARS, usize::MAX, 0);

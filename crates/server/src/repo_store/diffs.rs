@@ -12,6 +12,7 @@
 //! the largest wait for each other ([`ROOM`]).
 
 use super::code::{self, Failed, Job, Priority, blocking};
+use super::kinds::{self, Langs};
 use super::read::Target;
 use crate::App;
 use crate::live::{Push, StreamFetch};
@@ -23,6 +24,7 @@ use std::io::{self, BufRead, ErrorKind, Read as _};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Semaphore, SemaphorePermit, watch};
+use tokio::time::Instant;
 
 const AHEAD: usize = 2;
 const READERS: usize = 4;
@@ -219,8 +221,8 @@ async fn make(app: &App, job: &Job, pairs: Vec<Pair>, turns: &Turns) -> Result<(
 /// How a file someone opened came out.
 #[derive(Clone, Debug)]
 pub(super) enum Came {
-    /// It's in the store, with its diff.
-    Here,
+    /// It's in the store, with its diff. GitHub sent it at this time.
+    Here(Instant),
     /// Nothing fetches a file that large.
     TooLarge,
     /// GitHub failed every attempt, or beghu may not ask any more.
@@ -276,8 +278,9 @@ impl Diffs {
     }
 }
 
-/// Brings the file of PR `t` whose blobs are `pair`, at `path`, and waits for it.
-pub(super) async fn want(app: &App, t: &Target, pair: Pair, path: &str) -> Came {
+/// Brings the file of PR `t` whose blobs are `pair`, at `path`, and waits for it. What its pieces are
+/// is being worked out by then.
+pub(super) async fn want(app: &App, t: &Target, pair: Pair, langs: Langs, path: &str) -> Came {
     let key = (t.repo, pair);
     let mut came = app.repo_store().diffs.coming(|all| {
         let start = || {
@@ -288,7 +291,7 @@ pub(super) async fn want(app: &App, t: &Target, pair: Pair, path: &str) -> Came 
                     app: app.clone(),
                     key,
                 };
-                let came = attempts(&app, t, pair, path).await;
+                let came = attempts(&app, t, (pair, langs), path).await;
                 // Whoever comes from here on finds what's stored, or starts again.
                 drop(under_way);
                 tx.send_replace(Some(came));
@@ -316,7 +319,7 @@ impl Drop for UnderWay {
     }
 }
 
-async fn attempts(app: &App, t: Target, pair: Pair, path: String) -> Came {
+async fn attempts(app: &App, t: Target, file: (Pair, Langs), path: String) -> Came {
     let waits = &app.repo_store().cfg.retry_waits;
     let of = waits.len() as u32 + 1;
     let tell = |attempt: u32, wait: Option<Duration>| {
@@ -336,7 +339,7 @@ async fn attempts(app: &App, t: Target, pair: Pair, path: String) -> Came {
     loop {
         attempt += 1;
         let job = Job::of(app, t.clone(), 0, true);
-        let (why, least) = match one(app, &job, pair).await {
+        let (why, least) = match one(app, &job, file).await {
             Ok(came) => return came,
             Err(Failed::Again { why, wait }) => (why, wait),
             Err(Failed::Git(e)) => (e.to_string(), None),
@@ -371,7 +374,8 @@ impl AsRef<[u8]> for Part {
 }
 
 /// One attempt at bringing a file, with its diff.
-async fn one(app: &App, job: &Job, pair: Pair) -> Result<Came, Failed> {
+async fn one(app: &App, job: &Job, file: (Pair, Langs)) -> Result<Came, Failed> {
+    let (pair, _) = file;
     let turns = &app.repo_store().diffs.readers;
     let all: Vec<Sha> = pair.blobs().collect();
     let missing = code::missing(app, job.target.repo, all.clone()).await?;
@@ -380,6 +384,8 @@ async fn one(app: &App, job: &Job, pair: Pair) -> Result<Came, Failed> {
         // Both are in one answer: the diff is worked out while they're put on the disk.
         match code::files_of(app, job, &missing, Priority::Reader).await {
             Ok((came, _room)) => {
+                let at = Instant::now();
+                let gate = kinds::in_hand(app, job, &came, file);
                 let bytes = came.iter().map(|(_, f)| f.len() as i64).sum();
                 let _turn = turns.take(bytes).await;
                 let io = |e| Failed::Db(dbrt::Error::Io(e));
@@ -400,8 +406,9 @@ async fn one(app: &App, job: &Job, pair: Pair) -> Result<Came, Failed> {
                 let (worked, placed) = tokio::try_join!(worked, placed)?;
                 let worked = [worked.map_err(io)?];
                 code::put_files(app, job, placed, move |tx| stored(tx, &worked)).await?;
+                gate.open();
                 super::tidy_later(app, job.target.repo);
-                return Ok(Came::Here);
+                return Ok(Came::Here(at));
             }
             Err(Failed::Git(TooMuch(_))) => {}
             Err(e) => return Err(e),
@@ -411,7 +418,9 @@ async fn one(app: &App, job: &Job, pair: Pair) -> Result<Came, Failed> {
     if !too_large.is_empty() {
         return Ok(Came::TooLarge);
     }
+    let at = Instant::now();
+    kinds::ahead(app, job, [file]).await?;
     make(app, job, vec![pair], turns).await?;
     super::tidy_later(app, job.target.repo);
-    Ok(Came::Here)
+    Ok(Came::Here(at))
 }

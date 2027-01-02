@@ -30,7 +30,6 @@ const NOTICED = { timeout: 60_000 };
 const READ = { timeout: 90_000 };
 
 type File = { path: string; status: string; sha?: string; old?: string; previous?: string; modes?: [string, string]; additions: number; deletions: number };
-type Diff = { kind: string; blocks?: { at: [number, number] }[]; new_lines?: number };
 
 const by = (page: Page, perf: string) => page.locator(`[data-perf="${perf}"]`);
 const view = (number: number, search = "") => `/${REPO}/pull/${number}/view${search}`;
@@ -488,8 +487,7 @@ test("a selection kept while its rows scroll away is copied whole, from the file
   await page.keyboard.press("u");
   await expect(by(page, "gap")).toHaveCount(0);
   const file = (await filesOf(page, KINDS)).find((f) => f.path === "src/settings.ts")!;
-  const { new_lines } = (await (await page.request.get(`/api/${REPO}/pulls/${KINDS}/diffs/${file.old}/${file.sha}/1`)).json()) as Diff;
-  const { lines } = (await (await page.request.get(`/api/${REPO}/pulls/${KINDS}/blobs/${file.sha}/lines/1-${Math.min(new_lines!, 400)}`)).json()) as { lines: string[] };
+  const { lines } = (await (await page.request.get(`/api/${REPO}/pulls/${KINDS}/blobs/${file.sha}/lines/1-400`)).json()) as { lines: string[] };
 
   // From the third character of a line to the far side of the window, a wheel's worth at a time.
   const start = line(page, 5).locator("[data-text]");
@@ -606,6 +604,19 @@ test("a copy that waits for its lines says so until it's done, on the next file 
   await page.waitForTimeout(1_000);
   expect(await clipboard(page)).toBe(newer);
   await expect(note).toHaveCount(0);
+
+  // One under way as the reader leaves the view ends with it: what's copied elsewhere stays.
+  await hold();
+  await copyAll();
+  await expect(note).toHaveText(`Copying ${n} lines…`);
+  await page.keyboard.press("p");
+  await expect(by(page, "pull-tabs")).toBeVisible();
+  await page.evaluate(() => navigator.clipboard.writeText("copied in the panel"));
+  const late = page.waitForEvent("requestfinished", (r) => /\/blobs\/.+\/lines\//.test(r.url()));
+  release();
+  await late;
+  await page.waitForTimeout(1_000);
+  expect(await clipboard(page)).toBe("copied in the panel");
 });
 
 test("the diff is a table that says how many rows it has and what each row is", async ({ page }) => {
@@ -726,15 +737,17 @@ test("without Contents the list stays and says why there are no diffs, each file
 
 test("both themes: a diff's added and removed lines take their tokens' halves", async ({ page }) => {
   const tokens = readFileSync(fileURLToPath(new URL("../src/tokens.stylex.ts", import.meta.url)), "utf8");
-  /** A token's half as the browser writes it: `rgba(207, 34, 46, 0.08)`. */
+  /** A token's half as the browser writes it: `rgb(255, 254, 254)`, `rgba(207, 34, 46, 0.08)`. */
   const half = (name: string, i: number) => {
-    const [r, g, b, a] = new RegExp(`\\n  ${name}: "light-dark\\(rgb\\((.+?)\\), rgb\\((.+?)\\)\\)"`).exec(tokens)!.slice(1)[i]!.match(/[\d.]+/g)!.map(Number);
-    return `rgba(${r}, ${g}, ${b}, ${a})`;
+    const all = new RegExp(`\\n  ${name}: "light-dark\\((#\\w+|rgb\\(.+?\\)), (#\\w+|rgb\\(.+?\\))\\)"`).exec(tokens)!.slice(1);
+    const one = all[i]!;
+    if (one.startsWith("#")) return `rgb(${[1, 3, 5].map((k) => parseInt(one.slice(k, k + 2), 16)).join(", ")})`;
+    return `rgba(${one.match(/[\d.]+/g)!.join(", ")})`;
   };
   for (const [i, scheme] of (["light", "dark"] as const).entries()) {
     await page.emulateMedia({ colorScheme: scheme });
     await go(page, KINDS, "src/settings.ts");
-    await expect(page.locator('[data-perf="line"][data-kind="added"]').first()).toHaveCSS("background-color", half("diffAddBg", i));
-    await expect(page.locator('[data-perf="line"][data-kind="removed"]').first()).toHaveCSS("background-color", half("diffDelBg", i));
+    await expect(page.locator('[data-perf="line"][data-kind="added"]').first()).toHaveCSS("background-color", half("diffAddCode", i));
+    await expect(page.locator('[data-perf="line"][data-kind="removed"]').first()).toHaveCSS("background-color", half("diffDelCode", i));
   }
 });
