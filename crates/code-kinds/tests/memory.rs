@@ -3,7 +3,7 @@
 //! the whole process, so nothing else may run beside it: this file has one test.
 #![cfg(target_os = "linux")]
 
-use code_kinds::{LARGE, Lang, Limits, MOST_BYTES, Plain, STACK, mark, set_up};
+use code_kinds::{LARGE, Lang, Limits, MOST_BYTES, Plain, ROOM, STACK, mark, set_up};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -35,9 +35,12 @@ fn memory(field: &str) -> u64 {
     kb.parse::<u64>().unwrap() << 10
 }
 
+/// Files of the same size, and a piece each that's repeated to fill them.
+type Files = Mutex<Vec<(Lang, usize, &'static str)>>;
+
 /// Marks the files `left` has on a thread like the server's, one after the other, and counts those
 /// that ran into their memory.
-fn mark_all(left: &Mutex<Vec<(Lang, usize, &str)>>) -> usize {
+fn mark_all(left: &Files) -> usize {
     let mut much = 0;
     loop {
         let Some((lang, bytes, piece)) = left.lock().unwrap().pop() else {
@@ -53,6 +56,16 @@ fn mark_all(left: &Mutex<Vec<(Lang, usize, &str)>>) -> usize {
         let marks = mark(lang, file.as_bytes(), limits);
         assert_ne!(marks, Err(Plain::Failed), "{lang:?} {piece:?}");
         much += usize::from(marks == Err(Plain::TooMuch));
+        give_back();
+    }
+}
+
+/// What's freed goes back to the system, as the server has it after each such file.
+fn give_back() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: it only looks through the heaps, each under its lock.
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 
@@ -60,25 +73,34 @@ fn mark_all(left: &Mutex<Vec<(Lang, usize, &str)>>) -> usize {
 fn hungry_files_marked_at_once_stay_under_what_a_server_is_asked_for() {
     set_up();
     let of = |bytes| {
-        HUNGRY
-            .iter()
-            .map(move |&(lang, piece)| (lang, bytes, piece))
+        let file = move |&(lang, piece)| (lang, bytes, piece);
+        HUNGRY.iter().map(file)
     };
-    let large = Mutex::new(of(MOST_BYTES).collect::<Vec<_>>());
-    // At the most a file may have that isn't a large one.
-    let small = Mutex::new((0..4).flat_map(|_| of(LARGE)).collect::<Vec<_>>());
-    let idle = memory("VmRSS:");
-    std::fs::write("/proc/self/clear_refs", "5").unwrap();
-    let much: usize = std::thread::scope(|s| {
-        let threads = [&large, &small, &small, &small].map(|files| {
-            let thread = std::thread::Builder::new().stack_size(STACK);
-            thread.spawn_scoped(s, move || mark_all(files)).unwrap()
+    // The most that `ROOM` lets be marked at once: a file of the largest size and a small one, and one
+    // that leaves room for three.
+    for (bytes, beside) in [(MOST_BYTES, 1), (1 << 20, 3)] {
+        let room = Limits::of(bytes).memory + beside * Limits::of(LARGE).memory;
+        assert!(room <= ROOM, "{bytes} and {beside}");
+        let large: Files = Mutex::new(of(bytes).collect());
+        let small: Files = Mutex::new((0..2 * beside).flat_map(|_| of(LARGE)).collect());
+        let idle = memory("VmRSS:");
+        std::fs::write("/proc/self/clear_refs", "5").unwrap();
+        let much: usize = std::thread::scope(|s| {
+            let small = std::iter::repeat_n(&small, beside);
+            let start = |files| {
+                let thread = std::thread::Builder::new().stack_size(STACK);
+                thread.spawn_scoped(s, move || mark_all(files)).unwrap()
+            };
+            let threads: Vec<_> = small.chain([&large]).map(start).collect();
+            threads.into_iter().map(|t| t.join().unwrap()).sum()
         });
-        threads.into_iter().map(|t| t.join().unwrap()).sum()
-    });
-    let took = memory("VmHWM:") - idle;
-    eprintln!("{} MB, {much} files over their limit", took >> 20);
-    assert!(much > 20, "only {much} ran into the memory");
-    assert!(took > MOST / 4, "{} MB: nothing was shown", took >> 20);
-    assert!(took < MOST, "{} MB", took >> 20);
+        let took = memory("VmHWM:") - idle;
+        eprintln!(
+            "{} MB, {much} files over their limit, {beside} small ones at once beside {bytes} bytes",
+            took >> 20
+        );
+        assert!(much > 10, "only {much} ran into the memory");
+        assert!(took > MOST / 2, "{} MB: nothing was shown", took >> 20);
+        assert!(took < MOST, "{} MB", took >> 20);
+    }
 }

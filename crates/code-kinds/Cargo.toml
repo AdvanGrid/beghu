@@ -32,5 +32,9 @@ mesquite_yaml = "=0.2.0"
 # How long a thread has had a processor: already in the build through tempfile.
 rustix = { version = "1", features = ["time"] }
 
+# `malloc_trim`, as the server calls it, for the memory test.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+libc = "0.2"
+
 [lints]
 workspace = true

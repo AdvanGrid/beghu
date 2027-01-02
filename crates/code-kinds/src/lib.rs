@@ -23,15 +23,21 @@ use std::time::{Duration, Instant};
 
 /// The version of the parsers, the queries and the two stored forms. Raise it when any of them
 /// changes what comes out: kinds stored under another version are worked out again.
-pub const VERSION: i64 = 2;
+pub const VERSION: i64 = 3;
 
 /// The largest file that's parsed.
 pub const MOST_BYTES: usize = 4 << 20;
 
-/// A file over this is a large one. One large file and three others may be marked at once: together
-/// they stay under 512 MB, which is what a server is asked to have (`docs/deploy.md`), whatever is in
-/// them (`tests/memory.rs`).
-pub const LARGE: usize = 256 << 10;
+/// A file over this is a large one: mark one at a time, beside smaller ones.
+pub const LARGE: usize = 128 << 10;
+
+/// A file over this gets nearly all the memory there is.
+const HUGE: usize = 1 << 20;
+
+/// The [`Limits::memory`] of the files marked at once may come to this much: one of any size and a
+/// small one, or a large one of up to 1 MB and three small ones. Then they all stay under 512 MB, which
+/// is what a server is asked to have (`docs/deploy.md`), whatever is in them (`tests/memory.rs`).
+pub const ROOM: usize = 488 << 20;
 
 /// What a file may take, parsing and querying together.
 #[derive(Clone, Copy, Debug)]
@@ -45,12 +51,22 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// Those of a file of `bytes`. Dense code takes up to 64 times its size, Markdown 100.
+    /// Those of a file of `bytes`. Most code takes 40 to 110 times its size, and fits at any. Dense
+    /// code takes more, and has its colours up to 1 MB (`tests/honest.rs`): 150 times for calls, XML
+    /// elements or PHP assignments that are a few characters each, which so fit up to about 3 MB, and
+    /// 200 for a list of one-digit numbers or a changelog of two-word entries, up to 2 MB. Tens of
+    /// thousands of comments with nothing between them may not fit: see [`LAST_STEP`].
     pub fn of(bytes: usize) -> Limits {
         Limits {
             time: Duration::from_secs(2),
             wait: Duration::from_secs(6),
-            memory: if bytes > LARGE { 320 << 20 } else { 32 << 20 },
+            memory: if bytes <= LARGE {
+                40 << 20
+            } else if bytes <= HUGE {
+                320 << 20
+            } else {
+                448 << 20
+            },
         }
     }
 }

@@ -335,6 +335,73 @@ async fn files_the_parser_gives_up_on_hold_nobody_else_up() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn files_that_may_take_nearly_all_the_memory_leave_small_ones_their_turn() {
+    const LARGE: usize = 6;
+    const SMALL: usize = 5;
+    let (s, b, l) = opened(TYPICAL).await;
+    let other = s.sign_in("ilze-k").await;
+    let pr = open_prs(&s, &other, "repo:acme/web").await.remove(0);
+    let small = |k: usize| format!("src/small-{k}.ts");
+    let change =
+        |k| json!({ "path": small(k), "text": format!("// {k}.\nexport const a = {k};\n") });
+    let changes: Vec<Value> = (0..SMALL).map(change).collect();
+    push(&s, &pr, json!({ "changes": changes })).await;
+    let theirs = until(WAIT, "the small files", || async {
+        let l = listed(&s, &other, &pr).await;
+        l.files.contains_key(&small(0)).then_some(l)
+    })
+    .await;
+    // Over 1 MB each, and the parser gives up on them after 2 s.
+    let large = |k: usize| format!("nest/{k}.lua");
+    let change = |k| json!({ "path": large(k), "text": tags(200 + k, 14_000) });
+    let changes: Vec<Value> = (0..LARGE).map(change).collect();
+    push(&s, &l.pr, json!({ "changes": changes })).await;
+    let l = until(WAIT, "the large files", || async {
+        let l = listed(&s, &b, &l.pr).await;
+        l.files.contains_key(&large(0)).then_some(l)
+    })
+    .await;
+    quiet(&s).await;
+    let shas: Vec<Sha> = (0..LARGE)
+        .map(|k| l.pair(&large(k)).1.parse::<git_fetch::Oid>().unwrap().0)
+        .collect();
+    let stores = stores(&s);
+    let ended = async || {
+        let shas = shas.clone();
+        let read = stores.read(REPO_ID, Caller::Request, move |c| {
+            let mut ended = 0;
+            for sha in &shas {
+                ended += usize::from(q::kinds(c, sha, "lua")?.is_some());
+            }
+            Ok(ended)
+        });
+        read.await.unwrap()
+    };
+    // All of them at once: each is sent without colours first, and then waited for.
+    for _ in 0..2 {
+        for k in 0..LARGE {
+            let at = l.at(&large(k));
+            let get = s.http.get(format!("{}{at}", s.server));
+            tokio::spawn(get.header("cookie", b.header()).send());
+        }
+    }
+    until(WAIT, "the first given up on", || async {
+        (ended().await > 0).then_some(())
+    })
+    .await;
+
+    // Someone else reads one small file after the other. None waits for a large one to end.
+    let before = ended().await;
+    for k in 0..SMALL {
+        let d = theirs.diff(&s, &other, &small(k)).await;
+        assert_eq!(coloured(&d), 2, "{d}");
+    }
+    let after = ended().await;
+    assert!(after - before < SMALL - 1, "{before}, then {after}");
+    assert!(after < LARGE, "they were done: nothing was shown");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn kinds_are_ready_before_anyone_asks_and_made_again_for_another_version() {
     let (s, b, l) = opened(TYPICAL).await;
     let of = |f: &&Value| {

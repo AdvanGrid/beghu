@@ -6,16 +6,17 @@
 //!
 //! The files are anyone's, and one of 100 KB can take all it may ([`Limits::of`]). So a few threads do
 //! all of it ([`THREADS`]), each with the stack the parser needs; what's read ahead gets [`AHEAD`] of
-//! them and one PR [`A_PULL`]; and large files go one at a time, which bounds the memory they all take.
-//! What someone waits for goes first, and repos and PRs take turns ([`State::next`]): however many
-//! files of others wait, someone's first one waits for one of them at most. What waits is only named:
-//! a file is read when its turn comes.
+//! them and one PR [`A_PULL`]; large files go one at a time; and together they stay within [`ROOM`],
+//! which leaves one over 1 MB a single small file beside it. What someone waits for goes first, and
+//! repos and PRs take turns ([`State::next`]): however many files of others wait, someone's first small
+//! one waits for the small ones being worked on at most, never for a large one. What waits is only
+//! named: a file is read when its turn comes.
 
 use super::code::{Failed, Job};
 use super::diffs::Pair;
 use crate::App;
 use axum::body::Bytes;
-use code_kinds::{LARGE, Lang, Limits, MOST_BYTES, Marks, Plain, STACK, VERSION, mark};
+use code_kinds::{LARGE, Lang, Limits, MOST_BYTES, Marks, Plain, ROOM, STACK, VERSION, mark};
 use mirror_db::Caller;
 use repo_db::{Connection, QueryResult, Sha, q, squeeze, unsqueeze};
 use std::collections::{HashMap, HashSet};
@@ -182,6 +183,8 @@ struct Running {
     pull: (i64, i64),
     ahead: bool,
     large: bool,
+    /// What it may take of it.
+    memory: usize,
 }
 
 impl Work {
@@ -190,6 +193,7 @@ impl Work {
             pull: (self.key.0, self.job.target.number),
             ahead: !self.reader,
             large: self.size > LARGE as i64,
+            memory: Limits::of(self.size.max(0) as usize).memory,
         }
     }
 }
@@ -220,10 +224,12 @@ struct State {
 }
 
 impl State {
-    /// The next file there's room for: one somebody waits for if there is. Of those, one of the repo
-    /// with the fewest files being worked on, or else of the one whose last turn was the longest ago;
-    /// of its PRs the same; and of its files the first asked for.
-    fn next(&mut self) -> Option<Work> {
+    /// Which of `waiting` is the next file there's room for: one somebody waits for if there is. Of
+    /// those, one of the repo with the fewest files being worked on, or else of the one whose last turn
+    /// was the longest ago; of its PRs the same; and of its files the first asked for. The next large
+    /// one has its memory kept for it, since one over 1 MB would never start between small ones that
+    /// keep coming: they go on one by one meanwhile.
+    fn pick(&self) -> Option<usize> {
         let count = |f: &dyn Fn(&Running) -> bool| self.running.iter().filter(|r| f(r)).count();
         let may = |w: &Work| {
             let it = w.running();
@@ -238,9 +244,23 @@ impl State {
             let of_pull = (count(&|r| r.pull == pull), turn((pull.0, Some(pull.1))));
             (!w.reader, of_repo, of_pull, *at)
         };
-        let free = self.waiting.iter().enumerate().filter(|(_, w)| may(w));
-        let (at, _) = free.min_by_key(order)?;
-        let work = self.waiting.remove(at);
+        let taken: usize = self.running.iter().map(|r| r.memory).sum();
+        let free = || self.waiting.iter().enumerate().filter(|(_, w)| may(w));
+        let large = free().filter(|(_, w)| w.running().large).min_by_key(order);
+        let fits = |(_, w): &(usize, &Work)| {
+            let it = w.running();
+            // Not for one that's read ahead, when someone waits for this one.
+            let kept = large.filter(|(_, l)| !it.large && (l.reader || it.ahead));
+            let kept = kept.map_or(0, |(_, l)| l.running().memory);
+            taken + it.memory + kept <= ROOM
+        };
+        let (at, _) = free().filter(fits).min_by_key(order)?;
+        Some(at)
+    }
+
+    /// The next file, which whoever asks works on.
+    fn next(&mut self) -> Option<Work> {
+        let work = self.waiting.remove(self.pick()?);
         let it = work.running();
         self.running.push(it);
         self.starts += 1;
@@ -251,6 +271,13 @@ impl State {
         }
         Some(work)
     }
+
+    /// Whether one more thread has something to do. It's then counted already.
+    fn one_more(&mut self) -> bool {
+        let more = self.threads < THREADS && self.pick().is_some();
+        self.threads += usize::from(more);
+        more
+    }
 }
 
 impl Pool {
@@ -259,10 +286,10 @@ impl Pool {
     }
 }
 
-/// Asks for a file's kinds, once whoever does, and starts a thread if there's room for one.
+/// Asks for files' kinds, once whoever does, and starts a thread if there's room for one.
 fn ask(app: &App, works: Vec<Work>) -> Vec<watch::Receiver<Outcome>> {
     let pool = &app.repo_store().kinds;
-    let (coming, start) = pool.with(|s| {
+    let (coming, more) = pool.with(|s| {
         let mut out = Vec::new();
         for work in works {
             if let Some(there) = s.coming.get(&work.key) {
@@ -279,39 +306,47 @@ fn ask(app: &App, works: Vec<Work>) -> Vec<watch::Receiver<Outcome>> {
             s.waiting.push(work);
             out.push(rx);
         }
-        let start = s.waiting.len().min(THREADS - s.threads);
-        s.threads += start;
-        (out, start)
+        let more = s.one_more();
+        (out, more)
     });
-    for _ in 0..start {
-        let (of, rt) = (app.clone(), Handle::current());
-        let thread = std::thread::Builder::new()
-            .name("code kinds".into())
-            .stack_size(STACK);
-        if let Err(e) = thread.spawn(move || work_on(&of, &rt)) {
-            eprintln!("repo store: no thread to colour code on: {e}");
-            pool.with(|s| {
-                s.threads -= 1;
-                if s.threads == 0 {
-                    for work in std::mem::take(&mut s.waiting) {
-                        s.coming.remove(&work.key);
-                    }
-                }
-            });
-        }
+    if more {
+        begin(app, &Handle::current());
     }
     coming
 }
 
-/// A thread's life: one file after the other, until none waits that there's room for.
+/// Starts a thread that [`State::one_more`] counted.
+fn begin(app: &App, rt: &Handle) {
+    let (of, rt) = (app.clone(), rt.clone());
+    let thread = std::thread::Builder::new()
+        .name("code kinds".into())
+        .stack_size(STACK);
+    if let Err(e) = thread.spawn(move || work_on(&of, &rt)) {
+        eprintln!("repo store: no thread to colour code on: {e}");
+        app.repo_store().kinds.with(|s| {
+            s.threads -= 1;
+            if s.threads == 0 {
+                for work in std::mem::take(&mut s.waiting) {
+                    s.coming.remove(&work.key);
+                }
+            }
+        });
+    }
+}
+
+/// A thread's life: one file after the other, until none waits that there's room for. Each starts the
+/// next thread, if there's more to do: they end while a large file's memory is kept for it.
 fn work_on(app: &App, rt: &Handle) {
     let pool = &app.repo_store().kinds;
     loop {
-        let next = pool.with(|s| {
+        let (next, more) = pool.with(|s| {
             let next = s.next();
             s.threads -= usize::from(next.is_none());
-            next
+            (next, s.one_more())
         });
+        if more {
+            begin(app, rt);
+        }
         let Some(work) = next else { return };
         let done = work_out(app, rt, &work);
         let (kinds, row) = match done {

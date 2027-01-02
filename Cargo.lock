@@ -424,6 +424,7 @@ dependencies = [
 name = "code-kinds"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "mesquite",
  "mesquite_bash",
  "mesquite_c",

@@ -155,7 +155,8 @@ CI runs all of these; run them before you commit:
   that no file costs more than its bound (no HTTP answer shows that a diff is right), the kinds' own
   tests (`crates/code-kinds/tests/`), which hold each language's sample to its committed kinds and
   definitions, have files made to hurt the parser end in their time, and measure that as many of them
-  as the server marks at once stay under the 512 MB `docs/deploy.md` asks for (no HTTP answer shows
+  as the server marks at once stay under the 512 MB `docs/deploy.md` asks for, and that dense honest
+  files keep their colours within that (no HTTP answer shows
   that a query is right, which limit a file ran into, or what it took), and the one write a server test makes to a store
   (`crates/server/tests/kinds.rs`), a row as an older version would have left it, the
   web's highlight.js output reader under hostile input (`web/src/md/hljs.test.ts`), which only
