@@ -74,8 +74,9 @@ async function showsTab(page: Page, t: Tab): Promise<void> {
   await expect(chosen(page)).toHaveCount(1);
   await expect(chosen(page)).toHaveAttribute("data-tab", t);
   await expect(page.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", `pull-tab-${t}`);
+  // A commit pushed here has no checks, and the tab says so.
   const what = { brief: "description", files: "file-tree", checks: "checks-head", commits: "commit-list", discussion: "closes" }[t];
-  await expect(by(page, what)).toBeVisible(SHOWS);
+  await expect(t === "checks" ? by(page, what).or(page.getByRole("tabpanel").getByText("No checks ran on the newest commit")) : by(page, what)).toBeVisible(SHOWS);
 }
 
 async function signIn(page: Page): Promise<void> {
