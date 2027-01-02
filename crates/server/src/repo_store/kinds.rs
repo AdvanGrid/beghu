@@ -8,7 +8,7 @@
 //! all of it ([`THREADS`]), each with the stack the parser needs; what's read ahead gets [`AHEAD`] of
 //! them and one PR [`A_PULL`]; large files go one at a time; and together they stay within [`ROOM`],
 //! which leaves one over 1 MB a single small file beside it. What someone waits for goes first, and
-//! repos and PRs take turns ([`State::next`]): however many files of others wait, someone's first small
+//! repos and PRs take turns, for large files and small ones apart ([`State::pick`]): however many files of others wait, someone's first small
 //! one waits for the small ones being worked on at most, never for a large one. What waits is only
 //! named: a file is read when its turn comes.
 
@@ -212,8 +212,9 @@ pub(super) struct Pool(Mutex<State>);
 struct State {
     waiting: Vec<Work>,
     running: Vec<Running>,
-    /// Which start each repo's last file was, and each PR's, while anything waits.
-    turns: HashMap<(i64, Option<i64>), u64>,
+    /// Which start each repo's last file was, and each PR's, while anything waits: large files and small
+    /// ones apart.
+    turns: HashMap<(bool, i64, Option<i64>), u64>,
     starts: u64,
     threads: usize,
     /// What's asked for and not stored yet.
@@ -226,7 +227,9 @@ struct State {
 impl State {
     /// Which of `waiting` is the next file there's room for: one somebody waits for if there is. Of
     /// those, one of the repo with the fewest files being worked on, or else of the one whose last turn
-    /// was the longest ago; of its PRs the same; and of its files the first asked for. The next large
+    /// was the longest ago; of its PRs the same; and of its files the first asked for. Large files and small ones
+    /// take these turns apart, or a repo's small ones would put its large one behind every other repo's,
+    /// and the other way round. The next large
     /// one has its memory kept for it, since one over 1 MB would never start between others that keep
     /// coming: no other large one starts meanwhile, and small ones go on one by one.
     fn pick(&self) -> Option<usize> {
@@ -239,9 +242,16 @@ impl State {
         };
         let turn = |of| self.turns.get(&of).copied().unwrap_or(0);
         let order = |(at, w): &(usize, &Work)| {
-            let pull = w.running().pull;
-            let of_repo = (count(&|r| r.pull.0 == pull.0), turn((pull.0, None)));
-            let of_pull = (count(&|r| r.pull == pull), turn((pull.0, Some(pull.1))));
+            let Running { pull, large, .. } = w.running();
+            let running = |f: &dyn Fn(&Running) -> bool| count(&|r| r.large == large && f(r));
+            let of_repo = (
+                running(&|r| r.pull.0 == pull.0),
+                turn((large, pull.0, None)),
+            );
+            let of_pull = (
+                running(&|r| r.pull == pull),
+                turn((large, pull.0, Some(pull.1))),
+            );
             (!w.reader, of_repo, of_pull, *at)
         };
         let taken: usize = self.running.iter().map(|r| r.memory).sum();
@@ -267,8 +277,10 @@ impl State {
         let it = work.running();
         self.running.push(it);
         self.starts += 1;
-        self.turns.insert((it.pull.0, None), self.starts);
-        self.turns.insert((it.pull.0, Some(it.pull.1)), self.starts);
+        let (repo, number) = it.pull;
+        self.turns.insert((it.large, repo, None), self.starts);
+        self.turns
+            .insert((it.large, repo, Some(number)), self.starts);
         if self.waiting.is_empty() {
             self.turns.clear();
         }

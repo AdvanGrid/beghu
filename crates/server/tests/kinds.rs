@@ -347,126 +347,154 @@ async fn files_the_parser_gives_up_on_hold_nobody_else_up() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn files_that_may_take_nearly_all_the_memory_leave_small_ones_their_turn() {
-    const LARGE: usize = 6;
-    const SMALL: usize = 5;
-    let (s, b, l) = opened(TYPICAL).await;
-    let other = s.sign_in("ilze-k").await;
-    let pr = open_prs(&s, &other, "repo:acme/web").await.remove(0);
-    let small = |k: usize| format!("src/small-{k}.ts");
-    let change =
-        |k| json!({ "path": small(k), "text": format!("// {k}.\nexport const a = {k};\n") });
-    let changes: Vec<Value> = (0..SMALL).map(change).collect();
-    push(&s, &pr, json!({ "changes": changes })).await;
-    let theirs = until(WAIT, "the small files", || async {
-        let l = listed(&s, &other, &pr).await;
-        l.files.contains_key(&small(0)).then_some(l)
+/// Lua files the parser takes all its time over, of `groups` groups of tags each: 1,400 make a small
+/// file of 115 KB, 4,000 one of 330 KB, and 14,000 one of over 1 MB, which needs nearly all the memory.
+struct Slow {
+    dir: &'static str,
+    count: usize,
+    groups: usize,
+}
+
+impl Slow {
+    fn path(&self, k: usize) -> String {
+        format!("{}/{k}.lua", self.dir)
+    }
+
+    fn changes(&self) -> impl Iterator<Item = Value> {
+        // No two files are the same, in whatever folder.
+        let change =
+            |k| json!({ "path": self.path(k), "text": tags(self.groups + k, self.groups) });
+        (0..self.count).map(change)
+    }
+
+    fn shas(&self, l: &Listed) -> Vec<Sha> {
+        let sha = |k| l.pair(&self.path(k)).1.parse::<git_fetch::Oid>().unwrap().0;
+        (0..self.count).map(sha).collect()
+    }
+}
+
+/// Pushes `changes` to the PR and waits until `path`, one of them, is in its list.
+async fn pushed(s: &Stack, b: &Browser, pr: &Pr, changes: Vec<Value>, path: &str) -> Listed {
+    push(s, pr, json!({ "changes": changes })).await;
+    until(WAIT, path, || async {
+        let l = listed(s, b, pr).await;
+        l.files.contains_key(path).then_some(l)
     })
-    .await;
-    // Over 1 MB each, and the parser gives up on them after 2 s.
-    let large = |k: usize| format!("nest/{k}.lua");
-    let change = |k| json!({ "path": large(k), "text": tags(200 + k, 14_000) });
-    let changes: Vec<Value> = (0..LARGE).map(change).collect();
-    push(&s, &l.pr, json!({ "changes": changes })).await;
-    let l = until(WAIT, "the large files", || async {
-        let l = listed(&s, &b, &l.pr).await;
-        l.files.contains_key(&large(0)).then_some(l)
-    })
-    .await;
-    quiet(&s).await;
-    let shas: Vec<Sha> = (0..LARGE)
-        .map(|k| l.pair(&large(k)).1.parse::<git_fetch::Oid>().unwrap().0)
-        .collect();
-    let stores = stores(&s);
-    let ended = || ended(&stores, &shas);
-    // All of them at once: each is sent without colours first, and then waited for.
-    for _ in 0..2 {
-        for k in 0..LARGE {
-            let at = l.at(&large(k));
-            let get = s.http.get(format!("{}{at}", s.server));
+    .await
+}
+
+/// Asks for all of `files` at once, in turn from each, and waits for no answer.
+fn ask_for(s: &Stack, b: &Browser, l: &Listed, files: &[&Slow]) {
+    for k in 0..files.iter().map(|f| f.count).max().unwrap_or(0) {
+        for f in files.iter().filter(|f| k < f.count) {
+            let get = s.http.get(format!("{}{}", s.server, l.at(&f.path(k))));
             tokio::spawn(get.header("cookie", b.header()).send());
         }
     }
-    until(WAIT, "the first given up on", || async {
-        (ended().await > 0).then_some(())
+}
+
+/// Reads one more file, `change`, of `pr` while `others` are being worked on, and holds that it waited
+/// for few of them: the one that ran when it was asked for, and one more for a machine with much else
+/// to do.
+async fn goes_before(s: &Stack, b: &Browser, pr: &Pr, change: Value, others: &[Sha]) {
+    let stores = stores(s);
+    until(WAIT, "the first of the others given up on", || async {
+        (ended(&stores, others).await > 0).then_some(())
     })
     .await;
-
-    // Someone else reads one small file after the other. None waits for a large one to end.
-    let before = ended().await;
-    for k in 0..SMALL {
-        let d = theirs.diff(&s, &other, &small(k)).await;
-        assert_eq!(coloured(&d), 2, "{d}");
-    }
-    let after = ended().await;
-    assert!(after - before < SMALL - 1, "{before}, then {after}");
-    assert!(after < LARGE, "they were done: nothing was shown");
+    let path = change["path"].as_str().unwrap().to_owned();
+    let l = pushed(s, b, pr, vec![change], &path).await;
+    let before = ended(&stores, others).await;
+    while l.diff(s, b, &path).await["pending"] != Value::Null {}
+    let meanwhile = ended(&stores, others).await - before;
+    let all = others.len();
+    assert!(
+        meanwhile <= 2,
+        "{meanwhile} went before it, after {before} of {all}"
+    );
+    assert!(before + meanwhile < all, "there were more to come");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_file_over_1_mb_gets_its_turn_between_the_middling_and_small_ones_of_another_pr() {
-    const MID: usize = 24;
-    const SMALL: usize = 60;
-    let s = start_with(ahead).await;
-    let b = tomsj(&s).await;
-    let pr = state_pr(&s, &b, TYPICAL).await;
-    let l = listed(&s, &b, &pr).await;
+async fn a_large_file_gets_its_turn_between_the_middling_and_small_ones_of_another_pr() {
+    let middling = Slow {
+        dir: "mid",
+        count: 24,
+        groups: 4_000,
+    };
+    let small = Slow {
+        dir: "small",
+        count: 60,
+        groups: 1_400,
+    };
+    let (s, b, l) = opened(TYPICAL).await;
     let other = s.sign_in("ilze-k").await;
     let theirs = open_prs(&s, &other, "repo:acme/web").await.remove(0);
-    // One PR's files of 330 KB and of 115 KB, each of which takes all its time.
-    let mid = |k: usize| format!("mid/{k}.lua");
-    let small = |k: usize| format!("small/{k}.lua");
-    let mid_of = |k| json!({ "path": mid(k), "text": tags(300 + k, 4_000) });
-    let small_of = |k| json!({ "path": small(k), "text": tags(500 + k, 1_400) });
-    let changes: Vec<Value> = (0..MID)
-        .map(mid_of)
-        .chain((0..SMALL).map(small_of))
-        .collect();
-    push(&s, &l.pr, json!({ "changes": changes })).await;
-    let l = until(WAIT, "the PR's files", || async {
-        let l = listed(&s, &b, &l.pr).await;
-        l.files.contains_key(&small(0)).then_some(l)
-    })
-    .await;
+    let changes = middling.changes().chain(small.changes()).collect();
+    let l = pushed(&s, &b, &l.pr, changes, &small.path(0)).await;
     quiet(&s).await;
-    let shas: Vec<Sha> = (0..MID)
-        .map(|k| l.pair(&mid(k)).1.parse::<git_fetch::Oid>().unwrap().0)
-        .collect();
-    let stores = stores(&s);
-    let ended = || ended(&stores, &shas);
-    for k in 0..SMALL {
-        for path in [(k < MID).then(|| mid(k)), Some(small(k))]
-            .into_iter()
-            .flatten()
-        {
-            let get = s.http.get(format!("{}{}", s.server, l.at(&path)));
-            tokio::spawn(get.header("cookie", b.header()).send());
-        }
-    }
-    until(WAIT, "the first middling file's end", || async {
-        (ended().await > 0).then_some(())
-    })
-    .await;
+    ask_for(&s, &b, &l, &[&middling, &small]);
+    let large = json!({ "path": "large/one.lua", "text": tags(999, 16_000) });
+    goes_before(&s, &other, &theirs, large, &middling.shas(&l)).await;
+}
 
-    // Someone else's file of over 1 MB, which needs nearly all the memory.
-    let large = "large/one.lua";
-    let change = json!({ "path": large, "text": tags(999, 16_000) });
-    push(&s, &theirs, json!({ "changes": [change] })).await;
-    let theirs = until(WAIT, "the large file", || async {
-        let l = listed(&s, &other, &theirs).await;
-        l.files.contains_key(large).then_some(l)
-    })
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repos_small_files_dont_put_its_large_one_behind_another_repos() {
+    let small = Slow {
+        dir: "small",
+        count: 90,
+        groups: 1_400,
+    };
+    let middling = Slow {
+        dir: "mid",
+        count: 24,
+        groups: 4_000,
+    };
+    let (s, b, l) = opened(TYPICAL).await;
+    let mut web = open_prs(&s, &b, "repo:acme/web").await.into_iter();
+    let (near, theirs) = (web.next().unwrap(), web.next().unwrap());
+    let l = pushed(
+        &s,
+        &b,
+        &l.pr,
+        middling.changes().collect(),
+        &middling.path(0),
+    )
     .await;
-    let before = ended().await;
-    while theirs.diff(&s, &other, large).await["pending"] != Value::Null {}
-    let meanwhile = ended().await - before;
-    // The one that ran when it was asked for, and one more for a machine with much else to do.
-    assert!(
-        meanwhile <= 2,
-        "{meanwhile} middling files went before it, after {before} of {MID}"
-    );
-    assert!(before + meanwhile < MID, "there were more to come");
+    let near = pushed(&s, &b, &near, small.changes().collect(), &small.path(0)).await;
+    quiet(&s).await;
+    ask_for(&s, &b, &near, &[&small]);
+    ask_for(&s, &b, &l, &[&middling]);
+    let large = json!({ "path": "large/one.lua", "text": tags(999, 16_000) });
+    goes_before(&s, &b, &theirs, large, &middling.shas(&l)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repos_large_files_dont_put_its_small_one_behind_another_repos() {
+    let large = Slow {
+        dir: "nest",
+        count: 8,
+        groups: 14_000,
+    };
+    let small = Slow {
+        dir: "small",
+        count: 40,
+        groups: 1_400,
+    };
+    let (s, b, l) = opened(TYPICAL).await;
+    let theirs = open_prs(&s, &b, &format!("repo:{}", l.pr.repo)).await;
+    let theirs = theirs
+        .into_iter()
+        .find(|p| p.number != l.pr.number)
+        .unwrap();
+    let far = open_prs(&s, &b, "repo:acme/web").await.remove(0);
+    let far = pushed(&s, &b, &far, small.changes().collect(), &small.path(0)).await;
+    let l = pushed(&s, &b, &l.pr, large.changes().collect(), &large.path(0)).await;
+    quiet(&s).await;
+    ask_for(&s, &b, &far, &[&small]);
+    ask_for(&s, &b, &l, &[&large]);
+    let one = json!({ "path": "src/one.ts", "text": "// One.\nexport const a = 1;\n" });
+    goes_before(&s, &b, &theirs, one, &large.shas(&l)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
