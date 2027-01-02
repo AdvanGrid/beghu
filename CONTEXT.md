@@ -29,7 +29,7 @@ The server-side copy of a connected account's GitHub data: its issues and PRs, t
 _Avoid_: Database, replica, backend store
 
 **Repo store**:
-The server-side copy of what a synced repo's PRs change: each open PR's totals, file list and commits, the repo's history and the code its PRs change, read with the installation's token before anyone opens it. One per repo, shared by every connected account that syncs it, and shown only to one whose role lets it read the repo. It is disposable, like a mirror, and goes when no account that isn't dormant syncs the repo.
+The server-side copy of what a synced repo's PRs change: each open PR's totals, file list, commits and checks, the repo's history and the code its PRs change, read with the installation's token before anyone opens it. One per repo, shared by every connected account that syncs it, and shown only to one whose role lets it read the repo. It is disposable, like a mirror, and goes when no account that isn't dormant syncs the repo.
 _Avoid_: Repo mirror, PR cache, diff store
 
 **First screen**:
@@ -45,8 +45,16 @@ Looking at a PR: opening it, or resting the pointer on it. beghu then reads it f
 _Avoid_: Focusing a PR, activating a PR
 
 **Brief**:
-A PR panel's first tab: its size, description, busiest folders and last commits.
+A PR panel's first tab: its size, description, busiest folders, how its checks stand and its last commits.
 _Avoid_: Overview, summary
+
+**Check**:
+One thing GitHub says passed or failed on a PR's newest commit: a check run, which an App reports and GitHub Actions makes one of for each job, or a commit status. It's failed, running, queued, waiting, passed or skipped. A PR has one of each App, workflow, event and name: the newest run.
+_Avoid_: CI, build, job (the thing Actions runs)
+
+**Required check**:
+A check the base branch's rules want passed before the PR may merge.
+_Avoid_: Mandatory check, blocking check
 
 **Files**:
 A PR's changed files. In the panel, folders and their files. In the PR view, the tab that shows one file's diff at a time.

@@ -31,8 +31,8 @@ CI runs all of these; run them before you commit:
   longer on a busy host:
   this tree against local `main`, failing at more than 10% slower), and `./dev-ctl perf --full`
   (CI's five suites at their absolute limits) before a PR. CI's `perf` check runs the suites on
-  every PR that touches them and comments the table. The `sync` suite counts what a push and a
-  selected PR ask of GitHub, and what reading PRs costs in disk, memory and other users' time
+  every PR that touches them and comments the table. The `sync` suite counts what a push, a
+  run of 30 checks and a selected PR ask of GitHub, and what reading PRs costs in disk, memory and other users' time
 - In `web/`: `npm ci --ignore-scripts`, then `npm run typecheck`, `npm run lint` (StyleX's rules and the colour,
   `class`/`style` and CSS-import rules in `eslint-rules.js`), `npm run test:lint` (those rules',
   the highlight.js output reader's and our layout's rules' Node tests) and
@@ -189,7 +189,9 @@ CI runs all of these; run them before you commit:
 - **The fixture's PRs are real code**: beghu's own merged commits, read from this clone, so a
   shallow one can't make a fixture (`git fetch --unshallow`; a CI job that makes one needs
   `fetch-depth: 0`). `./dev-ctl fake prs` lists the state PRs, each the same at every scale (a
-  large one, a typical one, …), and `./dev-ctl fake push` pushes real commits to a PR. The repo
+  large one, a typical one, …), `./dev-ctl fake push` pushes real commits to a PR, and `./dev-ctl fake check` and
+  `fake checks run` move a PR's checks. In dev a push starts a run of about 30 s; the browser suite
+  and the server's tests turn that off, so nothing moves unless a test says so. The repo
   stores are synced from a new fixture once, through the real server, and kept in `perf/data/`.
 - **Only `repo_store` reads a repo store**, through the function that checks the account's access
   first (`RepoStore::read`): the store is shared by accounts that may see different repos.
