@@ -803,7 +803,13 @@ reason = "GitHub requests for selecting a PR whose code is ready: the PR itself,
 max = 6
 measured = 6
 target = 6
-reason = "GitHub requests for a run of 30 jobs on a PR nobody looks at: 73 deliveries over 27 s, as GitHub's were recorded (docs/research/github-check-webhooks.md). Its checks are read at most every 5 s and once after the last, exact (#245, #265)."
+reason = "GitHub requests for a run of 30 jobs on a PR nobody looks at: 73 deliveries over 27 s, as GitHub's were recorded (docs/research/github-check-webhooks.md). Its checks are read at most every 5 s and once after the last, exact (#245, #265). A host that stretches the run past that gets a read more for every 5 s, which aren't counted and are in the evidence."
+
+[gates."sync.checks-three.requests"]
+max = 6
+measured = 6
+target = 6
+reason = "As sync.checks.requests, for three PRs' runs at once, one of them open: 219 deliveries. A repo's checks are read as often as one PR's, whoever looks, exact (#245, #265)."
 
 [gates."sync.disk.kb"]
 max = 50.3
